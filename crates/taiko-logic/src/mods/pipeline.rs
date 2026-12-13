@@ -46,18 +46,49 @@ const WIND_MASK: u128 = def_mask!(d => d.wind_factor.is_some());
 pub(super) struct ModRule;
 
 impl ModRule {
-    pub(super) const ACTIVE_HEALTH: u32 = 1 << 0;
-    pub(super) const NO_FAIL: u32 = 1 << 1;
-    pub(super) const AUTOPLAY: u32 = 1 << 2;
-    pub(super) const RELAX: u32 = 1 << 3;
-    pub(super) const ALTERNATE: u32 = 1 << 4;
-    pub(super) const GREAT_OR_NOTHING: u32 = 1 << 5;
-    pub(super) const SUDDEN_DEATH: u32 = 1 << 6;
-    pub(super) const PERFECT: u32 = 1 << 7;
-    pub(super) const CRUMBLE: u32 = 1 << 8;
-    pub(super) const CRACKED: u32 = 1 << 9;
-    pub(super) const OVERTIME: u32 = 1 << 10;
-    pub(super) const SHAPESHIFT: u32 = 1 << 11;
+    pub(super) const ACTIVE_HEALTH: u64 = 1 << 0;
+    pub(super) const NO_FAIL: u64 = 1 << 1;
+    pub(super) const AUTOPLAY: u64 = 1 << 2;
+    pub(super) const RELAX: u64 = 1 << 3;
+    pub(super) const ALTERNATE: u64 = 1 << 4;
+    pub(super) const GREAT_OR_NOTHING: u64 = 1 << 5;
+    pub(super) const SUDDEN_DEATH: u64 = 1 << 6;
+    pub(super) const PERFECT: u64 = 1 << 7;
+    pub(super) const CRUMBLE: u64 = 1 << 8;
+    pub(super) const CRACKED: u64 = 1 << 9;
+    pub(super) const OVERTIME: u64 = 1 << 10;
+    pub(super) const SHAPESHIFT: u64 = 1 << 11;
+    pub(super) const DECOY: u64 = 1 << 12;
+    pub(super) const LIAR: u64 = 1 << 13;
+    pub(super) const MULTIVERSE: u64 = 1 << 14;
+    pub(super) const MIRROR: u64 = 1 << 15;
+    pub(super) const PARTY: u64 = 1 << 16;
+    pub(super) const CROSSFIRE: u64 = 1 << 17;
+    pub(super) const RADAR: u64 = 1 << 18;
+    pub(super) const TACT: u64 = 1 << 19;
+    pub(super) const SHATTER: u64 = 1 << 20;
+    pub(super) const MEMORY: u64 = 1 << 21;
+    pub(super) const HIDDEN: u64 = 1 << 22;
+    pub(super) const SUDDEN: u64 = 1 << 23;
+    pub(super) const BLINK: u64 = 1 << 24;
+    pub(super) const COLORLESS: u64 = 1 << 25;
+    pub(super) const ECHO: u64 = 1 << 26;
+    pub(super) const SNAKE: u64 = 1 << 27;
+    pub(super) const TILT: u64 = 1 << 28;
+    pub(super) const SPIN: u64 = 1 << 29;
+    pub(super) const MANIA: u64 = 1 << 30;
+    pub(super) const BARREL_ROLL: u64 = 1 << 31;
+    pub(super) const FLASHLIGHT: u64 = 1 << 32;
+    pub(super) const SPOTLIGHT: u64 = 1 << 33;
+    pub(super) const BLACKOUT: u64 = 1 << 34;
+    pub(super) const FLIP_FLOP: u64 = 1 << 35;
+    pub(super) const PULSE: u64 = 1 << 36;
+    pub(super) const STUTTER: u64 = 1 << 37;
+    pub(super) const PANIC: u64 = 1 << 38;
+    pub(super) const MERCY: u64 = 1 << 39;
+    pub(super) const LAG_SPIKE: u64 = 1 << 40;
+    pub(super) const MOONWALK: u64 = 1 << 41;
+    pub(super) const PORTAL: u64 = 1 << 42;
 }
 
 pub(super) struct MapHook;
@@ -132,7 +163,7 @@ pub struct ModPipeline {
     hp_hook: Option<ScalarHook>,
     od_override: bool,
     unranked: bool,
-    rules: u32,
+    rules: u64,
     map_hooks: u32,
     speed_bake: u32,
     scroll_time: u8,
@@ -353,6 +384,187 @@ impl ModPipeline {
     #[inline]
     pub fn has_shapeshift(&self) -> bool {
         self.rules & ModRule::SHAPESHIFT != 0
+    }
+
+    #[inline]
+    pub fn has_roulette(&self) -> bool {
+        self.speed_bake & SpeedBake::ROULETTE != 0
+    }
+
+    #[inline]
+    pub fn has_drop(&self) -> bool {
+        self.speed_bake & SpeedBake::DROP != 0
+    }
+
+    #[inline]
+    pub fn has_decoy(&self) -> bool {
+        self.rules & ModRule::DECOY != 0
+    }
+
+    #[inline]
+    pub fn has_liar(&self) -> bool {
+        self.rules & ModRule::LIAR != 0
+    }
+
+    #[inline]
+    pub fn has_multiverse(&self) -> bool {
+        self.rules & ModRule::MULTIVERSE != 0
+    }
+
+    #[inline]
+    pub fn has_mirror(&self) -> bool {
+        self.rules & ModRule::MIRROR != 0
+    }
+
+    #[inline]
+    pub fn has_party(&self) -> bool {
+        self.rules & ModRule::PARTY != 0
+    }
+
+    #[inline]
+    pub fn has_crossfire(&self) -> bool {
+        self.rules & ModRule::CROSSFIRE != 0
+    }
+
+    #[inline]
+    pub fn has_radar(&self) -> bool {
+        self.rules & ModRule::RADAR != 0
+    }
+
+    #[inline]
+    pub fn has_tact(&self) -> bool {
+        self.rules & ModRule::TACT != 0
+    }
+
+    #[inline]
+    pub fn has_shatter(&self) -> bool {
+        self.rules & ModRule::SHATTER != 0
+    }
+
+    #[inline]
+    pub fn has_memory(&self) -> bool {
+        self.rules & ModRule::MEMORY != 0
+    }
+
+    #[inline]
+    pub fn has_hidden(&self) -> bool {
+        self.rules & ModRule::HIDDEN != 0
+    }
+
+    #[inline]
+    pub fn has_sudden(&self) -> bool {
+        self.rules & ModRule::SUDDEN != 0
+    }
+
+    #[inline]
+    pub fn has_blink(&self) -> bool {
+        self.rules & ModRule::BLINK != 0
+    }
+
+    #[inline]
+    pub fn has_colorless(&self) -> bool {
+        self.rules & ModRule::COLORLESS != 0
+    }
+
+    #[inline]
+    pub fn has_echo(&self) -> bool {
+        self.rules & ModRule::ECHO != 0
+    }
+
+    #[inline]
+    pub fn colorless_notes(&self) -> bool {
+        self.rules & (ModRule::COLORLESS | ModRule::ECHO) != 0
+    }
+
+    #[inline]
+    pub fn has_snake(&self) -> bool {
+        self.rules & ModRule::SNAKE != 0
+    }
+
+    #[inline]
+    pub fn has_tilt(&self) -> bool {
+        self.rules & ModRule::TILT != 0
+    }
+
+    #[inline]
+    pub fn has_spin(&self) -> bool {
+        self.rules & ModRule::SPIN != 0
+    }
+
+    #[inline]
+    pub fn has_mania(&self) -> bool {
+        self.rules & ModRule::MANIA != 0
+    }
+
+    #[inline]
+    pub fn has_barrel_roll(&self) -> bool {
+        self.rules & ModRule::BARREL_ROLL != 0
+    }
+
+    #[inline]
+    pub fn turns_playfield(&self) -> bool {
+        self.rules
+            & (ModRule::TILT
+                | ModRule::SPIN
+                | ModRule::MANIA
+                | ModRule::BARREL_ROLL
+                | ModRule::CROSSFIRE)
+            != 0
+    }
+
+    #[inline]
+    pub fn has_flashlight(&self) -> bool {
+        self.rules & ModRule::FLASHLIGHT != 0
+    }
+
+    #[inline]
+    pub fn has_spotlight(&self) -> bool {
+        self.rules & ModRule::SPOTLIGHT != 0
+    }
+
+    #[inline]
+    pub fn has_blackout(&self) -> bool {
+        self.rules & ModRule::BLACKOUT != 0
+    }
+
+    #[inline]
+    pub fn has_flip_flop(&self) -> bool {
+        self.rules & ModRule::FLIP_FLOP != 0
+    }
+
+    #[inline]
+    pub fn has_pulse(&self) -> bool {
+        self.rules & ModRule::PULSE != 0
+    }
+
+    #[inline]
+    pub fn has_stutter(&self) -> bool {
+        self.rules & ModRule::STUTTER != 0
+    }
+
+    #[inline]
+    pub fn has_panic(&self) -> bool {
+        self.rules & ModRule::PANIC != 0
+    }
+
+    #[inline]
+    pub fn has_mercy(&self) -> bool {
+        self.rules & ModRule::MERCY != 0
+    }
+
+    #[inline]
+    pub fn has_lag_spike(&self) -> bool {
+        self.rules & ModRule::LAG_SPIKE != 0
+    }
+
+    #[inline]
+    pub fn has_moonwalk(&self) -> bool {
+        self.rules & ModRule::MOONWALK != 0
+    }
+
+    #[inline]
+    pub fn has_portal(&self) -> bool {
+        self.rules & ModRule::PORTAL != 0
     }
 
     #[inline]
@@ -809,5 +1021,70 @@ mod tests {
         g.set_mods(mods);
         assert_eq!(g.pipeline(), ModPipeline::build(mods));
         assert!(g.pipeline().fails_on_judge(Judge::Miss));
+    }
+
+    #[test]
+    fn playfield_and_visual_flags_match_direct_mods() {
+        let mut cases: Vec<Mods> = ALL.into_iter().map(|m| Mods::NONE.flip(m)).collect();
+        cases.extend([
+            Mods::NONE,
+            Mods::parse("HD,SU,BL,CL,EC"),
+            Mods::parse("DY,LI,MV,MR,PY,XF"),
+            Mods::parse("RA,TC,SH,MM,SK,PT"),
+            Mods::parse("TL,SN,MN,BA,FL,SP,BO,FF"),
+            Mods::parse("PU,ST,PN,MC,DR,LG,MW,RL,SS"),
+        ]);
+
+        for mods in cases {
+            let p = ModPipeline::build(mods);
+            assert_eq!(p.has_roulette(), mods.has(Mod::Roulette), "{mods:?}");
+            assert_eq!(p.has_drop(), mods.has(Mod::Drop), "{mods:?}");
+            assert_eq!(p.has_decoy(), mods.has(Mod::Decoy), "{mods:?}");
+            assert_eq!(p.has_liar(), mods.has(Mod::Liar), "{mods:?}");
+            assert_eq!(p.has_multiverse(), mods.has(Mod::Multiverse), "{mods:?}");
+            assert_eq!(p.has_mirror(), mods.has(Mod::Mirror), "{mods:?}");
+            assert_eq!(p.has_party(), mods.has(Mod::Party), "{mods:?}");
+            assert_eq!(p.has_crossfire(), mods.has(Mod::Crossfire), "{mods:?}");
+            assert_eq!(p.has_radar(), mods.has(Mod::Radar), "{mods:?}");
+            assert_eq!(p.has_tact(), mods.has(Mod::Tact), "{mods:?}");
+            assert_eq!(p.has_shatter(), mods.has(Mod::Shatter), "{mods:?}");
+            assert_eq!(p.has_memory(), mods.has(Mod::Memory), "{mods:?}");
+            assert_eq!(p.has_hidden(), mods.has(Mod::Hidden), "{mods:?}");
+            assert_eq!(p.has_sudden(), mods.has(Mod::Sudden), "{mods:?}");
+            assert_eq!(p.has_blink(), mods.has(Mod::Blink), "{mods:?}");
+            assert_eq!(p.has_colorless(), mods.has(Mod::Colorless), "{mods:?}");
+            assert_eq!(p.has_echo(), mods.has(Mod::Echo), "{mods:?}");
+            assert_eq!(
+                p.colorless_notes(),
+                mods.has(Mod::Colorless) || mods.has(Mod::Echo),
+                "{mods:?}"
+            );
+            assert_eq!(p.has_snake(), mods.has(Mod::Snake), "{mods:?}");
+            assert_eq!(p.has_tilt(), mods.has(Mod::Tilt), "{mods:?}");
+            assert_eq!(p.has_spin(), mods.has(Mod::Spin), "{mods:?}");
+            assert_eq!(p.has_mania(), mods.has(Mod::Mania), "{mods:?}");
+            assert_eq!(p.has_barrel_roll(), mods.has(Mod::BarrelRoll), "{mods:?}");
+            assert_eq!(
+                p.turns_playfield(),
+                mods.has(Mod::Tilt)
+                    || mods.has(Mod::Spin)
+                    || mods.has(Mod::Mania)
+                    || mods.has(Mod::BarrelRoll)
+                    || mods.has(Mod::Crossfire),
+                "{mods:?}"
+            );
+            assert_eq!(p.has_flashlight(), mods.has(Mod::Flashlight), "{mods:?}");
+            assert_eq!(p.has_spotlight(), mods.has(Mod::Spotlight), "{mods:?}");
+            assert_eq!(p.has_blackout(), mods.has(Mod::Blackout), "{mods:?}");
+            assert_eq!(p.has_flip_flop(), mods.has(Mod::FlipFlop), "{mods:?}");
+            assert_eq!(p.has_pulse(), mods.has(Mod::Pulse), "{mods:?}");
+            assert_eq!(p.has_stutter(), mods.has(Mod::Stutter), "{mods:?}");
+            assert_eq!(p.has_panic(), mods.has(Mod::Panic), "{mods:?}");
+            assert_eq!(p.has_mercy(), mods.has(Mod::Mercy), "{mods:?}");
+            assert_eq!(p.has_lag_spike(), mods.has(Mod::LagSpike), "{mods:?}");
+            assert_eq!(p.has_moonwalk(), mods.has(Mod::Moonwalk), "{mods:?}");
+            assert_eq!(p.has_shapeshift(), mods.has(Mod::Shapeshift), "{mods:?}");
+            assert_eq!(p.has_portal(), mods.has(Mod::Portal), "{mods:?}");
+        }
     }
 }

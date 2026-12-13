@@ -1,4 +1,4 @@
-use super::{Mod::Crossfire, ModDef};
+use super::{Mod::Crossfire, ModDef, ModRule};
 
 pub(super) const DEF: ModDef = ModDef {
     acronym: "PT",
@@ -8,5 +8,6 @@ pub(super) const DEF: ModDef = ModDef {
     shuffle_cost: Some(2),
     conflicts: &[Crossfire],
     in_rework: true,
+    rules: ModRule::PORTAL,
     ..ModDef::DEFAULT
 };

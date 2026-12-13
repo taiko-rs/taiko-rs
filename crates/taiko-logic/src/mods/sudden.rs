@@ -1,6 +1,6 @@
 use super::{
     Mod::{Hidden, Memory, Radar},
-    ModDef,
+    ModDef, ModRule,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -11,5 +11,6 @@ pub(super) const DEF: ModDef = ModDef {
     shuffle_cost: Some(2),
     conflicts: &[Hidden, Memory, Radar],
     obscures: true,
+    rules: ModRule::SUDDEN,
     ..ModDef::DEFAULT
 };

@@ -1,4 +1,4 @@
-use super::{Mod::Multiverse, ModDef};
+use super::{Mod::Multiverse, ModDef, ModRule};
 
 pub(super) const DEF: ModDef = ModDef {
     acronym: "BA",
@@ -9,5 +9,6 @@ pub(super) const DEF: ModDef = ModDef {
     // Its playfields are small windows side by side: nothing may move them off their spots,
     // light only one of them or take its colours away.
     conflicts: &[Multiverse],
+    rules: ModRule::BARREL_ROLL,
     ..ModDef::DEFAULT
 };
