@@ -1,4 +1,5 @@
 use super::clips::Clip;
+use super::effects::{self, Combine, FieldParam, NoteParam, Param, Stage, Unit};
 use super::graph::Graph;
 use super::path::NotePath;
 use super::track::{Key, Track};
@@ -76,24 +77,6 @@ impl PropGroup {
 }
 
 impl FieldProp {
-    /// Multiplier applied to deviation from default when Reduce Effects is enabled.
-    pub fn calm(self) -> f64 {
-        match self {
-            FieldProp::Flash | FieldProp::Glitch | FieldProp::Chroma => 0.25,
-            FieldProp::X
-            | FieldProp::Y
-            | FieldProp::Rotation
-            | FieldProp::Zoom
-            | FieldProp::StretchX
-            | FieldProp::StretchY
-            | FieldProp::Blackout
-            | FieldProp::EchoRot
-            | FieldProp::SliceY
-            | FieldProp::SliceX => 0.5,
-            _ => 1.0,
-        }
-    }
-
     pub const ALL: [FieldProp; 29] = [
         FieldProp::X,
         FieldProp::Y,
@@ -126,194 +109,66 @@ impl FieldProp {
         FieldProp::Drum,
     ];
 
-    pub fn name(self) -> &'static str {
-        match self {
-            FieldProp::X => "x",
-            FieldProp::Y => "y",
-            FieldProp::Rotation => "rotation",
-            FieldProp::Zoom => "zoom",
-            FieldProp::Scroll => "scroll",
-            FieldProp::StretchX => "stretch_x",
-            FieldProp::StretchY => "stretch_y",
-            FieldProp::Flip => "flip",
-            FieldProp::Flash => "flash",
-            FieldProp::Vignette => "vignette",
-            FieldProp::Wash => "wash",
-            FieldProp::WashHue => "wash_hue",
-            FieldProp::Glitch => "glitch",
-            FieldProp::Chroma => "chroma",
-            FieldProp::Fade => "fade",
-            FieldProp::LaneFade => "lane_fade",
-            FieldProp::Blackout => "blackout",
-            FieldProp::Backdrop => "backdrop",
-            FieldProp::Echo => "echo",
-            FieldProp::EchoX => "echo_x",
-            FieldProp::EchoY => "echo_y",
-            FieldProp::EchoRot => "echo_rot",
-            FieldProp::EchoZoom => "echo_zoom",
-            FieldProp::EchoFade => "echo_fade",
-            FieldProp::Kaleido => "kaleido",
-            FieldProp::Slices => "slices",
-            FieldProp::SliceY => "slice_y",
-            FieldProp::SliceX => "slice_x",
-            FieldProp::Drum => "drum",
-        }
+    pub const COUNT: usize = Self::ALL.len();
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self as usize
     }
 
-    pub fn group(self) -> PropGroup {
-        match self {
-            FieldProp::X
-            | FieldProp::Y
-            | FieldProp::Rotation
-            | FieldProp::Zoom
-            | FieldProp::Scroll
-            | FieldProp::StretchX
-            | FieldProp::StretchY
-            | FieldProp::Flip
-            | FieldProp::Drum => PropGroup::Move,
-            FieldProp::Flash
-            | FieldProp::Vignette
-            | FieldProp::Wash
-            | FieldProp::WashHue
-            | FieldProp::Glitch
-            | FieldProp::Chroma
-            | FieldProp::Fade
-            | FieldProp::LaneFade
-            | FieldProp::Blackout
-            | FieldProp::Backdrop => PropGroup::Look,
-            _ => PropGroup::Clones,
-        }
+    #[inline]
+    pub const fn spec(self) -> &'static FieldParam {
+        &effects::FIELD_PARAMS[self as usize]
     }
 
-    pub fn about(self) -> &'static str {
-        match self {
-            FieldProp::X => "Slides the whole playfield right (left below 0), in virtual units.",
-            FieldProp::Y => "Slides the whole playfield down (up below 0), in virtual units.",
-            FieldProp::Rotation => {
-                "Turns the playfield clockwise about the hit target, in degrees."
-            }
-            FieldProp::Zoom => "Scales the playfield about the hit target. 1 is normal.",
-            FieldProp::Scroll => {
-                "How fast notes scroll, as a multiple of the map's. Draws only: hit times never move."
-            }
-            FieldProp::StretchX => "Makes the playfield wider (above 1) or thinner (below 1).",
-            FieldProp::StretchY => "Makes the playfield taller (above 1) or flatter (below 1).",
-            FieldProp::Flip => {
-                "Turns the playfield over like a page: 0 as it is, 0.5 edge on, 1 mirrored with the drum on the right."
-            }
-            FieldProp::Flash => "A white flash added over everything. 0 none, 1 white-out.",
-            FieldProp::Vignette => "Darkens the edges of the screen. 0 none, 1 nearly black.",
-            FieldProp::Wash => "How strongly a colour is laid over the playfield.",
-            FieldProp::WashHue => {
-                "The wash's colour as a hue in degrees (0 red, 120 green, 240 blue)."
-            }
-            FieldProp::Glitch => {
-                "Tears the playfield into shifted slices that flicker. 0 none, 1 wrecked."
-            }
-            FieldProp::Chroma => {
-                "Pushes a red and a blue copy apart from the picture, in virtual units."
-            }
-            FieldProp::Fade => {
-                "How see-through the whole playfield is: 0 solid, 1 gone. The notes are still there to hit."
-            }
-            FieldProp::LaneFade => {
-                "How see-through the lane is, the notes and drum kept: 0 solid, 1 gone."
-            }
-            FieldProp::Blackout => {
-                "Black over the whole screen, the playfield too: 0 none, 1 black. Text over the lane and flashes still show."
-            }
-            FieldProp::Backdrop => {
-                "Black behind the playfield, over the background: 0 none, 1 only the playfield on black."
-            }
-            FieldProp::Echo => "How many fading copies trail behind the playfield (up to 8).",
-            FieldProp::EchoX => "How far each step back in the trail moves sideways.",
-            FieldProp::EchoY => "How far each step back in the trail moves down.",
-            FieldProp::EchoRot => "How many degrees each step back in the trail turns.",
-            FieldProp::EchoZoom => {
-                "How much each step back in the trail scales (1 keeps the size)."
-            }
-            FieldProp::EchoFade => {
-                "How much of its opacity each step back keeps (0.6: each is 60% of the last)."
-            }
-            FieldProp::Kaleido => {
-                "Rotated copies about the middle of the screen: how many in all (2 to 8)."
-            }
-            FieldProp::Slices => {
-                "Cuts the picture into this many upright pieces across the screen (2 to 12; below 2 it stays whole)."
-            }
-            FieldProp::SliceY => {
-                "How far the pieces are pushed up and down, every other one the other way, in virtual units."
-            }
-            FieldProp::SliceX => {
-                "How far the pieces spread out from the middle (together below 0), in virtual units."
-            }
-            FieldProp::Drum => {
-                "Slides the hit target along the lane, in virtual units. Notes still meet it on time."
-            }
-        }
+    #[inline]
+    pub const fn param(self) -> &'static Param {
+        &self.spec().param
     }
 
-    pub fn default_value(self) -> f64 {
-        match self {
-            FieldProp::X
-            | FieldProp::Y
-            | FieldProp::Rotation
-            | FieldProp::Flash
-            | FieldProp::Vignette
-            | FieldProp::Wash
-            | FieldProp::WashHue
-            | FieldProp::Glitch
-            | FieldProp::Chroma
-            | FieldProp::Fade
-            | FieldProp::LaneFade
-            | FieldProp::Blackout
-            | FieldProp::Backdrop
-            | FieldProp::Echo
-            | FieldProp::EchoY
-            | FieldProp::EchoRot
-            | FieldProp::Flip
-            | FieldProp::Kaleido
-            | FieldProp::Slices
-            | FieldProp::SliceY
-            | FieldProp::SliceX
-            | FieldProp::Drum => 0.0,
-            FieldProp::Zoom
-            | FieldProp::Scroll
-            | FieldProp::StretchX
-            | FieldProp::StretchY
-            | FieldProp::EchoZoom => 1.0,
-            FieldProp::EchoX => -30.0,
-            FieldProp::EchoFade => 0.6,
-        }
+    #[inline]
+    pub fn from_name(name: &str) -> Option<FieldProp> {
+        effects::field_prop_by_name(name)
     }
 
-    pub fn range(self) -> (f64, f64) {
-        match self {
-            FieldProp::X | FieldProp::Y => (-2000.0, 2000.0),
-            FieldProp::Rotation | FieldProp::WashHue => (-3600.0, 3600.0),
-            FieldProp::Zoom => (0.05, 8.0),
-            FieldProp::Scroll => (0.1, 8.0),
-            FieldProp::StretchX | FieldProp::StretchY => (0.1, 4.0),
-            FieldProp::Flash
-            | FieldProp::Vignette
-            | FieldProp::Wash
-            | FieldProp::Glitch
-            | FieldProp::Flip
-            | FieldProp::Fade
-            | FieldProp::LaneFade
-            | FieldProp::Blackout
-            | FieldProp::Backdrop
-            | FieldProp::EchoFade => (0.0, 1.0),
-            FieldProp::Chroma => (0.0, 80.0),
-            FieldProp::Echo | FieldProp::Kaleido => (0.0, 8.0),
-            FieldProp::EchoX | FieldProp::EchoY | FieldProp::SliceY | FieldProp::SliceX => {
-                (-400.0, 400.0)
-            }
-            FieldProp::Slices => (0.0, MAX_SLICES as f64),
-            FieldProp::EchoRot => (-90.0, 90.0),
-            FieldProp::EchoZoom => (0.5, 1.5),
-            FieldProp::Drum => (0.0, 600.0),
-        }
+    #[inline]
+    pub const fn calm(self) -> f64 {
+        self.spec().calm
+    }
+
+    #[inline]
+    pub const fn name(self) -> &'static str {
+        self.spec().param.name
+    }
+
+    #[inline]
+    pub const fn group(self) -> PropGroup {
+        self.spec().group
+    }
+
+    #[inline]
+    pub const fn stage(self) -> Stage {
+        self.spec().stage
+    }
+
+    #[inline]
+    pub const fn unit(self) -> Unit {
+        self.spec().param.unit
+    }
+
+    #[inline]
+    pub const fn about(self) -> &'static str {
+        self.spec().about
+    }
+
+    #[inline]
+    pub const fn default_value(self) -> f64 {
+        self.spec().param.default
+    }
+
+    #[inline]
+    pub const fn range(self) -> (f64, f64) {
+        self.spec().param.range()
     }
 }
 
@@ -348,79 +203,61 @@ impl NoteProp {
         NoteProp::TintHue,
     ];
 
+    pub const COUNT: usize = Self::ALL.len();
+
     #[inline]
-    pub fn name(self) -> &'static str {
-        match self {
-            NoteProp::Dx => "dx",
-            NoteProp::Dy => "dy",
-            NoteProp::Scale => "scale",
-            NoteProp::Opacity => "opacity",
-            NoteProp::Hidden => "hidden",
-            NoteProp::Swirl => "swirl",
-            NoteProp::StretchX => "stretch_x",
-            NoteProp::StretchY => "stretch_y",
-            NoteProp::Tint => "tint",
-            NoteProp::TintHue => "tint_hue",
-        }
+    pub const fn index(self) -> usize {
+        self as usize
     }
 
     #[inline]
-    pub fn about(self) -> &'static str {
-        match self {
-            NoteProp::Dx => "Slides the notes of the group sideways on screen.",
-            NoteProp::Dy => "Slides the notes of the group up or down on screen.",
-            NoteProp::Scale => "Makes the notes bigger (above 1) or smaller.",
-            NoteProp::Opacity => "How see-through the notes are. 0 is invisible, 1 solid.",
-            NoteProp::Hidden => "1 hides the notes completely. They are still there to hit.",
-            NoteProp::Swirl => {
-                "Turns each note about the drum, in degrees: the further out, the wider the swing."
-            }
-            NoteProp::StretchX => "Makes each note wider (above 1) or thinner (below 1).",
-            NoteProp::StretchY => "Makes each note taller (above 1) or flatter (below 1).",
-            NoteProp::Tint => {
-                "How far the notes turn to the tint colour: 0 their own colour, 1 all of it."
-            }
-            NoteProp::TintHue => {
-                "The tint colour as a hue in degrees (0 red, 60 yellow, 120 green, 240 blue)."
-            }
-        }
+    pub const fn spec(self) -> &'static NoteParam {
+        &effects::NOTE_PARAMS[self as usize]
     }
 
-    pub fn default_value(self) -> f64 {
-        match self {
-            NoteProp::Dx
-            | NoteProp::Dy
-            | NoteProp::Hidden
-            | NoteProp::Swirl
-            | NoteProp::Tint
-            | NoteProp::TintHue => 0.0,
-            NoteProp::Scale | NoteProp::Opacity | NoteProp::StretchX | NoteProp::StretchY => 1.0,
-        }
+    #[inline]
+    pub const fn param(self) -> &'static Param {
+        &self.spec().param
     }
 
-    /// Combines song-time `song` value with beat-relative `near` value and clamps to range.
+    #[inline]
+    pub fn from_name(name: &str) -> Option<NoteProp> {
+        effects::note_prop_by_name(name)
+    }
+
+    #[inline]
+    pub const fn name(self) -> &'static str {
+        self.spec().param.name
+    }
+
+    #[inline]
+    pub const fn unit(self) -> Unit {
+        self.spec().param.unit
+    }
+
+    #[inline]
+    pub const fn about(self) -> &'static str {
+        self.spec().about
+    }
+
+    #[inline]
+    pub const fn default_value(self) -> f64 {
+        self.spec().param.default
+    }
+
     pub fn before(self, song: f64, near: f64) -> f64 {
-        let v = match self {
-            NoteProp::Dx | NoteProp::Dy | NoteProp::Swirl | NoteProp::Tint => song + near,
-            NoteProp::Scale | NoteProp::Opacity | NoteProp::StretchX | NoteProp::StretchY => {
-                song * near
-            }
-            NoteProp::Hidden => song.max(near),
-            NoteProp::TintHue => near,
+        let v = match self.spec().combine {
+            Combine::Add => song + near,
+            Combine::Mul => song * near,
+            Combine::Max => song.max(near),
+            Combine::Replace => near,
         };
-        let (lo, hi) = self.range();
-        v.clamp(lo, hi)
+        self.param().clamp(v)
     }
 
-    pub fn range(self) -> (f64, f64) {
-        match self {
-            NoteProp::Dx | NoteProp::Dy => (-1000.0, 1000.0),
-            NoteProp::Scale => (0.05, 6.0),
-            NoteProp::Opacity | NoteProp::Hidden | NoteProp::Tint => (0.0, 1.0),
-            NoteProp::Swirl => (-720.0, 720.0),
-            NoteProp::StretchX | NoteProp::StretchY => (0.1, 4.0),
-            NoteProp::TintHue => (-3600.0, 3600.0),
-        }
+    #[inline]
+    pub const fn range(self) -> (f64, f64) {
+        self.spec().param.range()
     }
 }
 
@@ -770,23 +607,21 @@ impl Gimmick {
             g.notes.dedup();
             g.notes.truncate(budget);
             budget -= g.notes.len();
-            g.tracks
-                .retain(|k, _| NoteProp::ALL.iter().any(|p| p.name() == k));
+            g.tracks.retain(|k, _| NoteProp::from_name(k).is_some());
             for (name, t) in g.tracks.iter_mut() {
                 t.sanitize();
-                if let Some(p) = NoteProp::ALL.iter().find(|p| p.name() == name) {
+                if let Some(p) = NoteProp::from_name(name) {
                     let (lo, hi) = p.range();
                     t.keys.iter_mut().for_each(|k| k.v = k.v.clamp(lo, hi));
                 }
             }
             g.tracks.retain(|_, t| !t.is_empty());
-            g.before
-                .retain(|k, _| NoteProp::ALL.iter().any(|p| p.name() == k));
+            g.before.retain(|k, _| NoteProp::from_name(k).is_some());
             for (name, t) in g.before.iter_mut() {
                 t.sanitize();
                 let (far, after) = BEFORE_BEATS;
                 t.keys.retain(|k| (-after..=far).contains(&k.t));
-                if let Some(p) = NoteProp::ALL.iter().find(|p| p.name() == name) {
+                if let Some(p) = NoteProp::from_name(name) {
                     let (lo, hi) = p.range();
                     t.keys.iter_mut().for_each(|k| k.v = k.v.clamp(lo, hi));
                 }
@@ -807,11 +642,10 @@ impl Gimmick {
                 0.0
             };
         }
-        self.field
-            .retain(|k, _| FieldProp::ALL.iter().any(|p| p.name() == k));
+        self.field.retain(|k, _| FieldProp::from_name(k).is_some());
         for (name, t) in self.field.iter_mut() {
             t.sanitize();
-            if let Some(p) = FieldProp::ALL.iter().find(|p| p.name() == name) {
+            if let Some(p) = FieldProp::from_name(name) {
                 let (lo, hi) = p.range();
                 t.keys.iter_mut().for_each(|k| k.v = k.v.clamp(lo, hi));
             }

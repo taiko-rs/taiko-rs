@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::collections::HashMap;
 
 use super::clips::{self, CopyProp, MAX_COPIES, Notes, Target as ClipTarget, When};
+use super::effects::{self, EffectSpec, MAX_EFFECT_PARAMS, Stage};
 use super::gimmick::{FieldProp, Gimmick, NoteProp};
 use super::graph::{Kind, MAX_STEPS, MAX_TRIGGERS_PER_NODE, Node, Port, Target};
 
@@ -19,16 +20,35 @@ pub struct CopyFx {
     pub lane_fade: f32,
 }
 
+impl CopyFx {
+    #[inline]
+    pub fn from_values(values: &[f64; CopyProp::COUNT]) -> CopyFx {
+        CopyFx {
+            show: values[CopyProp::Show.index()] as f32,
+            x: values[CopyProp::X.index()] as f32,
+            y: values[CopyProp::Y.index()] as f32,
+            turn: values[CopyProp::Turn.index()] as f32,
+            zoom: values[CopyProp::Zoom.index()] as f32,
+            lane_fade: values[CopyProp::LaneFade.index()] as f32,
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, prop: CopyProp) -> f64 {
+        match prop {
+            CopyProp::Show => f64::from(self.show),
+            CopyProp::X => f64::from(self.x),
+            CopyProp::Y => f64::from(self.y),
+            CopyProp::Turn => f64::from(self.turn),
+            CopyProp::Zoom => f64::from(self.zoom),
+            CopyProp::LaneFade => f64::from(self.lane_fade),
+        }
+    }
+}
+
 impl Default for CopyFx {
     fn default() -> Self {
-        CopyFx {
-            show: 0.0,
-            x: 0.0,
-            y: 0.0,
-            turn: 0.0,
-            zoom: 1.0,
-            lane_fade: 0.0,
-        }
+        CopyFx::from_values(&effects::COPY_DEFAULTS)
     }
 }
 
@@ -77,43 +97,144 @@ pub struct FieldFx {
     pub seed: u64,
 }
 
+impl FieldFx {
+    #[inline]
+    pub fn from_values(
+        values: &[f64; FieldProp::COUNT],
+        lane_shape: u8,
+        lane_bend: f32,
+        copies: [CopyFx; MAX_COPIES],
+        seed: u64,
+    ) -> FieldFx {
+        FieldFx {
+            x: values[FieldProp::X.index()] as f32,
+            y: values[FieldProp::Y.index()] as f32,
+            rotation: values[FieldProp::Rotation.index()] as f32,
+            zoom: values[FieldProp::Zoom.index()] as f32,
+            scroll: values[FieldProp::Scroll.index()],
+            drum: values[FieldProp::Drum.index()] as f32,
+            stretch_x: values[FieldProp::StretchX.index()] as f32,
+            stretch_y: values[FieldProp::StretchY.index()] as f32,
+            flip: values[FieldProp::Flip.index()] as f32,
+            lane_shape,
+            lane_bend,
+            flash: values[FieldProp::Flash.index()] as f32,
+            vignette: values[FieldProp::Vignette.index()] as f32,
+            wash: values[FieldProp::Wash.index()] as f32,
+            wash_hue: values[FieldProp::WashHue.index()] as f32,
+            glitch: values[FieldProp::Glitch.index()] as f32,
+            chroma: values[FieldProp::Chroma.index()] as f32,
+            fade: values[FieldProp::Fade.index()] as f32,
+            lane_fade: values[FieldProp::LaneFade.index()] as f32,
+            blackout: values[FieldProp::Blackout.index()] as f32,
+            backdrop: values[FieldProp::Backdrop.index()] as f32,
+            echo: values[FieldProp::Echo.index()] as f32,
+            echo_x: values[FieldProp::EchoX.index()] as f32,
+            echo_y: values[FieldProp::EchoY.index()] as f32,
+            echo_rot: values[FieldProp::EchoRot.index()] as f32,
+            echo_zoom: values[FieldProp::EchoZoom.index()] as f32,
+            echo_fade: values[FieldProp::EchoFade.index()] as f32,
+            kaleido: values[FieldProp::Kaleido.index()] as f32,
+            slices: values[FieldProp::Slices.index()] as f32,
+            slice_y: values[FieldProp::SliceY.index()] as f32,
+            slice_x: values[FieldProp::SliceX.index()] as f32,
+            copies,
+            seed,
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, prop: FieldProp) -> f64 {
+        match prop {
+            FieldProp::X => f64::from(self.x),
+            FieldProp::Y => f64::from(self.y),
+            FieldProp::Rotation => f64::from(self.rotation),
+            FieldProp::Zoom => f64::from(self.zoom),
+            FieldProp::Scroll => self.scroll,
+            FieldProp::StretchX => f64::from(self.stretch_x),
+            FieldProp::StretchY => f64::from(self.stretch_y),
+            FieldProp::Flip => f64::from(self.flip),
+            FieldProp::Flash => f64::from(self.flash),
+            FieldProp::Vignette => f64::from(self.vignette),
+            FieldProp::Wash => f64::from(self.wash),
+            FieldProp::WashHue => f64::from(self.wash_hue),
+            FieldProp::Glitch => f64::from(self.glitch),
+            FieldProp::Chroma => f64::from(self.chroma),
+            FieldProp::Fade => f64::from(self.fade),
+            FieldProp::LaneFade => f64::from(self.lane_fade),
+            FieldProp::Blackout => f64::from(self.blackout),
+            FieldProp::Backdrop => f64::from(self.backdrop),
+            FieldProp::Echo => f64::from(self.echo),
+            FieldProp::EchoX => f64::from(self.echo_x),
+            FieldProp::EchoY => f64::from(self.echo_y),
+            FieldProp::EchoRot => f64::from(self.echo_rot),
+            FieldProp::EchoZoom => f64::from(self.echo_zoom),
+            FieldProp::EchoFade => f64::from(self.echo_fade),
+            FieldProp::Kaleido => f64::from(self.kaleido),
+            FieldProp::Slices => f64::from(self.slices),
+            FieldProp::SliceY => f64::from(self.slice_y),
+            FieldProp::SliceX => f64::from(self.slice_x),
+            FieldProp::Drum => f64::from(self.drum),
+        }
+    }
+
+    #[inline]
+    pub fn set(&mut self, prop: FieldProp, value: f64) {
+        match prop {
+            FieldProp::X => self.x = value as f32,
+            FieldProp::Y => self.y = value as f32,
+            FieldProp::Rotation => self.rotation = value as f32,
+            FieldProp::Zoom => self.zoom = value as f32,
+            FieldProp::Scroll => self.scroll = value,
+            FieldProp::StretchX => self.stretch_x = value as f32,
+            FieldProp::StretchY => self.stretch_y = value as f32,
+            FieldProp::Flip => self.flip = value as f32,
+            FieldProp::Flash => self.flash = value as f32,
+            FieldProp::Vignette => self.vignette = value as f32,
+            FieldProp::Wash => self.wash = value as f32,
+            FieldProp::WashHue => self.wash_hue = value as f32,
+            FieldProp::Glitch => self.glitch = value as f32,
+            FieldProp::Chroma => self.chroma = value as f32,
+            FieldProp::Fade => self.fade = value as f32,
+            FieldProp::LaneFade => self.lane_fade = value as f32,
+            FieldProp::Blackout => self.blackout = value as f32,
+            FieldProp::Backdrop => self.backdrop = value as f32,
+            FieldProp::Echo => self.echo = value as f32,
+            FieldProp::EchoX => self.echo_x = value as f32,
+            FieldProp::EchoY => self.echo_y = value as f32,
+            FieldProp::EchoRot => self.echo_rot = value as f32,
+            FieldProp::EchoZoom => self.echo_zoom = value as f32,
+            FieldProp::EchoFade => self.echo_fade = value as f32,
+            FieldProp::Kaleido => self.kaleido = value as f32,
+            FieldProp::Slices => self.slices = value as f32,
+            FieldProp::SliceY => self.slice_y = value as f32,
+            FieldProp::SliceX => self.slice_x = value as f32,
+            FieldProp::Drum => self.drum = value as f32,
+        }
+    }
+
+    #[inline]
+    pub fn to_values(&self) -> [f64; FieldProp::COUNT] {
+        std::array::from_fn(|i| self.get(FieldProp::ALL[i]))
+    }
+
+    #[inline]
+    pub fn effect_values(&self, effect: &EffectSpec, out: &mut [f32; MAX_EFFECT_PARAMS]) -> usize {
+        for (slot, &prop) in out.iter_mut().zip(effect.params.iter()) {
+            *slot = self.get(prop) as f32;
+        }
+        effect.params.len()
+    }
+
+    #[inline]
+    pub fn has_stage(&self, stage: Stage) -> bool {
+        effects::effects_for_stage(stage).any(|e| e.is_active(self))
+    }
+}
+
 impl Default for FieldFx {
     fn default() -> Self {
-        FieldFx {
-            x: 0.0,
-            y: 0.0,
-            rotation: 0.0,
-            zoom: 1.0,
-            scroll: 1.0,
-            drum: 0.0,
-            stretch_x: 1.0,
-            stretch_y: 1.0,
-            flip: 0.0,
-            lane_shape: 0,
-            lane_bend: 0.0,
-            flash: 0.0,
-            vignette: 0.0,
-            wash: 0.0,
-            wash_hue: 0.0,
-            glitch: 0.0,
-            chroma: 0.0,
-            fade: 0.0,
-            lane_fade: 0.0,
-            blackout: 0.0,
-            backdrop: 0.0,
-            echo: 0.0,
-            echo_x: FieldProp::EchoX.default_value() as f32,
-            echo_y: 0.0,
-            echo_rot: 0.0,
-            echo_zoom: 1.0,
-            echo_fade: FieldProp::EchoFade.default_value() as f32,
-            kaleido: 0.0,
-            slices: 0.0,
-            slice_y: 0.0,
-            slice_x: 0.0,
-            copies: Default::default(),
-            seed: 0,
-        }
+        FieldFx::from_values(&effects::FIELD_DEFAULTS, 0, 0.0, Default::default(), 0)
     }
 }
 
@@ -142,19 +263,20 @@ pub struct NoteFx {
     pub above: bool,
 }
 
-impl Default for NoteFx {
-    fn default() -> Self {
+impl NoteFx {
+    #[inline]
+    pub fn from_values(values: &[f64; NoteProp::COUNT]) -> NoteFx {
         NoteFx {
-            dx: 0.0,
-            dy: 0.0,
-            scale: 1.0,
-            opacity: 1.0,
-            hidden: false,
-            swirl: 0.0,
-            stretch_x: 1.0,
-            stretch_y: 1.0,
-            tint: 0.0,
-            tint_hue: 0.0,
+            dx: values[NoteProp::Dx.index()] as f32,
+            dy: values[NoteProp::Dy.index()] as f32,
+            scale: values[NoteProp::Scale.index()] as f32,
+            opacity: values[NoteProp::Opacity.index()] as f32,
+            hidden: values[NoteProp::Hidden.index()] >= 0.5,
+            swirl: values[NoteProp::Swirl.index()] as f32,
+            stretch_x: values[NoteProp::StretchX.index()] as f32,
+            stretch_y: values[NoteProp::StretchY.index()] as f32,
+            tint: values[NoteProp::Tint.index()] as f32,
+            tint_hue: values[NoteProp::TintHue.index()] as f32,
             path: None,
             lie_kat: None,
             lie_big: None,
@@ -162,12 +284,16 @@ impl Default for NoteFx {
             above: false,
         }
     }
-}
 
-impl NoteFx {
     #[inline]
     pub fn lies(&self) -> bool {
         (self.lie_kat.is_some() || self.lie_big.is_some()) && self.truth < 1.0
+    }
+}
+
+impl Default for NoteFx {
+    fn default() -> Self {
+        NoteFx::from_values(&effects::NOTE_DEFAULTS)
     }
 }
 
@@ -329,18 +455,6 @@ pub struct Runtime {
 }
 
 const SAME_NOTE_MS: f64 = 0.5;
-
-fn field_slot(p: FieldProp) -> usize {
-    FieldProp::ALL.iter().position(|q| *q == p).unwrap_or(0)
-}
-
-fn copy_slot(p: CopyProp) -> usize {
-    CopyProp::ALL.iter().position(|q| *q == p).unwrap_or(0)
-}
-
-fn note_slot(p: NoteProp) -> usize {
-    NoteProp::ALL.iter().position(|q| *q == p).unwrap_or(0)
-}
 
 impl Runtime {
     /// `note_times` are on the game clock, `shift` ms ahead of chart times.
@@ -763,15 +877,14 @@ impl Runtime {
                 continue;
             }
             match c.target() {
-                Some(ClipTarget::Field(p)) => field[field_slot(p)] += v,
+                Some(ClipTarget::Field(p)) => field[p.index()] += v,
                 Some(ClipTarget::Shake) => {
                     let slot = ((t / SHAKE_STEP_MS).floor() as i64) as u64;
                     let id = 1_000_000 + u64::from(c.id);
-                    field[field_slot(FieldProp::X)] += v * (hash01(seed, id * 2, slot) * 2.0 - 1.0);
-                    field[field_slot(FieldProp::Y)] +=
-                        v * (hash01(seed, id * 2 + 1, slot) * 2.0 - 1.0);
+                    field[FieldProp::X.index()] += v * (hash01(seed, id * 2, slot) * 2.0 - 1.0);
+                    field[FieldProp::Y.index()] += v * (hash01(seed, id * 2 + 1, slot) * 2.0 - 1.0);
                 }
-                Some(ClipTarget::Notes(None, p)) => all[note_slot(p)] += v,
+                Some(ClipTarget::Notes(None, p)) => all[p.index()] += v,
                 Some(ClipTarget::Lane(k)) => {
                     let v = v.clamp(0.0, 1.0);
                     if v > lane.1 {
@@ -780,12 +893,12 @@ impl Runtime {
                 }
                 Some(ClipTarget::Notes(Some(g), p)) => {
                     if let Some(row) = groups.get_mut(g) {
-                        row[note_slot(p)] += v;
+                        row[p.index()] += v;
                     }
                 }
                 Some(ClipTarget::Copy(k, p)) => {
                     if let Some(row) = copies.get_mut(k) {
-                        row[copy_slot(p)] += v;
+                        row[p.index()] += v;
                     }
                 }
                 Some(ClipTarget::Layer) | None => {}
@@ -1088,9 +1201,9 @@ impl Runtime {
                             let slot = ((t / SHAKE_STEP_MS).floor() as i64) as u64;
                             let fade = 1.0 - d / n.param(1);
                             let (a, id) = (n.param(0) * scale(m) * fade, u64::from(n.id));
-                            field[field_slot(FieldProp::X)] +=
+                            field[FieldProp::X.index()] +=
                                 a * (hash01(seed, id * 2, slot) * 2.0 - 1.0);
-                            field[field_slot(FieldProp::Y)] +=
+                            field[FieldProp::Y.index()] +=
                                 a * (hash01(seed, id * 2 + 1, slot) * 2.0 - 1.0);
                         }
                         0.0
@@ -1098,10 +1211,10 @@ impl Runtime {
                     _ => 0.0,
                 };
                 match n.target {
-                    Some(Target::Field(p)) => field[field_slot(p)] += amount,
+                    Some(Target::Field(p)) => field[p.index()] += amount,
                     Some(Target::Group(g, p)) => {
                         if let Some(row) = groups.get_mut(g) {
-                            row[note_slot(p)] += amount;
+                            row[p.index()] += amount;
                         }
                     }
                     None => {}
@@ -1144,73 +1257,41 @@ impl Runtime {
     /// Playfield state at game time `t`, scaled by `FieldProp::calm` when `calm` is true.
     pub fn field_with(&self, t: f64, calm: bool) -> FieldFx {
         let t = t - self.shift;
-        let v = |p: FieldProp| {
+        let mut values = [0.0; FieldProp::COUNT];
+        for spec in &effects::FIELD_PARAMS {
+            let p = spec.prop;
+            let default = spec.param.default;
             let base = self
                 .gimmick
                 .field_track(p)
-                .map_or(p.default_value(), |tr| tr.value(t, p.default_value()));
-            let add = self.field_delta[field_slot(p)];
+                .map_or(default, |tr| tr.value(t, default));
+            let add = self.field_delta[p.index()];
             let raw = if add == 0.0 {
                 base
             } else {
-                let (lo, hi) = p.range();
-                (base + add).clamp(lo, hi)
+                spec.param.clamp(base + add)
             };
-            if calm {
-                let d = p.default_value();
-                d + (raw - d) * p.calm()
+            values[p.index()] = if calm {
+                default + (raw - default) * spec.calm
             } else {
                 raw
-            }
-        };
-        FieldFx {
-            x: v(FieldProp::X) as f32,
-            y: v(FieldProp::Y) as f32,
-            rotation: v(FieldProp::Rotation) as f32,
-            zoom: v(FieldProp::Zoom) as f32,
-            scroll: v(FieldProp::Scroll),
-            drum: v(FieldProp::Drum) as f32,
-            stretch_x: v(FieldProp::StretchX) as f32,
-            stretch_y: v(FieldProp::StretchY) as f32,
-            flip: v(FieldProp::Flip) as f32,
-            lane_shape: self.lane.0,
-            lane_bend: self.lane.1 as f32,
-            flash: v(FieldProp::Flash) as f32,
-            vignette: v(FieldProp::Vignette) as f32,
-            wash: v(FieldProp::Wash) as f32,
-            wash_hue: v(FieldProp::WashHue) as f32,
-            glitch: v(FieldProp::Glitch) as f32,
-            chroma: v(FieldProp::Chroma) as f32,
-            fade: v(FieldProp::Fade) as f32,
-            lane_fade: v(FieldProp::LaneFade) as f32,
-            blackout: v(FieldProp::Blackout) as f32,
-            backdrop: v(FieldProp::Backdrop) as f32,
-            echo: v(FieldProp::Echo) as f32,
-            echo_x: v(FieldProp::EchoX) as f32,
-            echo_y: v(FieldProp::EchoY) as f32,
-            echo_rot: v(FieldProp::EchoRot) as f32,
-            echo_zoom: v(FieldProp::EchoZoom) as f32,
-            echo_fade: v(FieldProp::EchoFade) as f32,
-            kaleido: v(FieldProp::Kaleido) as f32,
-            slices: v(FieldProp::Slices) as f32,
-            slice_y: v(FieldProp::SliceY) as f32,
-            slice_x: v(FieldProp::SliceX) as f32,
-            copies: std::array::from_fn(|k| {
-                let c = |p: CopyProp| {
-                    let (lo, hi) = p.range();
-                    (p.default_value() + self.copy_delta[k][copy_slot(p)]).clamp(lo, hi) as f32
-                };
-                CopyFx {
-                    show: c(CopyProp::Show),
-                    x: c(CopyProp::X),
-                    y: c(CopyProp::Y),
-                    turn: c(CopyProp::Turn),
-                    zoom: c(CopyProp::Zoom),
-                    lane_fade: c(CopyProp::LaneFade),
-                }
-            }),
-            seed: self.gimmick.graph.seed,
+            };
         }
+        let copies = std::array::from_fn(|k| {
+            let mut copy_values = [0.0; CopyProp::COUNT];
+            for spec in &effects::COPY_PARAMS {
+                let i = spec.prop.index();
+                copy_values[i] = spec.param.clamp(spec.param.default + self.copy_delta[k][i]);
+            }
+            CopyFx::from_values(&copy_values)
+        });
+        FieldFx::from_values(
+            &values,
+            self.lane.0,
+            self.lane.1 as f32,
+            copies,
+            self.gimmick.graph.seed,
+        )
     }
 
     /// 0-based group index for note `i`, or `None`.
@@ -1408,13 +1489,6 @@ impl Runtime {
 
     fn fx_of(&self, gi: Option<usize>, hit: f64, t: f64, above: bool) -> Option<NoteFx> {
         let all = !above && self.all_notes_delta.iter().any(|&d| d != 0.0);
-        let all_delta = |p: NoteProp| {
-            if above {
-                0.0
-            } else {
-                self.all_notes_delta[note_slot(p)]
-            }
-        };
         if gi.is_none() && !all {
             return None;
         }
@@ -1423,41 +1497,29 @@ impl Runtime {
         let near = g
             .filter(|g| !g.before.is_empty())
             .map(|_| (hit - t) / self.beat_len(hit));
-        let song_value = |p: NoteProp| {
+        let mut values = [0.0; NoteProp::COUNT];
+        for spec in &effects::NOTE_PARAMS {
+            let p = spec.prop;
+            let i = p.index();
+            let default = spec.param.default;
             let base = g
                 .and_then(|g| g.track(p))
-                .map_or(p.default_value(), |tr| tr.value(t, p.default_value()));
+                .map_or(default, |tr| tr.value(t, default));
             let add = gi
                 .and_then(|gi| self.group_delta.get(gi))
-                .map_or(0.0, |row| row[note_slot(p)])
-                + all_delta(p);
-            if add == 0.0 {
+                .map_or(0.0, |row| row[i])
+                + if above { 0.0 } else { self.all_notes_delta[i] };
+            let song = if add == 0.0 {
                 base
             } else {
-                let (lo, hi) = p.range();
-                (base + add).clamp(lo, hi)
-            }
-        };
-        let v = |p: NoteProp| {
-            let song = song_value(p);
-            match (near, g.and_then(|g| g.before_track(p))) {
-                (Some(b), Some(tr)) => p.before(song, tr.value(b, p.default_value())),
+                spec.param.clamp(base + add)
+            };
+            values[i] = match (near, g.and_then(|g| g.before_track(p))) {
+                (Some(b), Some(tr)) => p.before(song, tr.value(b, default)),
                 _ => song,
-            }
-        };
-        Some(NoteFx {
-            dx: v(NoteProp::Dx) as f32,
-            dy: v(NoteProp::Dy) as f32,
-            scale: v(NoteProp::Scale) as f32,
-            opacity: v(NoteProp::Opacity) as f32,
-            hidden: v(NoteProp::Hidden) >= 0.5,
-            swirl: v(NoteProp::Swirl) as f32,
-            stretch_x: v(NoteProp::StretchX) as f32,
-            stretch_y: v(NoteProp::StretchY) as f32,
-            tint: v(NoteProp::Tint) as f32,
-            tint_hue: v(NoteProp::TintHue) as f32,
-            ..NoteFx::default()
-        })
+            };
+        }
+        Some(NoteFx::from_values(&values))
     }
 }
 
