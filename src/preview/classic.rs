@@ -1,7 +1,19 @@
 //! Song select's details panel as 1.0 drew it, for its look under Settings > System >
 //! Legacy menu (`Config::legacy_menu`).
 
-use super::*;
+use std::time::Instant;
+
+use crate::difficulty::Graph;
+use crate::game;
+use crate::hit::{Canvas, Hit};
+use crate::library::Entry;
+use crate::render::{VIRTUAL_HEIGHT, accent, rgba};
+
+use super::PREVIEW_SIZE;
+use super::panel::{STAT_GAP, draw_hit_windows, left_out_label, wrap};
+use super::reach::lane_fit;
+use super::timeline::{END_MARKER, MARKER, draw_play_button, fmt_time, strain_colour};
+use super::types::{Preview, StatCell, StatRow};
 
 impl Preview {
     /// `Preview::draw_panel` as it was in 1.0.
