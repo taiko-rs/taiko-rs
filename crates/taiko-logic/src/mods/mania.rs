@@ -2,7 +2,7 @@ use super::{
     Mod::{
         Crossfire, Echo, Elbow, Loop, Maze, Multiverse, Shapeshift, Spin, Spiral, UTurn, Zigzag,
     },
-    ModDef,
+    ModDef, ModRule,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -14,5 +14,6 @@ pub(super) const DEF: ModDef = ModDef {
     conflicts: &[
         Spin, Zigzag, UTurn, Spiral, Loop, Elbow, Maze, Shapeshift, Multiverse, Crossfire, Echo,
     ],
+    rules: ModRule::MANIA,
     ..ModDef::DEFAULT
 };

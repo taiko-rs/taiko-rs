@@ -1,6 +1,6 @@
 use super::{
     Mod::{Blackout, Flashlight, Hidden, Memory, Multiverse, Spotlight, Sudden},
-    ModDef,
+    ModDef, ModRule,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -15,5 +15,6 @@ pub(super) const DEF: ModDef = ModDef {
         Hidden, Sudden, Memory, Flashlight, Spotlight, Blackout, Multiverse,
     ],
     obscures: true,
+    rules: ModRule::RADAR,
     ..ModDef::DEFAULT
 };

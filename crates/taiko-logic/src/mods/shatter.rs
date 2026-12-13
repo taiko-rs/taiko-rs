@@ -1,4 +1,4 @@
-use super::{Mod::Crossfire, ModDef};
+use super::{Mod::Crossfire, ModDef, ModRule};
 
 pub(super) const DEF: ModDef = ModDef {
     acronym: "SH",
@@ -7,5 +7,6 @@ pub(super) const DEF: ModDef = ModDef {
     multiplier: 1.04,
     shuffle_cost: Some(1),
     conflicts: &[Crossfire],
+    rules: ModRule::SHATTER,
     ..ModDef::DEFAULT
 };

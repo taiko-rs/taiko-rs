@@ -1,6 +1,6 @@
 use super::{
     Mod::{Echo, Multiverse},
-    ModDef,
+    ModDef, ModRule,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -11,5 +11,6 @@ pub(super) const DEF: ModDef = ModDef {
     shuffle_cost: Some(3),
     conflicts: &[Multiverse, Echo],
     obscures: true,
+    rules: ModRule::COLORLESS,
     ..ModDef::DEFAULT
 };

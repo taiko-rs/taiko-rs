@@ -1,6 +1,6 @@
 use super::{
     Mod::{Flashlight, Multiverse, Radar},
-    ModDef,
+    ModDef, ModRule,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -11,5 +11,6 @@ pub(super) const DEF: ModDef = ModDef {
     shuffle_cost: Some(3),
     conflicts: &[Flashlight, Multiverse, Radar],
     obscures: true,
+    rules: ModRule::SPOTLIGHT,
     ..ModDef::DEFAULT
 };

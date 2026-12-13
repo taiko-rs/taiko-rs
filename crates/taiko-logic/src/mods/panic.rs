@@ -1,4 +1,4 @@
-use super::{Mod::Mercy, ModDef};
+use super::{Mod::Mercy, ModDef, ModRule};
 
 pub(super) const DEF: ModDef = ModDef {
     acronym: "PN",
@@ -7,5 +7,6 @@ pub(super) const DEF: ModDef = ModDef {
     multiplier: 1.04,
     shuffle_cost: Some(2),
     conflicts: &[Mercy],
+    rules: ModRule::PANIC,
     ..ModDef::DEFAULT
 };

@@ -172,10 +172,10 @@ impl Play {
                         "[{}]  OD {:.1}  HP {:.1}{rate}",
                         m.version,
                         crate::beatmap::od_at_rate(
-                            self.game.mods().od_with(m.od, self.game.od_override()),
+                            self.game.pipeline().od_with(m.od, self.game.od_override()),
                             self.game.rate(),
                         ),
-                        self.game.mods().hp(m.hp),
+                        self.game.pipeline().hp(m.hp),
                     ),
                 ),
             );
@@ -727,7 +727,7 @@ impl Play {
                 rgba(0x3a3a4e, 1.0),
                 1.0,
             );
-            let active = self.game.mods().has(Mod::ActiveHealth);
+            let active = self.game.pipeline().active_health();
             let fill = if active {
                 if hp >= 0.25 { 0x6FE0A0 } else { 0xEB452C }
             } else if hp >= 0.5 {

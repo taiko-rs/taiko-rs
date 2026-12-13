@@ -128,7 +128,7 @@ impl View {
 
 impl View {
     pub(super) fn for_play(g: &Game) -> View {
-        let (map, mods) = (g.map(), g.mods());
+        let (map, pipeline) = (g.map(), g.pipeline());
         // Floored only against 0; slow gimmick SVs can keep notes on screen ~40s ahead.
         let min_velocity = map
             .notes
@@ -137,7 +137,7 @@ impl View {
             .chain(map.barlines.iter().map(|b| b.velocity.abs()))
             .fold(f64::INFINITY, f64::min)
             .max(1e-6);
-        let sections = if mods.has(Mod::Roulette) {
+        let sections = if pipeline.has_roulette() {
             roulette_sections(map)
                 .into_iter()
                 .zip(map.barlines.iter().step_by(4))
@@ -146,7 +146,7 @@ impl View {
         } else {
             Vec::new()
         };
-        let decoys = if mods.has(Mod::Decoy) {
+        let decoys = if pipeline.has_decoy() {
             decoys(map)
         } else {
             Vec::new()
@@ -160,7 +160,7 @@ impl View {
                     .map_or(1, |i| g.flows()[i])
             })
             .collect();
-        let lies = if mods.has(Mod::Liar) {
+        let lies = if pipeline.has_liar() {
             lies(map)
         } else {
             Vec::new()
@@ -170,7 +170,7 @@ impl View {
             .map(|n| n.velocity.abs())
             .fold(min_velocity, f64::min);
         let universe_count = g.universe_count().unwrap_or_else(multiverse::get_count);
-        let focus_switches = if mods.has(Mod::Multiverse) {
+        let focus_switches = if pipeline.has_multiverse() {
             focus_switches_for(map, universe_count)
         } else {
             Vec::new()
@@ -352,14 +352,15 @@ impl Play {
             }
         }
         self.draw_layers(c, true);
-        if self.game.mods().has(Mod::Multiverse) {
+        let pipeline = self.game.pipeline();
+        if pipeline.has_multiverse() {
             self.draw_multiverse(c, scroll_speed);
         } else {
             let uni = Universe {
                 colours: crate::game::note_colours(),
                 ..Universe::CLASSIC
             };
-            self.draw_field(c, scroll_speed, Focus::FULL, &uni, self.game.mods());
+            self.draw_field(c, scroll_speed, Focus::FULL, &uni, pipeline);
         }
         self.draw_layers(c, false);
     }
@@ -459,7 +460,7 @@ impl Play {
         let mut order: Vec<usize> = (0..count).collect();
         let rank = |f: usize| 2.0 * looks[f].focus + looks[f].aim;
         order.sort_by(|&a, &b| rank(a).total_cmp(&rank(b)));
-        let drum_x = if self.game.mods().has(Mod::Mirror) {
+        let drum_x = if self.game.pipeline().has_mirror() {
             inner - HIT_X
         } else {
             HIT_X
@@ -479,7 +480,7 @@ impl Play {
                 scroll_speed,
                 l,
                 &universes[i],
-                base.plus(universes[i].mods),
+                base.plus(universes[i].mods).pipeline(),
             );
             c.width = w;
             let field_zone = self.view.zone.take();
@@ -567,7 +568,7 @@ impl Play {
         scroll_speed: f64,
         look: Focus,
         uni: &Universe,
-        mods: Mods,
+        pipeline: ModPipeline,
     ) {
         use std::f32::consts::{PI, TAU};
         // Scrolling elements use visual time (`vt`); hit/press animations stay on audio time (`t`).
@@ -575,8 +576,8 @@ impl Play {
         let vt = self.visual_time();
         let w = c.width;
         let start_shape = c.shapes.len();
-        let party = mods.has(Mod::Party);
-        let crossfire = mods.has(Mod::Crossfire);
+        let party = pipeline.has_party();
+        let crossfire = pipeline.has_crossfire();
         let side_of = |kind: Kind, s: f32| {
             if crossfire && kind == Kind::Kat {
                 -s
@@ -584,7 +585,7 @@ impl Play {
                 s
             }
         };
-        let boxed = mods.has(Mod::Multiverse);
+        let boxed = pipeline.has_multiverse();
         let lane_top = LANE_Y - LANE_H / 2.0;
         let cp = beatmap::control_point_at(&self.game.map().control_points, vt);
         let beat_phase = cp.beat_phase(vt) as f32;
@@ -592,7 +593,7 @@ impl Play {
         let pulse = (1.0 - beat_phase).powi(3);
         let kiai = cp.kiai && self.view.kiai_effects;
         let in_kiai = cp.kiai;
-        let radar = mods.has(Mod::Radar);
+        let radar = pipeline.has_radar();
         let sweep = radar_sweep(beats, in_kiai);
         let sweep_ms = cp.beat_length
             * if in_kiai {
@@ -601,12 +602,12 @@ impl Play {
                 RADAR_BEATS.0
             } as f64;
 
-        let tact = if mods.has(Mod::Tact) {
+        let tact = if pipeline.has_tact() {
             self.tact_time(vt) - vt
         } else {
             0.0
         };
-        let warp = beat_warp(mods, cp, vt) + self.extra_warp(vt, cp, mods) + tact;
+        let warp = beat_warp(pipeline, cp, vt) + self.extra_warp(vt, cp, pipeline) + tact;
         let tko_fx = self
             .tko_mut()
             .map(|r| {
@@ -616,7 +617,7 @@ impl Play {
             .unwrap_or_default();
         let lane = (tko_fx.lane_shape > 0 && tko_fx.lane_bend > 0.001)
             .then(|| (tko_fx.lane_shape as usize - 1, tko_fx.lane_bend));
-        let (rail, lane_len, rail_drop, rail_zoom) = self.rail_at(vt, w, lane, mods);
+        let (rail, lane_len, rail_drop, rail_zoom) = self.rail_at(vt, w, lane, pipeline);
         let (judge_x, judge_y) = match (&rail, self.game.tko()) {
             (None, Some(rt)) => rt.judge(vt),
             _ => (0.0, 0.0),
@@ -647,18 +648,18 @@ impl Play {
                 band_top + band_h,
             ],
         };
-        let portal = self.portal_at(vt, lane_len, mods);
+        let portal = self.portal_at(vt, lane_len, pipeline);
         let scroll = Scroll {
             t: vt,
             speed: osu_speed_scale(w)
                 * scroll_speed
                 * uni.speed()
-                * mods.scroll()
+                * pipeline.scroll_mult()
                 * lane_stretch(rail.is_some(), lane_len, w),
             lane: lane_len as f64,
-            mods,
+            mods: pipeline.mods(),
             warp,
-            live: self.miss_factor(t, mods) * self.slow_factor(t) * tko_fx.scroll,
+            live: self.miss_factor(t, pipeline) * self.slow_factor(t) * tko_fx.scroll,
             shared: self
                 .game
                 .tko()
@@ -697,7 +698,7 @@ impl Play {
             if self.game.map().notes[block.range.start].time - vt > lookahead {
                 break;
             }
-            if block.regular && !mods.has(Mod::Liar) && !far_notes_near {
+            if block.regular && !pipeline.has_liar() && !far_notes_near {
                 let reach = (reach_len + BIG_R) as f64
                     / (block.min_velocity * scroll.speed * scroll.min_factor())
                     + warp.abs();
@@ -735,8 +736,8 @@ impl Play {
                 _ => s,
             }
         };
-        let mut shatter = self.shatter_at(vt, mods);
-        if mods.has(Mod::Shatter) {
+        let mut shatter = self.shatter_at(vt, pipeline);
+        if pipeline.has_shatter() {
             let mut on = [[0u32; 2]; 4];
             for &i in &self.view.visible {
                 let s = note_s(i);
@@ -773,17 +774,17 @@ impl Play {
                 1.0
             }
         };
-        let memory_over = mods.has(Mod::Memory) && vt > self.game.first_note() + 15_000.0;
+        let memory_over = pipeline.has_memory() && vt > self.game.first_note() + 15_000.0;
         let note_alpha = |s: f32| -> f32 {
             let u = s / lane_len;
             let mut a = fade_in(s);
-            if mods.has(Mod::Hidden) {
+            if pipeline.has_hidden() {
                 a *= ((u - 0.625) / 0.375).clamp(0.0, 1.0);
             }
-            if mods.has(Mod::Sudden) {
+            if pipeline.has_sudden() {
                 a *= ((0.45 - u) / 0.12).clamp(0.0, 1.0);
             }
-            if mods.has(Mod::Blink) && u > 0.15 && (0.5..0.95).contains(&beat_phase) {
+            if pipeline.has_blink() && u > 0.15 && (0.5..0.95).contains(&beat_phase) {
                 a = 0.0;
             }
             if memory_over {
@@ -799,7 +800,7 @@ impl Play {
                 1.0
             }
         };
-        let colorless = mods.has(Mod::Colorless) || mods.has(Mod::Echo);
+        let colorless = pipeline.colorless_notes();
         // Keep neutral grey on colorless flashes so color doesn't leak note type.
         let (flash_don, flash_kat) = if colorless { (GREY, GREY) } else { (DON, KAT) };
         let (don, kat) = if colorless {
@@ -820,7 +821,7 @@ impl Play {
                         a: f32,
                         fx: NoteFx| {
             let mut side = 0.0;
-            if mods.has(Mod::Snake) {
+            if pipeline.has_snake() {
                 let (amp, flip) = match flow {
                     1 => (0.0, 0.0),
                     2 => (0.45, 0.0),
@@ -899,11 +900,7 @@ impl Play {
             }
         }
 
-        let turns = mods.has(Mod::Tilt)
-            || mods.has(Mod::Spin)
-            || mods.has(Mod::Mania)
-            || mods.has(Mod::BarrelRoll)
-            || crossfire;
+        let turns = pipeline.turns_playfield();
         let mut lane_col = if kiai {
             rgba(0x2b2433, 1.0)
         } else {
@@ -1680,7 +1677,7 @@ impl Play {
                     if vt < n.time {
                         let s = note_s_at(i, n.time, n.velocity);
                         let preempt =
-                            stable_preempt(self.game.map().first_velocity * mods.scroll());
+                            stable_preempt(self.game.map().first_velocity * pipeline.scroll_mult());
                         let a = note_alpha(s)
                             * radar_lit(s, n.time, n.velocity)
                             * swell_fade(preempt, n.time - vt);
@@ -1864,12 +1861,12 @@ impl Play {
             100..200 => 0.9,
             _ => 0.8,
         };
-        if mods.has(Mod::Flashlight) {
+        if pipeline.has_flashlight() {
             darken_outside(c, HIT_X, LANE_Y, 190.0 * fl_combo, w);
-        } else if mods.has(Mod::Spotlight) {
+        } else if pipeline.has_spotlight() {
             darken_outside(c, HIT_X, LANE_Y, 190.0 * fl_combo * (0.85 + 0.3 * pulse), w);
         }
-        if mods.has(Mod::Blackout) && in_kiai {
+        if pipeline.has_blackout() && in_kiai {
             darken_outside(c, HIT_X, LANE_Y, 70.0, w);
         }
 
@@ -2026,11 +2023,11 @@ impl Play {
             );
         }
 
-        let mirror = mods.has(Mod::Mirror);
+        let mirror = pipeline.has_mirror();
         if mirror {
             c.mirror_since(start_shape, w);
         }
-        let fx = if mods.has(Mod::FlipFlop) {
+        let fx = if pipeline.has_flip_flop() {
             flip_flop(&self.game.map().barlines, vt)
         } else {
             1.0
@@ -2059,13 +2056,13 @@ impl Play {
                 dy += (hash01(beat_no * 6.1 + 0.2) as f32 - 0.5) * 12.0;
             }
         }
-        if mods.has(Mod::Tilt) {
+        if pipeline.has_tilt() {
             angle += 0.11 * (PI * beats).cos();
         }
-        if mods.has(Mod::Spin) {
+        if pipeline.has_spin() {
             angle += TAU * (vt / 24_000.0).rem_euclid(1.0) as f32;
         }
-        if mods.has(Mod::BarrelRoll) {
+        if pipeline.has_barrel_roll() {
             let i = self.game.kiai_starts().partition_point(|&(k, _)| k <= vt);
             if let Some(&(k, b)) = i
                 .checked_sub(1)
@@ -2083,16 +2080,16 @@ impl Play {
         if crossfire {
             dest = [w / 2.0, LANE_Y];
         }
-        if mods.has(Mod::Spin) {
+        if pipeline.has_spin() {
             dest = [w / 2.0, 240.0];
         }
-        if mods.has(Mod::Mania) {
+        if pipeline.has_mania() {
             angle -= PI / 2.0;
             zoom *= 0.85;
             dest = [w / 2.0, 290.0];
         }
         // HUD attachments ignore sway/tilt/spin so attached elements don't jitter.
-        let mania = mods.has(Mod::Mania);
+        let mania = pipeline.has_mania();
         let (boxes, path, half) = field_boxes(&FieldView {
             w,
             rail: geo.rail.as_ref(),
@@ -2103,7 +2100,7 @@ impl Play {
             zoom: rail_zoom * if mania { 0.85 } else { 1.0 },
             dest: [dest[0], dest[1] + rail_drop],
             whole_width: crossfire,
-            spinning: mods.has(Mod::Spin),
+            spinning: pipeline.has_spin(),
         });
         self.ease_field_boxes(boxes, t);
         let plain = geo.rail.is_none() && !mania && !crossfire;
@@ -2220,7 +2217,7 @@ impl Play {
                 }
             }
         }
-        if mods.has(Mod::Echo) {
+        if pipeline.has_echo() {
             self.draw_echo(c, vt, w, uni);
         }
     }
@@ -3289,11 +3286,11 @@ const BRANCH_LABEL_X: f32 = 10.0;
 const LYRIC_SIZE: f32 = 13.0;
 const LYRIC_GAP: f32 = 6.0;
 
-pub(super) fn beat_warp(mods: Mods, cp: &beatmap::ControlPoint, t: f64) -> f64 {
+pub(super) fn beat_warp(pipeline: ModPipeline, cp: &beatmap::ControlPoint, t: f64) -> f64 {
     let p = cp.beat_phase(t);
-    if mods.has(Mod::Pulse) {
+    if pipeline.has_pulse() {
         cp.beat_length * ((1.0 - (1.0 - p).powi(3)) - p)
-    } else if mods.has(Mod::Stutter) {
+    } else if pipeline.has_stutter() {
         let x = ((p - 0.5) / 0.5).clamp(0.0, 1.0);
         cp.beat_length * (x * x * (3.0 - 2.0 * x) - p)
     } else {
@@ -3402,7 +3399,7 @@ impl Play {
         1.0 - 0.5 * k
     }
 
-    pub(super) fn miss_factor(&self, t: f64, mods: Mods) -> f64 {
+    pub(super) fn miss_factor(&self, t: f64, pipeline: ModPipeline) -> f64 {
         let weight = |span: f64| -> f64 {
             self.game
                 .misses()
@@ -3412,9 +3409,9 @@ impl Play {
                 .map(|age| (age / 250.0).min(1.0) * (1.0 - age / span))
                 .sum()
         };
-        if mods.has(Mod::Panic) {
+        if pipeline.has_panic() {
             (1.0 + 0.15 * weight(4000.0)).min(2.0)
-        } else if mods.has(Mod::Mercy) {
+        } else if pipeline.has_mercy() {
             1.0 / (1.0 + 0.25 * weight(3000.0)).min(2.0)
         } else {
             1.0
@@ -3436,9 +3433,14 @@ impl Play {
         })
     }
 
-    pub(super) fn extra_warp(&self, t: f64, cp: &beatmap::ControlPoint, mods: Mods) -> f64 {
+    pub(super) fn extra_warp(
+        &self,
+        t: f64,
+        cp: &beatmap::ControlPoint,
+        pipeline: ModPipeline,
+    ) -> f64 {
         let mut warp = 0.0;
-        if mods.has(Mod::Drop) {
+        if pipeline.has_drop() {
             let i = self.game.kiai_starts().partition_point(|&(k, _)| k <= t);
             if let Some(&(k, b)) = self.game.kiai_starts().get(i) {
                 let s = t - (k - 2.0 * b);
@@ -3451,7 +3453,7 @@ impl Play {
                 }
             }
         }
-        if mods.has(Mod::LagSpike) {
+        if pipeline.has_lag_spike() {
             let slot = (t / 1500.0).floor();
             if hash01(slot * 1.37 + 0.31) < 0.4 {
                 let at = slot * 1500.0 + 200.0 + 900.0 * hash01(slot * 2.11 + 0.17);
@@ -3461,7 +3463,7 @@ impl Play {
                 }
             }
         }
-        if mods.has(Mod::Moonwalk)
+        if pipeline.has_moonwalk()
             && let Some((_, start, len)) =
                 bar_at(&self.game.map().barlines, t, cp.beat_length * 4.0)
         {
@@ -3481,13 +3483,13 @@ impl Play {
         t: f64,
         w: f32,
         lane: Option<(usize, f32)>,
-        mods: Mods,
+        pipeline: ModPipeline,
     ) -> (Option<Rail>, f32, f32, f32) {
         if let Some((k, u)) = lane {
             let shape = LANE_SHAPES_OF_CLIPS[k % LANE_SHAPES_OF_CLIPS.len()];
             return morph_rail(RailShape::Straight, shape, u.clamp(0.0, 1.0), w);
         }
-        if let Some(shape) = RailShape::of(mods) {
+        if let Some(shape) = pipeline.rail_shape() {
             let (mut drop, mut zoom) = (shape.drop(), shape.zoom(w));
             let f = self.defense_focus(t);
             if f > 0.0 {
@@ -3501,12 +3503,12 @@ impl Play {
                 zoom,
             );
         }
-        if !mods.has(Mod::Shapeshift) {
-            let len = if mods.has(Mod::Mania) {
+        if !pipeline.has_shapeshift() {
+            let len = if pipeline.has_mania() {
                 MANIA_LANE
-            } else if mods.has(Mod::Crossfire) {
+            } else if pipeline.has_crossfire() {
                 w / 2.0
-            } else if mods.has(Mod::Spin) {
+            } else if pipeline.has_spin() {
                 SPIN_LANE
             } else {
                 w - HIT_X
@@ -3552,9 +3554,9 @@ impl Play {
         morph_rail(from, to, u, w)
     }
 
-    pub(super) fn shatter_at(&self, t: f64, mods: Mods) -> [f32; 4] {
+    pub(super) fn shatter_at(&self, t: f64, pipeline: ModPipeline) -> [f32; 4] {
         let mut out = [0.0; 4];
-        if !mods.has(Mod::Shatter) {
+        if !pipeline.has_shatter() {
             return out;
         }
         let Some((i, start, len)) = bar_at(&self.game.map().barlines, t, 2000.0) else {
@@ -3575,8 +3577,8 @@ impl Play {
         out
     }
 
-    pub(super) fn portal_at(&self, t: f64, len: f32, mods: Mods) -> Option<(f32, f32)> {
-        if !mods.has(Mod::Portal) {
+    pub(super) fn portal_at(&self, t: f64, len: f32, pipeline: ModPipeline) -> Option<(f32, f32)> {
+        if !pipeline.has_portal() {
             return None;
         }
         let section =

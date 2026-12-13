@@ -3,7 +3,7 @@ use super::{
         Cracked, Crumble, Elbow, Loop, Mania, Maze, Multiverse, Portal, Shapeshift, Shatter, Spin,
         Spiral, UTurn, Zigzag,
     },
-    ModDef,
+    ModDef, ModRule,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -18,5 +18,6 @@ pub(super) const DEF: ModDef = ModDef {
         Spin, Mania, Zigzag, UTurn, Spiral, Loop, Elbow, Maze, Shapeshift, Multiverse, Shatter,
         Cracked, Crumble, Portal,
     ],
+    rules: ModRule::CROSSFIRE,
     ..ModDef::DEFAULT
 };

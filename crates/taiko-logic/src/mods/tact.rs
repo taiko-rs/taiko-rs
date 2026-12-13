@@ -1,6 +1,6 @@
 use super::{
     Mod::{Pulse, Stutter},
-    ModDef,
+    ModDef, ModRule,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -12,5 +12,6 @@ pub(super) const DEF: ModDef = ModDef {
     conflicts: &[Pulse, Stutter],
     in_rework: true,
     setup_tab: Some(3),
+    rules: ModRule::TACT,
     ..ModDef::DEFAULT
 };

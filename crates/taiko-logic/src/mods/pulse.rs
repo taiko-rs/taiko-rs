@@ -1,6 +1,6 @@
 use super::{
     Mod::{Stutter, Tact},
-    ModDef,
+    ModDef, ModRule,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -11,5 +11,6 @@ pub(super) const DEF: ModDef = ModDef {
     shuffle_cost: Some(1),
     // They all move notes in steps with the beat: one at a time.
     conflicts: &[Stutter, Tact],
+    rules: ModRule::PULSE,
     ..ModDef::DEFAULT
 };

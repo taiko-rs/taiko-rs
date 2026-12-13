@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::beatmap::{self, Kind};
-use crate::mods::{Mod, Mods};
+use crate::mods::ModPipeline;
 use crate::multiverse::{self, Shape as NoteShape, Universe};
 use crate::tko::runtime::NoteFx;
 use taiko_logic::defense::DefenseItem;
