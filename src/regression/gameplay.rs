@@ -1,6 +1,3 @@
-//! Gameplay: judging, combo, score, accuracy, HP, drumrolls, swells, big notes, mods and
-//! replays, played frame by frame without audio and compared with golden results.
-
 use super::maps::{self, Chart, Player};
 use super::snapshot::{assert_snapshot, num};
 use crate::audio::Track;
@@ -47,7 +44,6 @@ pub fn replay(inputs: Vec<(f64, u8)>, mods: &[&str], version: u32) -> Replay {
     }
 }
 
-/// Plays `r` through `map` in `step` ms frames, as the results screen and video export do.
 pub fn play_replay(map: &Beatmap, r: &Replay, step: f64) -> Game {
     let mut g = crate::scores::replay_game(map, &silent_track(r.rate), r);
     let end = g.end_time() + 2000.0;
@@ -64,7 +60,6 @@ pub fn play(map: &Beatmap, player: Player, mods: &[&str]) -> Game {
     play_replay(map, &r, 8.0)
 }
 
-/// One line of results: everything the results screen and the score submission use.
 pub fn summary(g: &Game) -> String {
     let s = g.stats();
     format!(
@@ -205,11 +200,9 @@ fn sudden_death_and_perfect_fail_on_the_first_mistake_and_no_fail_never_fails() 
             assert_eq!(g.stats().miss, 1, "{mods:?} stops at the first miss");
         }
     }
-    // Perfect also fails on an OK, Sudden Death doesn't.
     let one_ok = Player::Offset(40.0);
     assert!(play(&map, one_ok, &["PF"]).failed_early());
     assert!(!play(&map, one_ok, &["SD"]).failed_early());
-    // Without a mod, missing everything fails the play at the end (HP under half).
     assert!(play(&map, Player::Idle, &[]).failed());
     assert!(!play(&map, Player::Idle, &["NF"]).failed());
 }
@@ -246,10 +239,8 @@ fn a_replay_plays_back_the_same_every_time() {
     for _ in 0..3 {
         assert_eq!(summary(&play_replay(&map, &r, 8.0)), first);
     }
-    // And through the saved file (JSON) too.
     let back: Replay = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
     assert_eq!(summary(&play_replay(&map, &back, 8.0)), first);
-    // The timeline is never played back.
     let mut timed = r.clone();
     timed.timeline = Some(taiko_logic::scores::Timeline {
         releases: vec![(1100.0, 1)],
@@ -306,7 +297,6 @@ fn a_recorded_play_keeps_real_time_next_to_map_time() {
     assert!(clock.len() >= 18, "{} samples in 5 s", clock.len());
     for pair in clock.windows(2).take(clock.len() - 2) {
         let real = pair[1].0 - pair[0].0;
-        // Each sample is rounded to the microsecond, so two can be 1 us short of 250 ms.
         assert!((249.998..260.0).contains(&real), "sampled {real} ms apart");
     }
     let (first, last) = (clock[0], clock[clock.len() - 2]);
@@ -397,7 +387,6 @@ fn hit_windows_by_od_rule_and_rate() {
     assert_snapshot("gameplay-hit-windows", &out);
 }
 
-/// A single don played `offset` ms off: how it was judged.
 fn judge_one(od: f64, offset: f64) -> Option<Judge> {
     let chart = Chart {
         name: "one",
@@ -424,7 +413,6 @@ fn judge_one(od: f64, offset: f64) -> Option<Judge> {
 fn judgement_boundaries_match_the_windows() {
     let mut out = String::new();
     for od in [0.0, 3.0, 5.0, 8.0, 10.0] {
-        // Runs of the same judgement over -160..160 ms in 0.5 ms steps.
         let mut runs: Vec<(f64, f64, Option<Judge>)> = Vec::new();
         for k in -320..=320 {
             let off = k as f64 * 0.5;
@@ -439,7 +427,6 @@ fn judgement_boundaries_match_the_windows() {
             let _ = write!(out, " [{a}..{b}] {j:?};");
         }
         out.push('\n');
-        // The windows say the same.
         let w = Windows::new(od);
         assert_eq!(judge_one(od, w.great - 0.5), Some(Judge::Great), "od {od}");
         assert_eq!(judge_one(od, -w.great + 0.5), Some(Judge::Great), "od {od}");
@@ -448,14 +435,12 @@ fn judgement_boundaries_match_the_windows() {
     assert_snapshot("gameplay-judgement-boundaries", &out);
 }
 
-/// A TJA chart of `course` with one don, 3 s in.
 fn tja_one(course: &str) -> Beatmap {
     let text = format!("TITLE:one\nBPM:120\nOFFSET:-3\nCOURSE:{course}\n\n#START\n1,\n#END\n");
     let mut song = taiko_logic::tja::parse(&text).expect("parses");
     song.courses.remove(0).map
 }
 
-/// How a TJA chart's single don is judged `offset` ms off, replayed with `mods`.
 fn judge_tja(map: &Beatmap, mods: &[&str], offset: f64) -> Option<Judge> {
     let t = map.notes[0].time + offset;
     let g = play_replay(map, &replay(vec![(t, 1)], mods, scores::new_version()), 8.0);
@@ -495,7 +480,6 @@ fn tja_charts_judge_with_arcade_windows() {
         }
         out.push('\n');
     }
-    // Played: runs of the same judgement over -160..160 ms in 0.5 ms steps.
     for course in ["Normal", "Oni"] {
         let map = tja_one(course);
         for mods in [&[][..], &["HR"], &["EZ"], &["DT"]] {
@@ -515,7 +499,6 @@ fn tja_charts_judge_with_arcade_windows() {
             out.push('\n');
         }
     }
-    // Oni: +24 ms is a great, +26 an ok; Easy: +41 a great.
     let oni = tja_one("Oni");
     assert_eq!(judge_tja(&oni, &[], 24.0), Some(Judge::Great));
     assert_eq!(judge_tja(&oni, &[], 26.0), Some(Judge::Ok));

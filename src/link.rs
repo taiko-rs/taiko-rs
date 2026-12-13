@@ -1,27 +1,12 @@
-//! `taiko-rs://` links: a score's "Watch replay" button (on the website, and under the Discord
-//! bot's plays) opens that score in the game, ready to watch, and a map's "Open in taiko.rs"
-//! button opens its set (in song select, or the download tab if it isn't here). The game makes
-//! itself their handler when it starts (Windows: the user's registry; Linux: a desktop entry), and a link
-//! opened while it's running goes to the running game over a local socket instead of starting
-//! a second one.
-//!
-//! The same goes for a map archive (`.rsz`) opened from the file manager: a later launch hands
-//! its path to the running game over the socket, which imports it. Paths only ever come that
-//! way, from a program on this computer, never in a link a web page could open.
-
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// What a link opens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Link {
-    /// An online score, by its `OnlineScore::id`.
     Score(u64),
-    /// An osu! set, by its osu! set ID.
     OsuSet(u32),
-    /// A custom set, by its website ID.
     CustomSet(u32),
 }
 
@@ -52,20 +37,15 @@ pub fn parse(text: &str) -> Option<Link> {
     }
 }
 
-/// What a later launch says to the running game, before the link; it answers "ok".
 const HELLO: &str = "taiko-rs link";
-/// The same, before the path of a file to open.
 const OPEN: &str = "taiko-rs open";
 
-/// What a later launch handed over.
 #[derive(Debug, PartialEq)]
 pub enum Arrival {
     Link(Link),
-    /// A map archive to import (an absolute path).
     Open(PathBuf),
 }
 
-/// Where the running game says which port it listens on.
 fn port_file() -> Option<PathBuf> {
     Some(crate::config::user_dir(true)?.join("link-port"))
 }
@@ -90,7 +70,6 @@ pub fn forward_open(path: &Path) -> bool {
     running_port().is_some_and(|port| send(port, &format!("{OPEN} {text}")))
 }
 
-/// Says `line` to whatever listens on `port`; true if it was a game and took it.
 fn send(port: u16, line: &str) -> bool {
     let Ok(mut stream) = TcpStream::connect_timeout(
         &(Ipv4Addr::LOCALHOST, port).into(),
@@ -134,7 +113,6 @@ pub fn file_url(text: &str) -> Option<PathBuf> {
         .get(..7)
         .filter(|s| s.eq_ignore_ascii_case("file://"))
         .map(|_| &text[7..])?;
-    // `file:///path` or `file://localhost/path`.
     let path = rest.strip_prefix("localhost").unwrap_or(rest);
     if !path.starts_with('/') {
         return None;
@@ -160,7 +138,6 @@ pub fn file_url(text: &str) -> Option<PathBuf> {
         }
     }
     let path = String::from_utf8(out).ok()?;
-    // Windows: `file:///C:/maps/a.rsz`.
     let path = match path.as_bytes() {
         [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => path[1..].to_string(),
         _ => path,
@@ -168,7 +145,6 @@ pub fn file_url(text: &str) -> Option<PathBuf> {
     Some(PathBuf::from(path))
 }
 
-/// What a later launch's line asks for.
 fn arrival(line: &str) -> Option<Arrival> {
     let line = line.trim_end_matches(['\r', '\n']);
     if let Some(path) = line.strip_prefix(OPEN).and_then(|p| p.strip_prefix(' ')) {
@@ -199,8 +175,6 @@ fn serve(listener: TcpListener, on_link: impl Fn(Arrival) + Send + 'static) {
     });
 }
 
-/// A build run from its cargo `target` folder: it doesn't take links over from an installed
-/// game that still exists.
 #[cfg(any(windows, target_os = "linux", test))]
 fn dev_build(exe: &Path) -> bool {
     exe.components().any(|c| c.as_os_str() == "target")
@@ -221,13 +195,11 @@ fn register_exe(exe: &Path) {
     use std::process::Command;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const KEY: &str = r"HKCU\Software\Classes\taiko-rs";
-    // `.rsz` files are of the type `taiko-rs.map`, which this game opens.
     const EXT: &str = r"HKCU\Software\Classes\.rsz";
     const MAP: &str = r"HKCU\Software\Classes\taiko-rs.map";
     let command = format!("\"{}\" \"%1\"", exe.display());
     let open = format!(r"{KEY}\shell\open\command");
     let map_open = format!(r"{MAP}\shell\open\command");
-    // `reg query` prints "    (Default)    REG_SZ    <value>".
     let query = |key: &str| {
         Command::new("reg")
             .args(["query", key, "/ve"])
@@ -316,7 +288,6 @@ fn register_exe(exe: &Path) {
             .status()
             .is_ok_and(|s| s.success())
     };
-    // The `.rsz` file type, for file managers to know (shared-mime-info).
     if let Some(mime) = dir.parent().map(|d| d.join("mime")) {
         let packages = mime.join("packages");
         let wrote = std::fs::create_dir_all(&packages)
@@ -339,11 +310,9 @@ fn register_exe(exe: &Path) {
     }
 }
 
-/// The MIME type of `.rsz` files on Linux.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const RSZ_MIME: &str = "application/x-taiko-rs-archive";
 
-/// What tells file managers that `*.rsz` is that type.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const MIME_PACKAGE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
@@ -361,7 +330,6 @@ const MIME_PACKAGE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 )))]
 fn register_exe(_exe: &Path) {}
 
-/// The (hidden) desktop entry that opens links with `exe`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn desktop_entry(exe: &Path) -> String {
     // Inside quotes the desktop entry spec escapes ", `, $ and \ with a backslash.
@@ -381,7 +349,6 @@ fn desktop_entry(exe: &Path) -> String {
     )
 }
 
-/// The game a desktop entry of ours opens.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn entry_exe(entry: &str) -> Option<PathBuf> {
     let exec = entry.lines().find_map(|l| l.strip_prefix("Exec=\""))?;
@@ -444,7 +411,6 @@ mod tests {
 
     #[test]
     fn a_running_game_takes_links_from_later_launches() {
-        // No user folder in tests, so no port file: nobody to forward to.
         assert!(!forward(Link::Score(1)));
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -456,14 +422,12 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(2)),
             Ok(Arrival::Link(Link::Score(5)))
         );
-        // A map archive opened from the file manager.
         let rsz = std::env::temp_dir().join("my map.rsz");
         assert!(send(port, &format!("{OPEN} {}", rsz.display())));
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(2)),
             Ok(Arrival::Open(rsz))
         );
-        // Something else on the port the file names (the game long gone): this launch opens it.
         let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = other.local_addr().unwrap().port();
         std::thread::spawn(move || {

@@ -1,5 +1,3 @@
-//! Song select and results screens.
-
 use winit::keyboard::KeyCode;
 
 use crate::game::{Stats, Windows};
@@ -16,11 +14,9 @@ pub enum SortMode {
     Bpm,
     Hp,
     Od,
-    /// osu!'s status, ranked and loved first.
     Status,
     Played,
     Added,
-    /// The folder a song came from: a TJA pack's folders, else taiko.rs's maps or osu!'s.
     Folder,
 }
 
@@ -80,7 +76,6 @@ impl SortMode {
         SortMode::ALL[(i + dir).rem_euclid(SortMode::ALL.len() as i32) as usize]
     }
 
-    /// Sorts that need the background difficulty / length / BPM analysis.
     pub fn needs_info(self) -> bool {
         matches!(
             self,
@@ -89,7 +84,6 @@ impl SortMode {
     }
 }
 
-/// The star heading of a star rating: its whole stars, 10 for all above, -1 for not known.
 fn star_heading(stars: f64) -> i64 {
     if stars.is_nan() {
         -1
@@ -98,9 +92,6 @@ fn star_heading(stars: f64) -> i64 {
     }
 }
 
-/// The folder map `e` came from, as the list sorted by folder heads it, with its place among
-/// them (TJA folders first). A TJA chart's is the folder its song's folder is in, below the TJA
-/// folder (`Pack / Genre`), so a pack's songs and genres stay together however deep they are.
 fn source_folder(e: &Entry) -> (u8, std::borrow::Cow<'static, str>) {
     if e.is_tja() {
         let file = crate::tja_maps::split(&e.path).map_or_else(|| e.path.clone(), |(f, _)| f);
@@ -131,14 +122,10 @@ fn source_folder(e: &Entry) -> (u8, std::borrow::Cow<'static, str>) {
     }
 }
 
-/// What a song is ordered by when sorted by folder: its folder (`source_folder`), then its title
-/// and artist.
 type FolderKey<'a> = ((u8, std::borrow::Cow<'static, str>), (&'a str, &'a str));
 
-/// A heading of the song list and the songs (`Select::groups` indices) under it.
 struct Section {
     label: String,
-    /// None: the accent colour.
     colour: Option<u32>,
     groups: std::ops::Range<usize>,
 }
@@ -152,19 +139,13 @@ pub use results::{Detail, Head, Opened, Results, Tab, Total};
 pub mod lens;
 pub use lens::{Facets, Filters, LensItem, LensUi, Order, Source, Tabs, Token, course_colour};
 
-/// Where the song list's rows go, worked out from the headings alone: a song's place is
-/// arithmetic (every song row is the same height), so a library of any size costs the same per
-/// frame as a small one. `extras` are the few songs that are taller than a row (the open one's
-/// difficulties, and the one closing), as (index into `groups`, extra height), in order.
 struct ListLayout<'a> {
     sections: &'a [Section],
     headings: bool,
     song_h: f32,
     heading_h: f32,
     extras: Vec<(usize, f32)>,
-    /// Where each section starts (its heading, if it has one).
     tops: Vec<f32>,
-    /// The list's whole height.
     total: f32,
 }
 
@@ -203,7 +184,6 @@ impl<'a> ListLayout<'a> {
         }
     }
 
-    /// The top of song `g`'s row, in open section `si`.
     fn song_y(&self, si: usize, g: usize) -> f32 {
         let sec = &self.sections[si];
         let head = if self.headings { self.heading_h } else { 0.0 };
@@ -216,7 +196,6 @@ impl<'a> ListLayout<'a> {
         self.tops[si] + head + (g - sec.groups.start) as f32 * self.song_h + before
     }
 
-    /// The height a song takes besides its own row.
     fn extra(&self, g: usize) -> f32 {
         self.extras
             .iter()
@@ -224,11 +203,9 @@ impl<'a> ListLayout<'a> {
             .map_or(0.0, |(_, e)| *e)
     }
 
-    /// The songs of open section `si` that reach into `from..to`.
     fn visible_songs(&self, si: usize, from: f32, to: f32) -> std::ops::Range<usize> {
         let groups = &self.sections[si].groups;
         let ends = |g: usize| self.song_y(si, g) + self.song_h + self.extra(g);
-        // The first song that ends at or below `from` is found by halving (rows only get lower).
         let (mut lo, mut hi) = (groups.start, groups.end);
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
@@ -246,9 +223,6 @@ impl<'a> ListLayout<'a> {
         first..last
     }
 
-    /// The open section whose heading has scrolled past the top of the list while its songs
-    /// remain in view, and its Y offset relative to `top` (`0.0` while pinned, negative as the
-    /// next section pushes it off the top).
     fn sticky_section(&self, open: &[bool], scroll: f32) -> Option<(usize, f32)> {
         if !self.headings || self.sections.is_empty() {
             return None;
@@ -269,351 +243,192 @@ impl<'a> ListLayout<'a> {
 pub struct Select {
     pub(crate) clears: crate::clears::Progress,
     pub(crate) clears_open: bool,
-    /// `Config::clear_lamps`, copied in each frame.
     pub(crate) clear_lamps: bool,
     pub filter: String,
-    /// The search box has the keys (clicked, or Ctrl+F): everything typed goes into it.
     pub searching: bool,
     pub sort: SortMode,
-    /// Star rating / length / BPM per library index, filled in the background.
     pub info: Option<crate::mapinfo::Shared>,
     /// When each map was last played (Unix seconds), from taiko.rs and osu!.
     pub played: std::collections::HashMap<std::path::PathBuf, u64>,
     /// Each map's status on osu! (`search`'s codes), from osu!.db and the mirrors, for the
     /// search's `status=` filter.
     pub status: std::collections::HashMap<std::path::PathBuf, u8>,
-    /// Map sets loved on the online server (they give pp there, whatever osu! says).
     pub server_loved: ServerLoved,
-    /// Map folders sent to (or downloaded from) taiko.rs custom maps: their set number there.
     pub custom_folder: std::collections::HashMap<std::path::PathBuf, u32>,
-    /// Custom sets the server has approved.
     pub custom_approved: std::collections::HashSet<u32>,
-    /// The maps marked EPIC on the online server.
     pub server_epic: ServerEpic,
-    /// The account logged in is a loved nominator: the right-click menu can love sets.
     pub nominator: bool,
-    /// The account logged in is an admin: the right-click menu can mark maps EPIC.
     pub admin: bool,
-    /// The collections: the player's own (all of them), then osu!'s that have maps here.
     pub collections: Vec<Shown>,
     /// The collection shown (None: everything) and the open list's cursor.
     pub collection: Option<usize>,
     pub picker: Option<usize>,
-    /// What the open list is.
     pub list: PickList,
-    /// A collection's name being typed.
     pub naming: Option<Naming>,
-    /// The collections list offers to export the player's own to osu!'s `collection.db`
-    /// (there's an osu! install, and collections of their own).
     pub can_export: bool,
-    /// How far the library scan is, while it runs.
     pub scanning: Option<crate::library::ScanShown>,
-    /// The folder dialog is open (from the button shown when there are no maps at all).
     pub picking_folder: bool,
     /// Speed modifier shown in the header ("" at 1.0x).
     pub rate_label: String,
-    /// The mods picked ("HDHR"), shown on the Mods button.
     pub mods_label: String,
     pub show_converts: bool,
-    /// A difficulty or a whole set asked to be deleted (right-click → Delete, the Delete key):
-    /// the confirmation over song select.
     pub deleting: Option<DeleteAsk>,
-    /// Moving taiko.rs's maps out of osu!'s Songs folder, offered once over song select.
     pub moving: Option<MoveAsk>,
-    /// The folders of the maps whose own skin is turned off (right-click → Turn off skin).
     pub map_skins_off: std::collections::HashSet<String>,
-    /// The right-click menu of a song list row.
     pub menu: Option<SongMenu>,
-    /// The songs liked (the music player's favourites).
     pub favourites: std::collections::HashSet<String>,
-    /// Sets checked for a newer version on osu! this session, by set ID.
     pub updates: std::collections::HashMap<u32, SetUpdate>,
-    /// Custom sets checked for a newer version on the website, by their number there.
     pub custom_updates: std::collections::HashMap<u32, SetUpdate>,
     /// Difficulties an update took out of their set (renamed or dropped on osu!): not listed.
     pub gone: std::collections::HashSet<std::path::PathBuf>,
     /// Difficulties osu! doesn't have though their set is on it (edited copies: OD changed, a
     /// rate baked in): not submitted, whatever the set's status.
     pub edited: std::collections::HashSet<std::path::PathBuf>,
-    /// Maps just added: listed whatever the filters say, until they change (`pinned_view`).
     pinned: std::collections::HashSet<std::path::PathBuf>,
-    /// The filters `pinned` was made under.
     pinned_view: View,
-    /// The list being dragged with the left button.
     drag: Option<ListDrag>,
     visible: Vec<usize>,
-    /// Songs (beatmap sets) as ranges of `visible`: consecutive difficulties sharing a folder.
-    /// Rebuilt when `visible` changes, not per frame (big libraries have tens of thousands of maps).
     groups: Vec<std::ops::Range<usize>>,
-    /// Index into `groups` for each row of `visible`.
     group_of: Vec<usize>,
-    /// The list's headings, in order: what the sort groups songs by, like osu!'s groups. Only the
-    /// section holding the selection shows its songs.
     sections: Vec<Section>,
-    /// The section of each song (`groups`).
     section_of: Vec<usize>,
-    /// The headings (by name) the other way round from how this list starts (`starts_open`):
-    /// only the player's clicks and the selection change them. Scrolling never does.
     flipped: std::collections::HashSet<String>,
-    /// What `flipped` was before a search, which opens everything: it comes back with the search
-    /// cleared.
     flipped_before_search: Option<std::collections::HashSet<String>>,
-    /// The sort `flipped` is for (another starts over).
     open_for: SortMode,
-    /// Songs are listed under headings (`sections`). Off: one list in the sort's order, each
-    /// difficulty on its own row when sorting by difficulty.
     pub headings: bool,
-    /// The source listed, its order and filters, and each other source's lens as left.
     pub tabs: Tabs,
     /// Maps from each source (`Source::index`; all at 0) the list could show: not counting
     /// converts while they're hidden.
     pub source_maps: [usize; 4],
     /// What each source's tab lists, the search and filters as they are (all at 0).
     pub source_listed: [usize; 4],
-    /// The shown tab's counts for each filter's choices: counted while the sort and filter
-    /// panel is open.
     pub facets: Facets,
-    /// The sort and filter panel, while it's open.
     pub lens_ui: Option<LensUi>,
-    /// When the source last changed: the list's rows come in for it.
     source_switched: Option<std::time::Instant>,
-    /// Songs (folders) listed: `groups` counts difficulties instead in a list without headings
-    /// by difficulty.
     song_count: usize,
-    /// The heading the selection was last under.
     cursor_label: Option<String>,
-    /// The heading the selection opened by moving in: it closes when the selection moves out.
-    /// One the player opened stays until they close it.
     auto_open: Option<String>,
-    /// The cursor when the player closed the heading it was under: it stays closed until the
-    /// selection moves.
     closed_at: Option<usize>,
-    /// What the sort ordered each row of `visible` by (its song's value; NaN: not known or the
-    /// sort has none).
     row_value: Vec<f64>,
     cursor: usize,
     scroll: f32,
     anim: ListAnim,
-    /// The difficulty last selected in each song (library index by folder), this session.
     remembered: std::collections::HashMap<std::path::PathBuf, usize>,
-    /// Entered this song (first visible row) on its hardest difficulty: keep it there when the
-    /// difficulties get sorted by stars.
     hardest_pending: Option<usize>,
-    /// The list moved by hand, away from the selection. Left out, it follows the selection.
     free: Option<FreeScroll>,
-    /// How far the list scrolls and the scrollbar's thumb, as last drawn.
     scroll_max: f32,
     thumb: f32,
-    /// Where the pointer is while flying through the list (right drag, scrollbar): the heading
-    /// passing by shows beside it.
     pub scrubbing: Option<f32>,
-    /// Selections come faster than the list gets to them (`draw`): the banner's picture of
-    /// where it's going isn't read ahead.
     hold_pictures: bool,
-    /// On the move as last drawn (`flying`).
     flying: bool,
-    /// Where the list was scrolled last frame, and how fast it's going (units a ms, smoothed):
-    /// the cards' pictures ahead of it are read first.
     seen_scroll: Option<f32>,
     scroll_speed: f32,
     /// How far the routes behind lean away from the pointer now (virtual units, eased).
     pub parallax: [f32; 2],
-    /// Songs visited with F2, so Shift+F2 can step back (library indices).
     random_history: Vec<usize>,
     rng: u64,
-    /// The song list's share of the width (`Config::song_list_share`).
     pub list_share: f32,
     /// How tall the space it's laid out in is (`render::Canvas::begin_space`), as last drawn:
     /// the screen's 480, or the interface's own.
     pub height: f32,
-    /// A banner takes the band under the panels (picking a map): they stop above it.
     pub banner: bool,
-    /// The Legacy menu setting: tabs on top, keys spelled out at the bottom.
     pub legacy: bool,
-    /// Drawn as in 1.0 (`Config::legacy_menu`): rows, not cards (`draw_classic`).
     pub classic: bool,
-    /// The way back leads to the main menu, not to a lobby.
     pub to_menu: bool,
-    /// A mod's customization is open over the top of the screen: no way back to show.
     pub covered: bool,
-    /// The main menu's look shows the library's counts and the status line (`Config::select_info`);
-    /// the classic look always does.
     pub show_info: bool,
-    /// How grey the cards' pictures are at their left and right edges (`config::CardFade`).
     pub card_greys: [f32; 2],
-    /// On the way from the main menu (`menu_shift`): how far the list has come in
-    /// (`Phases::cascade`), its cards dropping out of the search row one after another.
     pub arriving: Option<f32>,
-    /// Where the list's own shapes start and end on the canvas, as last drawn (the search row's
-    /// are before them, the scroll bar's and the rest after).
     pub list_shapes: [usize; 2],
 }
 
-/// The filters on the song list: the search, the collection, whether converts show, the source
-/// and the lens's filters.
 type View = (String, Option<usize>, bool, Source, Filters);
 
-/// Song list motion. Each selection change starts one eased transition from wherever things
-/// are to where they end up, so the scroll, the newly opened song, the closing one and the
-/// selection outline all move together and arrive at the same moment.
 #[derive(Default)]
 struct ListAnim {
-    /// The selection the current transition is heading to (None: not drawn yet).
     cursor: Option<usize>,
     start: Option<std::time::Instant>,
     scroll_from: f32,
-    /// Outline position on screen when the transition started.
     outline_from: f32,
-    /// Song (first visible row) opening and how far open it was at the start (0-1).
     open: Option<usize>,
     open_from: f32,
     closing: Option<usize>,
     closing_from: f32,
-    /// Where things were on the last frame, to start the next transition from.
     scroll: f32,
     outline: f32,
     open_now: f32,
     closing_now: f32,
-    /// Length of the current transition (ms); 0 means `LIST_ANIM_MS`.
     ms: f32,
-    /// How lit each set's card is under the pointer (0 to 1), by its first row.
     card_light: std::collections::HashMap<usize, f32>,
-    /// When each card picture (`render::path_picture_key`) was first drawn, to fade it in.
     covers: std::collections::HashMap<String, std::time::Instant>,
-    /// When the transition before this one started (selections coming faster than they land).
     last_start: Option<std::time::Instant>,
-    /// The selection last landed in the target, and when it did (its flash).
     landed: Option<usize>,
     flash: Option<std::time::Instant>,
-    /// The set last opened (its first row) and when: its difficulties drop in one by one.
     opened_at: Option<(usize, std::time::Instant)>,
 }
 
-/// The list held by the pointer: it scrolls with it, then flies on and settles on a song.
 struct ListDrag {
-    /// Scroll when the drag began.
     scroll: f32,
-    /// Scroll now, and recent (time, scroll) samples for the release speed.
     now: f32,
     samples: std::collections::VecDeque<(std::time::Instant, f32)>,
 }
 
-/// The list somewhere of the player's choosing. Selecting another song ends it.
 struct FreeScroll {
     glide: Glide,
-    /// How quickly it gets there (ms).
     tau: f32,
-    /// The song that was selected (its folder).
     song: Option<std::path::PathBuf>,
 }
 
-/// How far a notch of the wheel moves the list, and how quickly: slow enough that the cards are
-/// seen gliding, not jumping three rows on (which, the cards all alike, reads as standing still).
 const WHEEL_STEP: f32 = SONG_ROW_H * 3.0;
 const WHEEL_TAU: f32 = 110.0;
 const WHEEL_TAU_CLASSIC: f32 = 45.0;
-/// How far a notch past an end of the list pushes it before it springs back.
 const WHEEL_END_BUMP: f32 = 10.0;
-/// From a list moved by hand to a song picked in it: a longer glide the farther it goes.
 const FROM_FREE_MS: (f32, f32) = (260.0, 520.0);
 const SCRUB_TAU: f32 = 20.0;
 const THROW_TAU: f32 = 130.0;
 
-/// Length of a song list transition.
 const LIST_ANIM_MS: f32 = 200.0;
-/// Top and bottom of the song list (virtual units): with the tabs of the Legacy menu above it,
-/// and without.
 const LIST_TOP_LEGACY: f32 = 86.0;
 const LIST_TOP: f32 = 60.0;
-/// The classic (1.0) look keeps its row and list where they were.
 const LIST_TOP_CLASSIC: f32 = 52.0;
 const SEARCH_ROW_CLASSIC: f32 = 20.0;
-/// The main menu's look: where the search row starts, and how far its strip reaches past it.
 pub(crate) const SEARCH_ROW: f32 = 28.0;
 pub(crate) const SEARCH_STRIP_PAD: f32 = 4.0;
 pub use crate::config::LIST_SHARE;
-/// The narrowest the song list and the panel beside it get (virtual units).
 const LIST_MIN: f32 = 260.0;
 const PANEL_MIN: f32 = 220.0;
-/// In the interface's own space (`Select::in_ui_space`): the narrowest the song list and the
-/// panel beside it get, and the widest the list gets (about 45% of a 16:9 screen, so the panel
-/// has room for its leaderboard).
 const LIST_MIN_UI: f32 = 360.0;
 const PANEL_MIN_UI: f32 = 420.0;
 const LIST_MAX_UI: f32 = 580.0;
-/// Height of a song's own row in the list (virtual units).
 pub const SONG_ROW_H: f32 = 34.0;
-/// A difficulty's row and a section's heading in the list.
 const DIFF_ROW_H: f32 = 22.0;
 const SECTION_ROW_H: f32 = 20.0;
-/// The rows in the interface's own space (`Select::in_ui_space`): two thirds the size of the
-/// screen's units there, its text bigger beside them (`render::TextSizes::UI`), so the rows are
-/// taller in its units for their two lines to keep apart.
 const SONG_ROW_H_UI: f32 = 44.0;
 const DIFF_ROW_H_UI: f32 = 26.0;
 const SECTION_ROW_H_UI: f32 = 24.0;
 
-/// The cards of the main menu's look: how far one under the pointer comes out (out of the
-/// list's wave, `list_wave`), how bright the sets not open are, the corners, how long a card's
-/// picture takes to fade in, the shade over it (left, under the title, to right), how far up the
-/// list's bottom the last cards fade out, and how bright a difficulty's bar is unless selected.
 const CARD_HOVER: f32 = 4.0;
 const CARD_DIM: f32 = 0.7;
 const CARD_RADIUS: f32 = crate::style::radius::CARD;
-/// How bright the faint edge round a card under the pointer is (none at rest: the cards are
-/// told apart by their tone and the room between them; the open one has the selection's).
 const CARD_EDGE: f32 = 0.18;
-/// A set opening: its difficulties drop in from this far above, this many ms apart, out from
-/// the selected one both ways, the last of them at most `DIFF_CASCADE_SPAN_MS` after it (a set
-/// of many difficulties drops them in closer together, its selected one first).
 const DIFF_DROP: f32 = 8.0;
 const DIFF_CASCADE_MS: f32 = 30.0;
 const DIFF_CASCADE_SPAN_MS: f32 = 120.0;
-/// How long a card's picture takes to come in once it's read (scrolled to fast, they ease in
-/// rather than snap).
 const COVER_FADE_MS: f32 = 140.0;
-/// How round a difficulty row's card is, and its light under the pointer or the selection's.
 const DIFF_ROUND: f32 = 4.0;
-/// A card's picture: none of it from the card's left to the first value's share of its width
-/// (only the card's own tone under the title and artist), then coming in out of nothing, eased,
-/// to the right end, where as much of it shows as the second value on a card not open, the
-/// third on the open one.
 pub(crate) const CARD_ART: (f32, f32, f32) = (0.32, 0.33, 0.58);
-/// How far in from the list's right end a difficulty's rating badge ends in the main menu's look:
-/// well inside the selection's brackets.
 const DIFF_BADGE_INSET: f32 = 18.0;
-/// The open set's card: its edge in the selection's colour (muted: its brackets are the strong
-/// mark), and how strong its brackets are next to the selected difficulty's.
 const OPEN_EDGE: f32 = 0.5;
 const OPEN_BRACKETS: f32 = 0.8;
-/// Where the line joining an open set's difficulties to its card runs down (on the wave: in by
-/// the least of the set's rows' `list_wave`, one straight trunk for the whole set), and how far
-/// short of a difficulty's card its step into the row stops (clear of the selection's brackets,
-/// 3 out from the card).
 const DIFF_LINK_X: f32 = 34.0;
 const DIFF_LINK_GAP: f32 = 5.0;
-/// How much a row cut by the list's top or bottom edge dims, all of it once it's all but gone
-/// under the edge: it's cut by the list's clip, not faded out short of it (that left a hole a
-/// card tall under the source tabs).
 const EDGE_DIM: f32 = 0.35;
 const DIFF_BAR_DIM: f32 = 0.35;
-/// How long after the list has got to a new selection the banner's picture is read ahead.
 const PICTURE_SETTLE_MS: f32 = 60.0;
-/// The cards' pictures read ahead of the list: as far as it goes in this long (ms) at its speed,
-/// smoothed over this long.
 const CARD_AHEAD_MS: f32 = 400.0;
 const CARD_AHEAD_TAU: f32 = 80.0;
-/// How fast the list goes (units a ms) for it to be on the move (`Select::flying`): a row and a
-/// half a second.
 const FLYING_SPEED: f32 = 0.05;
 
-/// The list as a wave about the middle of its view: a card's left edge goes in by
-/// `list_wave` of how far its middle is from the view's (none in the middle, `WAVE_MAX` at the
-/// view's top and bottom edges, along one soft symmetric arc), its right edge staying put. Cards
-/// far from the selection's target fade by up to `ARC_FADE` (all of it `ARC_FADE_REACH` of the
-/// list's height beyond `ARC_STRAIGHT` of it from the target). A song or difficulty landing in
-/// the target flashes it for `LAND_FLASH_MS`, its brackets opening out `LAND_FLASH_GROW` units, like a note hit on
-/// the menu's target.
 const ARC_STRAIGHT: f32 = 0.12;
 pub(crate) const WAVE_MAX: f32 = 16.0;
 const ARC_FADE: f32 = 0.3;
@@ -621,17 +436,12 @@ const ARC_FADE_REACH: f32 = 0.5;
 const LAND_FLASH_MS: f32 = 300.0;
 const LAND_FLASH_GROW: f32 = 6.0;
 
-/// How far in a card's left edge goes with its middle at `cy` in a list whose view runs from
-/// `top` to `bottom`: none in the view's middle, `WAVE_MAX` at its edges (and past them), on
-/// a soft arc symmetric about the middle. Tied to where the card is on the screen alone, so the
-/// cards keep one smooth curve however the list is scrolled.
 pub(crate) fn list_wave(cy: f32, top: f32, bottom: f32) -> f32 {
     let half = ((bottom - top) / 2.0).max(1.0);
     let d = ((cy - (top + bottom) / 2.0) / half).clamp(-1.0, 1.0);
     WAVE_MAX * d * d
 }
 
-/// What a song's name starts with, as its heading when the list is by artist or title.
 fn initial(name: &str) -> std::borrow::Cow<'static, str> {
     const ASCII_LETTERS: [&str; 26] = [
         "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",
@@ -650,10 +460,8 @@ fn initial(name: &str) -> std::borrow::Cow<'static, str> {
     }
 }
 
-/// What TJA charts are marked with (`Entry::is_tja`).
 pub(crate) const TJA_COLOUR: u32 = 0xff8a3d;
 
-/// A status section's heading and colour in the song list.
 fn status_heading(code: u8) -> (&'static str, u32) {
     use crate::search::*;
     match code {
@@ -669,13 +477,8 @@ fn status_heading(code: u8) -> (&'static str, u32) {
         _ => ("Status not known yet", 0x8a8aa0),
     }
 }
-/// The legacy layout's list runs down to its hint line.
 const LIST_BOTTOM_LEGACY: f32 = 440.0;
-/// Its frame (4 below) runs down to just over the status line, or stops at 436 while a
-/// banner (picking a map) takes the band under the panels.
 const LIST_BOTTOM: f32 = 454.0;
-/// The row at the column's foot in the main menu's look (song select's actions beside the list,
-/// the way back under it), and how far in from its ends its blocks are.
 pub(crate) const FOOT_ROW_H: f32 = 50.0;
 pub(crate) const FOOT_ROW_INSET: f32 = 8.0;
 const LIST_BOTTOM_BANNER: f32 = 432.0;
@@ -790,8 +593,6 @@ impl Select {
         }
     }
 
-    /// Lists converts too if the settings say so (`Select::new` only does for a list without
-    /// any taiko maps).
     #[cfg(test)]
     pub fn keep_converts(&mut self, library: &[Entry], on: bool) {
         if on && !self.show_converts {
@@ -800,16 +601,12 @@ impl Select {
         }
     }
 
-    /// Whether what the list shows depends on maps' ranked statuses: sorted by them, searched
-    /// for them (`status=`, any case) or filtered by the status tabs.
     pub fn lists_by_status(&self) -> bool {
         self.sort == SortMode::Status
             || self.tabs.filters.statuses != 0
             || crate::search::Query::parse(&self.filter).asks_status()
     }
 
-    /// Whether what the list shows depends on when maps were last played: sorted by it or
-    /// searched for it (`played`, `unplayed`, any case).
     pub fn lists_by_played(&self) -> bool {
         self.sort == SortMode::Played || crate::search::Query::parse(&self.filter).asks_played()
     }
@@ -818,7 +615,6 @@ impl Select {
         if self.pinned_view != self.view() {
             self.pinned.clear();
         }
-        // A search shows what it found: everything open, then back as it was.
         match (self.filter.is_empty(), self.flipped_before_search.take()) {
             (false, None) => {
                 self.flipped_before_search = Some(std::mem::take(&mut self.flipped));
@@ -838,7 +634,6 @@ impl Select {
             .collection
             .and_then(|c| self.collections.get(c))
             .map(|c| &c.maps);
-        // `collection=` in the search: each the maps it takes in, and whether it's `!=`.
         let in_any = || -> std::collections::HashSet<usize> {
             self.collections
                 .iter()
@@ -857,7 +652,6 @@ impl Select {
                         .flat_map(|c| c.maps.iter().copied())
                         .collect(),
                 ),
-                // In none: not in any.
                 crate::search::InCollection::None => (negated, false, in_any()),
             })
             .collect();
@@ -867,7 +661,6 @@ impl Select {
             .unwrap_or(0);
         let query_facts = query.needs_facts();
         let no_facts = crate::search::Facts::default();
-        // The filters as each tab has them (`Filters::active_in`).
         let active = Source::ALL.map(|s| self.tabs.active(s));
         let lens_open = self.lens_ui.is_some();
         let filtering = !self.tabs.filters.is_empty() || lens_open;
@@ -877,7 +670,6 @@ impl Select {
         let facts = |i: usize, e: &Entry| {
             let known = info.as_ref().and_then(|v| v.get(i).copied().flatten());
             crate::search::Facts {
-                // A TJA course by its charter's level, as it shows.
                 stars: e
                     .meta
                     .level
@@ -895,14 +687,10 @@ impl Select {
             }
         };
         let picked = self.tabs.source;
-        // One pass over the library: each source's maps (for its tab, and whether the picked one
-        // has any), what each tab would list, and what's listed. While the panel is open, what
-        // each filter's choices would list too, for each tab.
         let mut maps = [0; 4];
         let mut listed = [0; 4];
         let mut facets = [Facets::default(); 4];
         let mut visible = Vec::new();
-        // What all sources list that the picked one doesn't, should the picked one have no maps.
         let mut others = Vec::new();
         for (i, e) in library.iter().enumerate() {
             if self.gone.contains(&e.path) {
@@ -932,14 +720,12 @@ impl Select {
             {
                 continue;
             }
-            // A search by words alone needs no facts (they cost a few lookups by path each).
             let known = (query_facts || filtering).then(|| facts(i, e));
             if !query.is_empty()
                 && !query.matches_text(&e.meta, e.text(), known.as_ref().unwrap_or(&no_facts))
             {
                 continue;
             }
-            // Whether its own tab lists it, and all.
             let (in_own, in_all) = match known.as_ref().filter(|_| filtering) {
                 Some(f) => {
                     let course = e
@@ -985,7 +771,6 @@ impl Select {
         self.open_cursor_section();
     }
 
-    /// Where the list is now, and the furthest it goes.
     #[cfg(test)]
     pub fn list_scroll(&self) -> f32 {
         self.anim.scroll
@@ -996,7 +781,6 @@ impl Select {
         self.scroll_max
     }
 
-    /// The listed songs in order, each as its difficulties' library indices.
     #[cfg(test)]
     pub fn songs(&self) -> Vec<Vec<usize>> {
         self.groups
@@ -1005,7 +789,6 @@ impl Select {
             .collect()
     }
 
-    /// The status section a map is listed under: graveyard sorts (and lists) with pending.
     fn status_section(&self, e: &Entry) -> u8 {
         match self.status_of(e) {
             crate::search::GRAVEYARD => crate::search::PENDING,
@@ -1013,7 +796,6 @@ impl Select {
         }
     }
 
-    /// The list's headings: (heading, songs under it), in order.
     #[cfg(test)]
     pub fn sections(&self) -> Vec<(String, usize)> {
         self.sections
@@ -1022,13 +804,11 @@ impl Select {
             .collect()
     }
 
-    /// One past the last song of section `s`, as an index of `songs()`.
     #[cfg(test)]
     pub fn sections_end(&self, s: usize) -> usize {
         self.sections[s].groups.end
     }
 
-    /// The headings whose songs are listed: the one holding the selection, unless closed.
     #[cfg(test)]
     pub fn open_sections(&self) -> Vec<usize> {
         (0..self.sections.len())
@@ -1036,7 +816,6 @@ impl Select {
             .collect()
     }
 
-    /// The taiko.rs custom set map `e` is in, if it's one.
     fn custom_id(&self, e: &Entry) -> Option<u32> {
         e.path
             .parent()
@@ -1044,8 +823,6 @@ impl Select {
             .copied()
     }
 
-    /// Whether a newer version of map `e`'s set is known of: on the website for a custom set
-    /// (whatever osu! set it was made from), else on osu!.
     pub fn update_of(&self, e: &Entry) -> Option<&SetUpdate> {
         match self.custom_id(e) {
             Some(id) => self.custom_updates.get(&id),
@@ -1053,17 +830,14 @@ impl Select {
         }
     }
 
-    /// Whether map `e` is marked EPIC on the online server.
     pub fn is_epic(&self, e: &Entry) -> bool {
         self.server_epic.covers(e, || self.custom_id(e))
     }
 
-    /// A map's status on osu! (`search`'s codes), loved here counting as loved.
     fn status_of(&self, e: &Entry) -> u8 {
         if e.is_tja() {
             return crate::search::TJA;
         }
-        // A map in taiko.rs's own folder is never osu!'s, nor an edited copy of osu!'s.
         if self.edited.contains(&e.path) && !e.is_own() {
             return crate::search::NOT_SUBMITTED;
         }
@@ -1091,15 +865,11 @@ impl Select {
         }
     }
 
-    /// Orders songs by the sort mode, keeping each song's difficulties together (and in their
-    /// order). A song's value is its highest (longest, most recent...). By difficulty each is
-    /// listed by its own stars: a song is there once per star heading its difficulties are under.
     fn sort_visible(&mut self, library: &[Entry]) {
         self.sort_by_sort(library);
         self.order_songs(library);
     }
 
-    /// The songs as `regroup` cuts them: ranges of `visible`.
     fn cuts(&self, library: &[Entry]) -> Vec<std::ops::Range<usize>> {
         let each = self.split_difficulties();
         let mut out = Vec::new();
@@ -1110,7 +880,6 @@ impl Select {
                 // As bytes: `Path`'s own == goes component by component, and this runs for
                 // every row of the list on each refilter.
                 || library[self.visible[i]].set_key().as_os_str() != library[self.visible[i - 1]].set_key().as_os_str()
-                // The last of one star heading and the first of the next can be the same song's.
                 || (self.sort == SortMode::Difficulty && star_heading(self.row_value[i]) != star_heading(self.row_value[i - 1]));
             if split {
                 out.push(start..i);
@@ -1120,8 +889,6 @@ impl Select {
         out
     }
 
-    /// Orders the songs under each heading by the lens's order (all of them without headings),
-    /// the headings staying in the sort's order. Values not known go last either way.
     fn order_songs(&mut self, library: &[Entry]) {
         let (order, desc) = (self.tabs.order, self.tabs.desc);
         if order == Order::Sort && !desc {
@@ -1208,10 +975,8 @@ impl Select {
         self.row_value = values;
     }
 
-    /// Orders songs by the sort mode (`sort_visible`, before the lens's order).
     fn sort_by_sort(&mut self, library: &[Entry]) {
         if self.sort == SortMode::Artist {
-            // The library is already in artist / title order.
             self.row_value = vec![f64::NAN; self.visible.len()];
             return;
         }
@@ -1233,7 +998,6 @@ impl Select {
                 SortMode::Bpm => info().map(|x| x.bpm as f64).unwrap_or(f64::NAN),
                 SortMode::Hp => library[i].meta.hp,
                 SortMode::Od => library[i].meta.od,
-                // Ordered as osu! has them (graveyard with pending); not known: last.
                 SortMode::Status => match self.status_section(&library[i]) {
                     crate::search::UNKNOWN => f64::NAN,
                     c => c as f64,
@@ -1252,7 +1016,6 @@ impl Select {
         let split = self.split_difficulties();
         let folder = |i: usize| {
             if split {
-                // Each difficulty on its own: ordered by its own value.
                 return (library[i].path.as_os_str(), 0);
             }
             let stars = if self.sort == SortMode::Difficulty {
@@ -1278,7 +1041,6 @@ impl Select {
                 }
             }
         }
-        // Highest first: the newest, and the best status.
         let newest_first = matches!(
             self.sort,
             SortMode::Played | SortMode::Added | SortMode::Status
@@ -1290,7 +1052,6 @@ impl Select {
             )
         };
         if self.sort == SortMode::Folder {
-            // By folder, TJA packs first, then by title within each.
             let mut keys: Vec<Option<FolderKey>> = vec![None; folder_ids.len()];
             for &(f, i) in &keyed {
                 keys[f].get_or_insert_with(|| (source_folder(&library[i]), title(i)));
@@ -1310,7 +1071,6 @@ impl Select {
         } else {
             keyed.sort_by(|a, b| {
                 let (x, y) = (set_value[a.0], set_value[b.0]);
-                // Unknown values go last either way.
                 let order = match (x.is_nan(), y.is_nan()) {
                     (true, true) => std::cmp::Ordering::Equal,
                     (true, false) => std::cmp::Ordering::Greater,
@@ -1334,19 +1094,16 @@ impl Select {
         self.visible = keyed.into_iter().map(|(_, i)| i).collect();
     }
 
-    /// Ctrl+S: next (or previous) sort mode.
     pub fn cycle_sort(&mut self, dir: i32, library: &[Entry]) {
         self.set_sort(self.sort.step(dir), library);
     }
 
-    /// Lists the songs by `sort`.
     pub fn set_sort(&mut self, sort: SortMode, library: &[Entry]) {
         self.sort = sort;
         self.picker = None;
         self.refilter(library);
     }
 
-    /// Picks the collection list row `row` (0 = all songs).
     pub fn pick_collection(&mut self, row: usize, library: &[Entry]) {
         self.collection = row.checked_sub(1).filter(|&c| c < self.collections.len());
         self.picker = None;
@@ -1390,7 +1147,6 @@ impl Select {
             self.groups.len()
         };
         if !self.headings {
-            // One section, never drawn, holding every song.
             if !self.groups.is_empty() {
                 self.sections.push(Section {
                     label: String::new(),
@@ -1419,7 +1175,6 @@ impl Select {
         }
     }
 
-    /// The heading the song at row `row` is listed under for the sort: what it's grouped by.
     fn section_heading(
         &self,
         library: &[Entry],
@@ -1444,8 +1199,6 @@ impl Select {
             SortMode::Artist => initial(&e.meta.artist),
             SortMode::Title => initial(&e.meta.title),
             SortMode::Folder => return (source_folder(e).1, None),
-            // From the song's value the list was ordered by (its best difficulty's status), not from
-            // the first difficulty's: a song of mixed statuses would split its heading in two.
             SortMode::Status => {
                 let code = if v.is_nan() {
                     crate::search::UNKNOWN
@@ -1482,13 +1235,10 @@ impl Select {
         (label, None)
     }
 
-    /// The heading the selection is under.
     fn cursor_section(&self) -> Option<usize> {
         self.group_of.get(self.cursor).map(|&g| self.section_of[g])
     }
 
-    /// Whether headings start open: a letter is only a divider in a long list, and a search
-    /// lists what it found. The other sorts start closed, like osu!'s groups.
     fn starts_open(&self) -> bool {
         !self.filter.is_empty() || matches!(self.sort, SortMode::Artist | SortMode::Title)
     }
@@ -1497,12 +1247,10 @@ impl Select {
         !self.headings || self.starts_open() != self.flipped.contains(label)
     }
 
-    /// Each difficulty is a row of its own: sorting by difficulty without headings, like osu!.
     fn split_difficulties(&self) -> bool {
         !self.headings && self.sort == SortMode::Difficulty
     }
 
-    /// Lists songs under headings or not.
     pub fn set_headings(&mut self, on: bool, library: &[Entry]) {
         if self.headings != on {
             self.headings = on;
@@ -1518,13 +1266,10 @@ impl Select {
         }
     }
 
-    /// Whether section `s` lists its songs.
     fn section_open(&self, s: usize) -> bool {
         self.label_open(&self.sections[s].label)
     }
 
-    /// The heading the selection is under is open, unless the player closed it with the selection
-    /// there. If it had to open for the selection, it closes again when the selection moves out.
     fn open_cursor_section(&mut self) {
         let Some(s) = self.cursor_section() else {
             return;
@@ -1542,7 +1287,6 @@ impl Select {
         }
     }
 
-    /// Where section `s`'s heading starts in the settled layout.
     fn section_top(&self, s: usize) -> f32 {
         let (song_h, diff_h, section_h) = self.row_heights();
         let open: Vec<bool> = (0..self.sections.len())
@@ -1567,9 +1311,6 @@ impl Select {
         layout.tops.get(s).copied().unwrap_or(0.0)
     }
 
-    /// A click on heading `s`: opens it or closes it, the selection staying where it is and the
-    /// list staying where it's looking (when closing a sticky heading whose own row is scrolled
-    /// above the viewport, jumps back to that heading so it stays in view).
     pub fn click_section(&mut self, s: usize, library: &[Entry]) {
         let Some(label) = self.sections.get(s).map(|sec| sec.label.clone()) else {
             return;
@@ -1591,12 +1332,10 @@ impl Select {
         }
     }
 
-    /// The selected song's set (`Entry::set_key`).
     fn selected_folder<'a>(&self, library: &'a [Entry]) -> Option<&'a std::path::Path> {
         self.selected().map(|i| library[i].set_key())
     }
 
-    /// The list as moved by hand, from where it is now if it was following the selection.
     fn free(&mut self, library: &[Entry], tau: f32) -> &mut Glide {
         let song = self.selected_folder(library).map(|p| p.to_path_buf());
         let now = self.anim.scroll;
@@ -1609,7 +1348,6 @@ impl Select {
         &mut free.glide
     }
 
-    /// The top of the list's frame: the source tabs, where there are, then the list.
     fn frame_top(&self) -> f32 {
         let top = if self.legacy {
             LIST_TOP_LEGACY
@@ -1621,8 +1359,6 @@ impl Select {
         top + self.lens_chips_height()
     }
 
-    /// Where the row with the search starts: in the main menu's look under the performance
-    /// readout (drawn in the screen's units), however tall the space the list is laid out in.
     pub(crate) fn search_row(&self) -> f32 {
         if self.legacy {
             54.0
@@ -1633,8 +1369,6 @@ impl Select {
         }
     }
 
-    /// How much taller than the screen's 480 the space the list is laid out in is: what's at
-    /// the bottom moves down as much.
     fn foot(&self) -> f32 {
         self.height - crate::render::VIRTUAL_HEIGHT
     }
@@ -1647,7 +1381,6 @@ impl Select {
         }
     }
 
-    /// Where the list's column ends: the list's bottom, or under it the row with the way back.
     fn column_end(&self) -> f32 {
         if self.legacy {
             LIST_BOTTOM_LEGACY
@@ -1663,14 +1396,10 @@ impl Select {
         self.column_end() - below
     }
 
-    /// In the main menu's look the way back is under the list at the bottom left, on the line
-    /// of the actions beside it (Mods, Random, Play), rather than in the search row.
     pub(crate) fn back_below(&self) -> bool {
         self.in_ui_space() && !crate::mobile::active()
     }
 
-    /// The way back under the list (`back_below`): a block as tall as the actions', on their
-    /// middle line.
     fn draw_back_below(&self, c: &mut Canvas) {
         if !self.back_below() {
             return;
@@ -1682,7 +1411,6 @@ impl Select {
         };
         let mid = self.column_end() + 4.0 - FOOT_ROW_H / 2.0;
         let bh = FOOT_ROW_H - 2.0 * FOOT_ROW_INSET;
-        // A block's rect starts 6 left of where it's put: level with the list's cards.
         let back_w = crate::style::block_button(
             c,
             [24.0 + 6.0, mid],
@@ -1711,16 +1439,12 @@ impl Select {
         }
     }
 
-    /// The top and bottom of the song list's frame, for the panel beside it to line up with
-    /// (in the main menu's look down to the row under it).
     pub fn frame_span(&self) -> [f32; 2] {
         [self.frame_top() - 4.0, self.column_end() + 4.0]
     }
 
-    /// The wheel: moves the list `notches` on, the selection staying where it is.
     pub fn scroll_by(&mut self, notches: i32, library: &[Entry]) {
         let max = self.scroll_max;
-        // 1.0's list jumped to where the wheel sent it.
         let tau = if self.classic {
             WHEEL_TAU_CLASSIC
         } else {
@@ -1728,7 +1452,6 @@ impl Select {
         };
         let glide = self.free(library, tau);
         let goal = glide.goal + notches as f32 * WHEEL_STEP;
-        // Past an end: a little push the list springs back from, so the wheel is never dead.
         let past = goal - goal.clamp(0.0, max);
         if past != 0.0 && crate::render::animations() && (glide.now - glide.goal).abs() < 1.0 {
             glide.now += past.signum() * WHEEL_END_BUMP;
@@ -1736,7 +1459,6 @@ impl Select {
         glide.goal = goal.clamp(0.0, max);
     }
 
-    /// Back to following the selection, gliding there from wherever the list is.
     pub fn follow_selection(&mut self) {
         if self.free.take().is_some() {
             let a = &mut self.anim;
@@ -1748,7 +1470,6 @@ impl Select {
         }
     }
 
-    /// The songs (`groups` indices) whose headings are open, in order: what scrolling goes through.
     fn listed_groups(&self) -> Vec<usize> {
         let open: Vec<bool> = (0..self.sections.len())
             .map(|s| self.section_open(s))
@@ -1758,7 +1479,6 @@ impl Select {
             .collect()
     }
 
-    /// The song (range of `visible`) containing the cursor.
     fn cursor_group(&self) -> Option<std::ops::Range<usize>> {
         self.group_of
             .get(self.cursor)
@@ -1771,7 +1491,6 @@ impl Select {
         }
     }
 
-    /// The filters a pin holds under.
     fn view(&self) -> View {
         (
             self.filter.clone(),
@@ -1782,8 +1501,6 @@ impl Select {
         )
     }
 
-    /// Lists `maps`, just added, even if the filters would hide them, which stay as they are
-    /// until the player changes them (then the maps go by them too).
     pub fn pin(&mut self, library: &[Entry], maps: Vec<std::path::PathBuf>) {
         if self.pinned_view != self.view() {
             self.pinned.clear();
@@ -1793,7 +1510,6 @@ impl Select {
         self.refilter(library);
     }
 
-    /// Pins `maps` and goes to the first of them that shows (one may have gone).
     pub fn reveal(&mut self, library: &[Entry], maps: Vec<std::path::PathBuf>) {
         self.pin(library, maps.clone());
         if let Some(path) = maps
@@ -1807,7 +1523,6 @@ impl Select {
 
     pub fn key(&mut self, key: KeyCode, library: &[Entry]) -> SelectAction {
         let n = self.visible.len();
-        // Keys act on the selection, so that's where the list goes.
         if !matches!(key, KeyCode::Tab | KeyCode::F1) {
             self.follow_selection();
         }
@@ -1826,7 +1541,6 @@ impl Select {
                     self.enter_song(self.groups[g].start, library);
                 }
             }
-            // Each difficulty on its own row: to the next or previous row, whatever its set.
             KeyCode::ArrowRight | KeyCode::ArrowLeft if self.split_difficulties() => {
                 self.move_songs(
                     if key == KeyCode::ArrowRight { 1 } else { -1 },
@@ -1834,7 +1548,6 @@ impl Select {
                     true,
                 );
             }
-            // Jump between beatmap sets.
             KeyCode::ArrowRight | KeyCode::ArrowLeft => {
                 if let Some(&cur) = self.visible.get(self.cursor) {
                     let dir = library[cur].set_key();
@@ -1857,7 +1570,6 @@ impl Select {
                         }
                     }
                     if !fwd {
-                        // Land on the first difficulty of the previous set.
                         let d = library[self.visible[i]].set_key();
                         while i > 0 && library[self.visible[i - 1]].set_key() == d {
                             i -= 1;
@@ -1878,7 +1590,6 @@ impl Select {
                 self.filter.pop();
                 self.refilter(library);
             }
-            // Searching: Escape just leaves the box, the search staying.
             KeyCode::Escape if self.searching => self.searching = false,
             KeyCode::Escape => {
                 if self.filter.is_empty() {
@@ -1892,9 +1603,6 @@ impl Select {
         SelectAction::None
     }
 
-    /// Up/Down (`n` steps, negative = up): through the open song's difficulties, and past its
-    /// first or last one into the previous or next listed song. Past the last listed song it goes
-    /// on into the next heading, which opens for it.
     pub fn step(&mut self, n: i32, library: &[Entry]) {
         for _ in 0..n.unsigned_abs() {
             let Some(g) = self.cursor_group() else { return };
@@ -1907,8 +1615,6 @@ impl Select {
         }
     }
 
-    /// Moves `n` songs on (negative = back) among those listed (the open headings'), onto each
-    /// song's remembered or hardest difficulty.
     pub fn jump_songs(&mut self, n: i32, library: &[Entry]) {
         self.move_songs(n, library, false);
     }
@@ -1918,7 +1624,6 @@ impl Select {
             return;
         };
         let listed = self.listed_groups();
-        // Where the selection's song is among them (or would be, if its heading was closed).
         let pos = listed.partition_point(|&k| k < g);
         let base = match listed.get(pos) {
             Some(&k) if k == g => pos as i64,
@@ -1929,7 +1634,6 @@ impl Select {
         let target = if (0..listed.len() as i64).contains(&idx) {
             listed[idx as usize]
         } else if open_next && n.abs() == 1 {
-            // Past the end of what's listed: the heading next to it.
             let edge = if n > 0 {
                 listed.last().copied().unwrap_or(g) as i64 + 1
             } else {
@@ -1965,19 +1669,16 @@ impl Select {
         }
     }
 
-    /// Whether `row` is the first row of its song (what a song's own row points at).
     pub fn is_song_start(&self, row: usize) -> bool {
         self.group_of
             .get(row)
             .is_some_and(|&g| self.groups[g].start == row)
     }
 
-    /// Whether `row` is in the song that is open (selected).
     pub fn in_open_song(&self, row: usize) -> bool {
         self.group_of.get(row).is_some() && self.group_of.get(row) == self.group_of.get(self.cursor)
     }
 
-    /// Tests: the library index of list row `row`.
     #[cfg(test)]
     pub fn visible_index(&self, row: usize) -> usize {
         self.visible[row]
@@ -1987,12 +1688,10 @@ impl Select {
         &self.groups
     }
 
-    /// What's listed, in order: the difficulties' library indices.
     pub fn rows(&self) -> &[usize] {
         &self.visible
     }
 
-    /// Row of the visible list under the cursor.
     pub fn cursor(&self) -> usize {
         self.cursor
     }
@@ -2004,20 +1703,14 @@ impl Select {
         }
     }
 
-    /// The selected difficulty (library index).
     pub fn selected(&self) -> Option<usize> {
         self.visible.get(self.cursor).copied()
     }
 
-    /// Width of the song list (`share` of the screen, as the player dragged it); the preview
-    /// panel takes the rest. Neither gets too narrow to use (`LIST_MIN`, `PANEL_MIN`); a screen
-    /// too narrow for both keeps the list at its usual size.
     pub fn list_width(screen_w: f32, share: f32) -> f32 {
         Self::list_width_in(screen_w, share, false)
     }
 
-    /// `list_width` in the screen's units, or (`ui`) in the interface's own space, where the
-    /// list gets no wider than `LIST_MAX_UI`.
     fn list_width_in(screen_w: f32, share: f32, ui: bool) -> f32 {
         match Self::share_range_in(screen_w, ui) {
             Some((min, max)) if ui => (screen_w * share.clamp(min, max)).min(LIST_MAX_UI),
@@ -2026,13 +1719,10 @@ impl Select {
         }
     }
 
-    /// Whether the list is laid out in the interface's own space (the main menu's look on a
-    /// computer), not the screen's 480 units.
     pub(crate) fn in_ui_space(&self) -> bool {
         !self.legacy && !self.classic && self.height != crate::render::VIRTUAL_HEIGHT
     }
 
-    /// How tall a song's row, a difficulty's and a section's heading are in the list.
     pub(crate) fn row_heights(&self) -> (f32, f32, f32) {
         if self.in_ui_space() {
             (SONG_ROW_H_UI, DIFF_ROW_H_UI, SECTION_ROW_H_UI)
@@ -2041,31 +1731,22 @@ impl Select {
         }
     }
 
-    /// The list on the move as last drawn: held or flown by the pointer, gliding, a run of
-    /// selections faster than it gets to them, or still coasting. Work made ahead (the picture
-    /// copies) waits meanwhile, leaving the CPU to the list and the pictures it brings in.
     pub fn flying(&self) -> bool {
         self.flying
     }
 
-    /// How wide this list is on a `screen_w` wide screen (its units), at its share.
     pub fn list_w(&self, screen_w: f32) -> f32 {
         Self::list_width_in(screen_w, self.list_share, self.in_ui_space())
     }
 
-    /// The shares of a `screen_w` wide screen (its units) this list can take.
     pub fn share_range_here(&self, screen_w: f32) -> Option<(f32, f32)> {
         Self::share_range_in(screen_w, self.in_ui_space())
     }
 
-    /// Width of the preview panel beside a song list of `share` (past the margins and the gap).
     pub fn panel_width(screen_w: f32, share: f32) -> f32 {
         screen_w - 24.0 - Self::list_width(screen_w, share) - 12.0 - 24.0
     }
 
-    /// The shares of a `screen_w` wide screen the song list can take: within `LIST_SHARE`, and
-    /// leaving the list and the panel (past the margins and the gap between them) their least.
-    /// None when the screen is too narrow for both.
     fn share_range_in(screen_w: f32, ui: bool) -> Option<(f32, f32)> {
         let (list_min, panel_min) = if ui {
             (LIST_MIN_UI, PANEL_MIN_UI)
@@ -2080,8 +1761,6 @@ impl Select {
         (min <= max).then_some((min, max))
     }
 
-    /// F2: jump to a random song among those listed (search and filters apply), keeping the
-    /// position within the difficulty list where possible.
     pub fn random(&mut self, library: &[Entry]) {
         let groups = &self.groups;
         if groups.len() < 2 {
@@ -2137,8 +1816,6 @@ impl Select {
         true
     }
 
-    /// Selects the song containing row `row`: the difficulty last picked there this session,
-    /// else its hardest.
     pub fn enter_song(&mut self, row: usize, library: &[Entry]) {
         let Some(&g) = self.group_of.get(row) else {
             return;
@@ -2156,8 +1833,6 @@ impl Select {
                 self.hardest_pending = None;
             }
             None => {
-                // Difficulties are in file size order until their star ratings are known, which
-                // already puts the hardest last nearly always.
                 self.cursor = g.end - 1;
                 self.hardest_pending = Some(g.start);
             }
@@ -2165,9 +1840,6 @@ impl Select {
         self.open_cursor_section();
     }
 
-    /// Left-button drag: the list follows the pointer, `dy` (virtual units) from where it was
-    /// pressed, at `now` (the throw's speed is measured on these times). The selection stays put
-    /// until it's let go.
     pub fn drag_to(&mut self, dy: f32, now: std::time::Instant) {
         let a = &self.anim;
         let d = self.drag.get_or_insert_with(|| ListDrag {
@@ -2186,14 +1858,10 @@ impl Select {
         }
     }
 
-    /// Drops a drag without selecting anything (left song select mid-drag).
     pub fn cancel_drag(&mut self) {
         self.drag = None;
     }
 
-    /// Lets go of the list: it carries on at the speed it was thrown and stays there. What's
-    /// selected doesn't change: a song is picked by clicking it. `now` is on the clock the drag's
-    /// times (`drag_to`) were taken on.
     pub fn drag_end(&mut self, library: &[Entry], now: std::time::Instant) {
         let Some(d) = self.drag.take() else { return };
         let velocity = match (d.samples.front(), d.samples.back()) {
@@ -2202,7 +1870,6 @@ impl Select {
             }
             _ => 0.0,
         };
-        // Released while still: no throw.
         let still = d
             .samples
             .back()
@@ -2214,19 +1881,16 @@ impl Select {
         };
         let shown = self.anim.scroll;
         let glide = self.free(library, THROW_TAU);
-        // From where the list is shown (held a little past an end, it springs back).
         *glide = Glide {
             now: shown,
             goal: d.now + throw,
         };
     }
 
-    /// Index of the song (group) holding the selection.
     pub fn current_song(&self) -> Option<usize> {
         self.group_of.get(self.cursor).copied()
     }
 
-    /// Opens song `g` (clamped to the list), on its remembered or hardest difficulty.
     pub fn go_to_song(&mut self, g: i64, library: &[Entry]) {
         if self.groups.is_empty() {
             return;
@@ -2237,17 +1901,14 @@ impl Select {
         }
     }
 
-    /// The map (library index) the right-click menu is open on.
     pub fn menu_map(&self) -> Option<usize> {
         self.visible.get(self.menu.as_ref()?.row).copied()
     }
 
-    /// Whether `e`'s song is liked.
     pub fn is_liked(&self, e: &Entry) -> bool {
         self.favourites.contains(&crate::playlist::favourite_key(e))
     }
 
-    /// Likes the song of `e`, or not any more; true if it's liked now.
     pub fn toggle_like(&mut self, e: &Entry) -> bool {
         let key = crate::playlist::favourite_key(e);
         let liked = !self.favourites.remove(&key);
@@ -2258,18 +1919,15 @@ impl Select {
         liked
     }
 
-    /// The map (library index) on list row `row`.
     pub fn row_map(&self, row: usize) -> Option<usize> {
         self.visible.get(row).copied()
     }
 
-    /// Whether the map in folder `dir` has its own skin turned off.
     pub fn map_skin_off(&self, dir: &std::path::Path) -> bool {
         !self.map_skins_off.is_empty()
             && folder_name(dir).is_some_and(|n| self.map_skins_off.contains(&n))
     }
 
-    /// Turns the map's own skin off or back on, for all its difficulties. Returns whether it's off.
     pub fn toggle_map_skin(&mut self, entry: &Entry) -> bool {
         let Some(name) = entry.path.parent().and_then(folder_name) else {
             return false;
@@ -2282,8 +1940,6 @@ impl Select {
         off
     }
 
-    /// The right-click menu's items, in drawing order. Items next to each other with the same
-    /// label and part share a row, each a button of its own for its scope (`MenuScope`).
     pub fn menu_items(&self, library: &[Entry]) -> Vec<MenuItem> {
         let Some(m) = &self.menu else {
             return Vec::new();
@@ -2372,7 +2028,6 @@ impl Select {
             add(label.to_string(), None, false, own, MenuAction::MapSkin);
         }
         if let Some(id) = e.set_id().filter(|_| self.nominator) {
-            // Loved whole, there's no one difficulty of it to take back.
             let versions = self.server_loved.get(&id);
             let whole = versions.is_some_and(|v| v.is_empty());
             if !m.header && !whole {
@@ -2395,7 +2050,6 @@ impl Select {
         }
         if self.admin {
             if let Some(id) = self.custom_id(e) {
-                // A custom set is marked whole.
                 let on = self.server_epic.custom.contains(&id);
                 add("EPIC".into(), set, on, online, MenuAction::Epic(!on, false));
             } else if let Some(id) = e.set_id() {
@@ -2415,7 +2069,6 @@ impl Select {
             }
         }
         let label = tr!("Delete", "削除", "Удалить").to_string();
-        // A TJA chart's courses are one file: they go together.
         if !m.header && !e.is_tja() {
             add(
                 label.clone(),
@@ -2429,8 +2082,6 @@ impl Select {
         items
     }
 
-    /// What an `Epic` menu action marks: the menu's map's custom set, or its osu! set or just
-    /// its difficulty (`one`).
     pub fn epic_target(&self, library: &[Entry], one: bool) -> Option<crate::online::EpicMap> {
         let e = &library[self.menu_map()?];
         if let Some(id) = self.custom_id(e) {
@@ -2442,8 +2093,6 @@ impl Select {
         })
     }
 
-    /// Takes deleted maps (`paths`) out of the list, keeping the selection where it was unless
-    /// it went: then on another difficulty of its song, else the song that takes its place.
     pub fn forget_maps(&mut self, paths: &[std::path::PathBuf], library: &[Entry]) {
         let place = self.current_song();
         let current = self.visible.get(self.cursor).copied();
@@ -2475,8 +2124,6 @@ impl Select {
         self.open_cursor_section();
     }
 
-    /// The scrollbar and osu!'s right-click scrolling: the pointer's height (`y`, virtual units)
-    /// is where the list is, all of it, closed headings too. The thumb stays under the pointer.
     pub fn scroll_to(&mut self, y: f32, library: &[Entry]) {
         let top = self.list_top();
         let (track, thumb) = (self.list_bottom() - top, self.thumb);
@@ -2485,7 +2132,6 @@ impl Select {
         self.free(library, SCRUB_TAU).goal = frac * max;
     }
 
-    /// Shift+F2: back to the song before the last random jump.
     pub fn random_back(&mut self) {
         while let Some(prev) = self.random_history.pop() {
             if let Some(pos) = self.visible.iter().position(|&v| v == prev) {
@@ -2495,9 +2141,6 @@ impl Select {
         }
     }
 
-    /// Orders the selected song's difficulties by star rating once all of them are known, like
-    /// osu!, keeping the same difficulty selected. (Other songs are collapsed, so their order
-    /// doesn't show until they are opened.)
     pub fn sort_selected_set(&mut self, library: &[Entry], stars: &dyn Fn(usize) -> Option<f32>) {
         let Some(g) = self.cursor_group() else { return };
         let Some(keys) = self.visible[g.clone()]
@@ -2511,7 +2154,6 @@ impl Select {
             return;
         }
         let current = self.visible[self.cursor];
-        // Still on the row it entered on: it means "the hardest", wherever that ends up.
         let to_last = self.hardest_pending == Some(g.start) && self.cursor == g.end - 1;
         let mut set: Vec<(f32, usize)> = keys
             .into_iter()
@@ -2521,8 +2163,6 @@ impl Select {
         for (slot, (_, i)) in g.clone().zip(set) {
             self.visible[slot] = i;
         }
-        // Sorting only reorders within the song, so the groups stay valid. A hardest difficulty
-        // with audio of its own stays unselected: the music has already started on this one.
         if to_last
             && library[self.visible[g.end - 1]].meta.audio_file == library[current].meta.audio_file
         {
@@ -2533,14 +2173,12 @@ impl Select {
         self.hardest_pending = None;
     }
 
-    /// Library indices of the selected song's difficulties (for star rating requests).
     pub fn selected_set(&self) -> Vec<usize> {
         self.cursor_group()
             .map(|g| self.visible[g].to_vec())
             .unwrap_or_default()
     }
 
-    /// Remembers the selected difficulty for its song (call once a frame).
     pub fn remember_selection(&mut self, library: &[Entry]) {
         if let Some(&i) = self.visible.get(self.cursor) {
             let song = library[i].set_key();
@@ -2550,8 +2188,6 @@ impl Select {
         }
     }
 
-    /// `stars` looks up a difficulty's star rating (library index) if it has been calculated.
-    /// `grade`: the best letter of the plays on a map.
     pub fn draw(
         &mut self,
         c: &mut Canvas,
@@ -2579,21 +2215,12 @@ impl Select {
         );
         let lw = self.list_w(w);
         let legacy = self.legacy;
-        // The row with the search: under the tabs, or at the top beside the way back.
-        // Outside Legacy the row sits under the performance readout (`show_fps`, 6 to 22 at the
-        // top left), as the main menu's logo does.
         let row = self.search_row();
         let blocks = !self.classic;
         let mut left = 24.0;
         if legacy {
             crate::settings::tab_bar(c, 0, &summary);
         } else {
-            // The search row and the list are one window: the panel runs from above the row
-            // down the list, a line between them. Not while a mod's customization covers the
-            // top of the screen: it has the row's place.
-            // The search row on a raised strip, no edge round it; the list's cards below it are
-            // surfaces of their own, straight on the map's picture.
-            // The main menu's look has no strip: its buttons and the search sit on the picture.
             if !self.covered && self.classic {
                 let (top, bottom) = (row - 6.0, self.frame_top() - 4.0);
                 let rect = [20.0, top, lw + 8.0, bottom - top];
@@ -2604,14 +2231,12 @@ impl Select {
                     crate::style::Surface::Raised,
                 );
             }
-            // The way back: an arrow and where it goes, as bare as the menu's icons.
             let back = if self.to_menu {
                 tr!("Menu", "メニュー", "Меню")
             } else {
                 tr!("Back", "戻る", "Назад")
             };
             if self.back_below() {
-                // Under the list instead (`draw_back_below`): the search has its room.
             } else if self.covered {
                 left += 8.0;
                 left += crate::style::icon_button_width(back, None, 8.0) + 6.0;
@@ -2636,7 +2261,6 @@ impl Select {
                 };
                 left += bw + 6.0;
             }
-            // On a small chip beside the search row, over the panel's side, where there is one.
             let (x, right) = (24.0 + lw + 12.0, w - 24.0);
             if self.show_info && right - x > 60.0 {
                 let text = Canvas::fit(6.0, right - x - 16.0, &summary);
@@ -2656,9 +2280,6 @@ impl Select {
                 );
             }
         }
-        // Mods, sort and collection buttons share the search row, right to left. On a narrow
-        // screen the widest of them switches to a shorter label until the search box gets at
-        // least SEARCH_MIN; past that the widest give up room (their labels get cut).
         const SEARCH_MIN: f32 = 140.0;
         let mods = if self.mods_label.is_empty() {
             vec!["Mods".to_string()]
@@ -2679,8 +2300,6 @@ impl Select {
         } else {
             String::new()
         };
-        // Outside the Legacy layout they're bare icons: the word on a small caption above, the
-        // value as the label.
         let sort_labels = if legacy {
             vec![
                 tr!("Sort: {sort}{then}{more}", "並び替え: {sort}{then}{more}", "Сортировка: {sort}{then}{more}"; [] [sort, then, more]),
@@ -2830,8 +2449,6 @@ impl Select {
                 1.0,
             );
         } else {
-            // A lifted field as the main menu's buttons are; while typing a line of the accent
-            // under the text (the focus).
             let field = [left, row, search_w, 24.0];
             crate::style::surface(
                 c,
@@ -2849,7 +2466,6 @@ impl Select {
                 );
             }
         }
-        // Outside the Legacy layout the box starts with a magnifying glass.
         let glass = if legacy { 0.0 } else { 14.0 };
         if !legacy {
             crate::style::icon(
@@ -2866,8 +2482,6 @@ impl Select {
         let text_x = left + 10.0;
         let room = search_w - 20.0;
         let caret = "";
-        // Outside the Legacy layout the hint is smaller, and the key that opens the search sits
-        // on a key cap at the box's right end.
         let hint_size = if legacy { 10.0 } else { 8.0 };
         let mut room = room;
         if !legacy && self.filter.is_empty() && !self.searching {
@@ -2875,7 +2489,6 @@ impl Select {
             let kw = Canvas::text_width(5.0, key) + 8.0;
             if room - kw - 8.0 >= Canvas::text_width(hint_size, "search...") {
                 let kx = left + search_w - 6.0 - kw;
-                // The key alone, quiet: no cap round it.
                 c.text(
                     kx + 4.0,
                     Canvas::text_y_mid(row + 12.0, 5.0),
@@ -2953,7 +2566,6 @@ impl Select {
                 &n.label(),
             );
         } else if library.is_empty() && !cfg!(target_os = "android") {
-            // Most likely osu! lives somewhere it wasn't looked for.
             let cx = 24.0 + lw / 2.0;
             c.text_centered(cx, 190.0, 12.0, rgba(0xc8c8d8, 1.0), "No maps found.");
             let hint = "Show taiko.rs where your osu! Songs folder is, or get maps in DOWNLOAD.";
@@ -2990,7 +2602,6 @@ impl Select {
                 &Canvas::fit(7.0, lw, later),
             );
         } else if self.visible.is_empty() {
-            // Maps there are, but what's picked leaves none: say how to get them back.
             let narrowed = !self.filter.is_empty()
                 || !self.tabs.active(self.shown_source()).is_empty()
                 || self.collection.is_some();
@@ -3024,12 +2635,7 @@ impl Select {
             );
         }
 
-        // Rows: one per song, plus the selected song's difficulties under it.
-        // A heading above each section's songs (what the sort groups by) too; taller in the
-        // interface's own space, where text is bigger next to them (`Select::row_heights`).
         let (song_h, diff_h, section_h) = self.row_heights();
-        // How much taller than in the screen's units a song's and a difficulty's rows are: what's
-        // on them moves down as much.
         let (sk, dk, hk) = (
             song_h / SONG_ROW_H,
             diff_h / DIFF_ROW_H,
@@ -3043,7 +2649,6 @@ impl Select {
         let _ = dt_ms;
         let (top, bottom) = (self.list_top(), self.list_bottom());
         let view = bottom - top;
-        // Where everything ends up: the selected song open, the others closed.
         let open_start = self.group_of.get(self.cursor).map(|&g| groups[g].start);
         let section_open: Vec<bool> = (0..self.sections.len())
             .map(|s| self.section_open(s))
@@ -3064,7 +2669,6 @@ impl Select {
         );
         let final_y = final_layout.total;
         let final_cursor = match (cursor_section, cursor_group) {
-            // A closed heading holding the selection is the one to keep in view.
             (Some(si), _) if !section_open[si] => final_layout.tops[si],
             (Some(si), Some(g)) => {
                 final_layout.song_y(si, g)
@@ -3078,7 +2682,6 @@ impl Select {
         self.scroll_max = max_scroll;
         let final_scroll = (final_cursor - view * 0.4).clamp(0.0, max_scroll);
         let final_outline = top + final_cursor - final_scroll;
-        // Another song selected: the list goes to it.
         let from_free = self
             .free
             .as_ref()
@@ -3087,11 +2690,9 @@ impl Select {
             self.free = None;
         }
 
-        // A new selection starts a transition from the current state.
         let a = &mut self.anim;
         if a.cursor != Some(self.cursor) || a.open != open_start {
             if a.cursor.is_none() {
-                // First frame: no motion. The card pictures already shown stay (see `regroup`).
                 *a = ListAnim {
                     open: open_start,
                     open_from: 1.0,
@@ -3117,11 +2718,9 @@ impl Select {
                 a.outline_from = a.outline;
                 a.last_start = a.start;
                 a.start = Some(crate::render::frame_now());
-                // A release's longer glide applies to the transition it starts, then resets.
                 if a.cursor != Some(usize::MAX) {
                     a.ms = 0.0;
                 }
-                // Picked in a list moved by hand: from where it was, at an easy pace.
                 if from_free {
                     let far = (final_scroll - a.scroll_from).abs();
                     a.ms = (FROM_FREE_MS.0 + far * 1.2).min(FROM_FREE_MS.1);
@@ -3133,8 +2732,6 @@ impl Select {
         let p = a.start.map(|t| progress(t, ms)).unwrap_or(1.0);
         let open_f = a.open_from + (1.0 - a.open_from) * p;
         let closing_f = a.closing_from * (1.0 - p);
-        // Landed: the selection got to the target (not while the pointer flies the list), and
-        // the target flashes. Not on the first frame, nor without animations.
         let flying = self.drag.is_some() || self.free.is_some();
         if p >= 1.0 && !flying && a.landed != a.cursor {
             if a.landed.is_some() && crate::render::animations() {
@@ -3150,7 +2747,6 @@ impl Select {
             outline = top + final_cursor - scroll;
         }
         if let Some(d) = &self.drag {
-            // Held: exactly where the pointer has it (a little past the ends at most).
             let max = max_scroll;
             scroll = if d.now < 0.0 {
                 d.now * 0.3
@@ -3165,8 +2761,6 @@ impl Select {
         let (open_g, closing_g) = (a.open, a.closing);
         self.scroll = scroll;
 
-        // (row, y, height, alpha): rows of opening / closing songs are squeezed and faded.
-        // Only the rows in view are made: a big library has thousands of songs to scroll past.
         let group_at = |start: Option<usize>| {
             start
                 .and_then(|s| self.group_of.get(s).copied())
@@ -3240,9 +2834,6 @@ impl Select {
             }
             let _ = sec;
         }
-        // The cards' pictures near the list and ahead of it, the way it's going (at least a
-        // screen, more the faster it goes), are read before they come into view: dragging or
-        // wheeling through the list draws them from memory.
         let moved = self.seen_scroll.map_or(0.0, |s| scroll - s);
         self.seen_scroll = Some(scroll);
         if c.dt_ms > 0.0 {
@@ -3257,7 +2848,6 @@ impl Select {
                 (view * 0.5, lead)
             };
             let (from, to) = (scroll - back, scroll + view + ahead);
-            // Nearest the screen first, those ahead before those behind.
             let mut near: Vec<(f32, usize)> = Vec::new();
             for (si, &open) in section_open.iter().enumerate() {
                 if !open {
@@ -3283,17 +2873,11 @@ impl Select {
                 }
             }
         }
-        // The main menu's look: one dark panel the list runs down, rows as lines on it.
         let frame_top = self.frame_top();
-        // Outside the Legacy layout it was drawn with the search row, unless that's covered.
         let frame = [20.0, frame_top - 4.0, lw + 8.0, bottom - frame_top + 8.0];
         if legacy {
             crate::style::panel(c, frame[0], frame[1], frame[2], frame[3]);
         } else {
-            // The main menu's look: a dark panel the list runs down, as the right column's
-            // sections are but with no line round it, only a thin one along its top under the
-            // search row and the tabs. A bright picture behind doesn't show between the rows,
-            // and a row scrolling up goes under a clear edge.
             let [px, py, pw, ph] = [20.0, top - 4.0, lw + 8.0, bottom - top + 8.0];
             let r = crate::style::radius::CARD;
             crate::style::cold_panel(c, [px, py, pw, ph]);
@@ -3303,7 +2887,6 @@ impl Select {
         if !tabs.is_empty() {
             self.draw_source_tabs(c, 24.0, frame_top, lw, &tabs);
         }
-        // A new source: its rows come in from the right, one after another, through a flicker.
         let switch_ms = self
             .source_switched
             .map(|t| t.elapsed().as_secs_f32() * 1000.0)
@@ -3312,7 +2895,6 @@ impl Select {
             self.source_switched = None;
         }
         let mut drawn = 0usize;
-        // The drawn row the selection is in, for its outline to come in with it.
         let mut cursor_row = 0usize;
         let arriving = self.arriving.filter(|_| !legacy);
         let list_start = c.shapes.len();
@@ -3320,7 +2902,6 @@ impl Select {
         let fit = |s: String, size: f32, room: f32| {
             Canvas::fit(size, room.max(Canvas::char_width(size) * 4.0), &s)
         };
-        // Under the pointer: Legacy's grey, the main menu's look the lifted surface.
         let hover_fill = |alpha: f32| {
             if legacy {
                 rgba(0x24242f, 0.6 * alpha)
@@ -3329,10 +2910,6 @@ impl Select {
                 [r, g, b, a * alpha]
             }
         };
-        // Flying through the list (the pointer or the scrollbar holding it, or a new selection
-        // before the last one has got there: Random spammed, an arrow held down), the banner's
-        // whole picture of where it's going isn't read ahead: the sets passing by would each start
-        // a slow reading. The cards' strips are small and read all the same.
         let settle = LIST_ANIM_MS + PICTURE_SETTLE_MS;
         let ms = |t: std::time::Instant, since: std::time::Instant| {
             t.saturating_duration_since(since).as_secs_f32() * 1000.0
@@ -3344,14 +2921,10 @@ impl Select {
         };
         self.hold_pictures =
             self.scrubbing.is_some() || self.drag.is_some() || self.free.is_some() || rushed;
-        // Left where it was moved by hand (`free`) it's at rest, whatever the banner waits for.
         self.flying = self.scrubbing.is_some()
             || self.drag.is_some()
             || rushed
             || self.scroll_speed.abs() > FLYING_SPEED;
-        // On its way to a new selection: the cards where it's going are read meanwhile, so
-        // they come in with their pictures, and the banner's picture of the set it lands on
-        // (not while selections come faster than the list gets to them).
         if !legacy
             && self.anim.start.is_some_and(|t| ms(now, t) < LIST_ANIM_MS)
             && let Some(g0) = cursor_group
@@ -3369,9 +2942,6 @@ impl Select {
                 }
             }
         }
-        // How far a row's middle is from the target's, beyond the straight part (list heights:
-        // it fades with it), and how far in its card goes for where it is in the view
-        // (`list_wave`): the main menu's look only.
         let target_y = outline + diff_h / 2.0;
         let away = |cy: f32| ((cy - target_y).abs() / view.max(1.0) - ARC_STRAIGHT).max(0.0);
         let wave = |cy: f32| {
@@ -3381,8 +2951,6 @@ impl Select {
                 list_wave(cy, top, bottom)
             }
         };
-        // Each open set's trunk (`DIFF_LINK_X`): in by the least of its card's and its
-        // difficulties' waves, so it's inside its card and clear of every difficulty's left.
         let mut trunks: Vec<(usize, f32)> = Vec::new();
         for (row, ry, rh, _) in &rows {
             let g = match row {
@@ -3410,8 +2978,6 @@ impl Select {
                             hover: bool,
                             holds_cursor: bool| {
             let sec = &self.sections[si];
-            // Without a colour of its own a heading is neutral outside Legacy: the
-            // accent is the selection's.
             let col = sec.colour.unwrap_or_else(|| {
                 if legacy {
                     accent()
@@ -3419,7 +2985,6 @@ impl Select {
                     crate::style::role::NEUTRAL
                 }
             });
-            // A heading on the panel: its name on a pill of its colour, a line of it on.
             if hover {
                 c.round_rect(
                     [24.0, y],
@@ -3474,7 +3039,6 @@ impl Select {
                 continue;
             }
             let y = top + ry - self.scroll;
-            // Drawn until wholly past an edge: the list's clip cuts the rest.
             if y + rh <= top || y >= bottom || *alpha < 0.02 {
                 continue;
             }
@@ -3493,11 +3057,7 @@ impl Select {
                     if open {
                         cursor_row = drawn - 1;
                     }
-                    // Under the pointer by where the row is, not where its card has moved to.
                     let hover = !open && !pointer_on_sticky && c.hovered(24.0, y, lw, rh - 4.0);
-                    // The main menu's look: a card with the map's picture, its left edge on the
-                    // list's wave (`list_wave`) and its right edge on the list's; one under the
-                    // pointer comes out a little and brightens.
                     let light = if legacy {
                         0.0
                     } else {
@@ -3532,7 +3092,6 @@ impl Select {
                                 0.0,
                             );
                         }
-                        // Legacy's line under each row; the main menu's look parts rows by room.
                         c.rect(32.0, y + rh - 3.0, lw - 16.0, 1.0, rgba(0x23232f, 1.0));
                     } else {
                         let card = [x0, y, rw, rh - 4.0];
@@ -3540,7 +3099,6 @@ impl Select {
                     }
                     c.hit(x0, y, rw, *rh, Hit::SongHeader(g.start));
                     if self.clear_lamps {
-                        // The grade closure queues unknown hashes, which the set's lamp needs.
                         for &i in &self.visible[g.clone()] {
                             let _ = grade(&library[i]);
                         }
@@ -3555,8 +3113,6 @@ impl Select {
                             1.0,
                         );
                     }
-                    // Legacy: a note for the song, as on the main menu: a don for taiko maps, a
-                    // kat for converts; the open song's bigger and lit. A card has its picture.
                     if legacy {
                         let any_taiko = g.clone().any(|i| library[self.visible[i]].meta.mode == 1);
                         let colours = crate::game::note_colours();
@@ -3569,11 +3125,7 @@ impl Select {
                         crate::style::note(c, 33.0, ny, nr, tag, open, 0.7);
                     }
                     let tx = if legacy { 44.0 } else { x0 + 12.0 };
-                    // A song with a map marked EPIC: a prism stripe down its left edge, its title
-                    // in the shimmer, and a spark round the open one.
                     let epic = g.clone().any(|i| self.is_epic(&library[self.visible[i]]));
-                    // A TJA chart's courses, as the arcade's ladder at the right: each in its
-                    // colour with its level. The title stops short of it.
                     let one = self.split_difficulties();
                     let ladder: Vec<(u32, String, f32)> = if e.is_tja() && !one {
                         g.clone()
@@ -3603,22 +3155,17 @@ impl Select {
                     } else {
                         c.text(tx, y + 6.0 * sk, 10.0, rgba(0xffffff, 1.0), &title);
                     }
-                    // A row per difficulty: which one it is, rather than who mapped the set.
                     let sub = if one {
                         format!("{}  |  {}", e.artist(), e.meta.version)
                     } else if e.meta.creator.trim().is_empty() {
-                        // No mapper given (a TJA chart without MAKER): no empty "mapped by".
                         e.artist().to_string()
                     } else {
                         format!("{}  |  mapped by {}", e.artist(), e.meta.creator)
                     };
-                    // Centred at y + 23.5, in what's left between the title (taller on a text
-                    // grid) and the bottom of the box, so the two never touch.
                     let title_bottom = 11.0 * sk + Canvas::text_height(10.0) / 2.0;
                     let sub_mid = 23.5 * sk;
                     let room = 2.0 * (sub_mid - title_bottom - 1.5).min(rh - 4.0 - 1.5 - sub_mid);
                     let sub_size = Canvas::fit_height(7.0, room);
-                    // On the plate the secondary ink, for it to read on a bright picture too.
                     let sub_ink = if legacy {
                         0x9a9ab0
                     } else {
@@ -3631,9 +3178,6 @@ impl Select {
                         rgba(sub_ink, 1.0),
                         &fit(sub, sub_size, rw - 110.0),
                     );
-                    // A newer version on osu!: click (or Ctrl+Shift+U) to get it. Under the
-                    // difficulty count (moved up for it), inside the row (not on one cut off at
-                    // the list's end).
                     let update = self.update_of(e).filter(|u| {
                         matches!(u, SetUpdate::Available | SetUpdate::Updating)
                             && y + rh - 4.0 <= bottom
@@ -3641,16 +3185,13 @@ impl Select {
                     let n = g.len();
                     let diffs_y = y + if update.is_some() { 6.0 } else { 11.0 } * sk;
                     if one {
-                        // What the list is ordered by (no mods, 1.0x); the open row has the mods'.
                         let sorted_by = self
                             .row_value
                             .get(g.start)
                             .copied()
                             .filter(|v| v.is_finite())
                             .map(|v| v as f32);
-                        // A TJA course is ordered by its level, and shows it as its charter wrote it.
                         let level = e.meta.level.filter(|_| self.sort == SortMode::Difficulty);
-                        // In its rating's colour only when it's the selected one (Legacy: all).
                         crate::style::map_badge(
                             c,
                             x0 + rw - 12.0,
@@ -3677,8 +3218,6 @@ impl Select {
                             right -= 2.0;
                         }
                     } else if legacy {
-                        // Legacy only: on the main menu look's cards, over the set's picture,
-                        // it can't be read on many pictures (the open set lists them anyway).
                         c.text_right(
                             x0 + rw - 12.0,
                             diffs_y,
@@ -3724,19 +3263,13 @@ impl Select {
                     if selected {
                         cursor_row = drawn - 1;
                     }
-                    // On the list's wave as the sets' cards are: its left edge in by it, its right
-                    // edge on the list's (`dl`, `dw`: the row's card).
                     let dx = wave(y + rh / 2.0);
                     let (dl, dw) = (44.0 + dx, lw - 20.0 - dx);
-                    // The main menu's look: a slimmer card, a bar of its rating's colour at its
-                    // left (full on the selected one).
                     if !legacy {
                         use crate::style::tone;
                         let [r, g, b, fa] =
                             crate::style::surface_fill(crate::style::Surface::Raised);
                         let card = [dl, y, dw, rh - 3.0];
-                        // No line round it (the selected one has the brackets): a tone a step
-                        // lighter than the list's panel and the room between rows part them.
                         let fill = [r, g, b, fa * a];
                         c.round_rect(
                             [card[0], card[1]],
@@ -3746,8 +3279,6 @@ impl Select {
                             fill,
                             0.0,
                         );
-                        // Joined to its set's card by its trunk down the indent, a step into
-                        // each row (the last one's step its corner), short of the row's card.
                         let set = self.group_of.get(*i).copied();
                         let last =
                             set.is_some_and(|g| groups.get(g).is_some_and(|g| g.end == *i + 1));
@@ -3766,8 +3297,6 @@ impl Select {
                         }
                     }
                     if selected && !legacy {
-                        // The brackets round it (`brackets`, the outline) and a light lift: no
-                        // line of its own round it.
                         let lift = 0.07 + 0.03 * crate::style::pulse();
                         c.round_rect(
                             [dl, y],
@@ -3797,8 +3326,6 @@ impl Select {
                             0.0,
                         );
                     }
-                    // The rating's bar over the light (under it, its ends stuck out past the
-                    // light's round corners: a few unlit pixels at the row's left).
                     if !legacy {
                         let rating =
                             crate::style::role::rating(e.meta.level, stars(self.visible[*i]));
@@ -3837,7 +3364,6 @@ impl Select {
                     };
                     if let Some(g) = grade(e) {
                         let right = 24.0 + lw - inset - 8.0 - pill;
-                        // SS is split into don and kat colours, like on the website.
                         let gy = y + 5.0 * dk;
                         if g == "SS" {
                             c.text_right(right - 1.0, gy, 9.0, rgba(0xEB452C, a), g);
@@ -3855,32 +3381,22 @@ impl Select {
                 }
             }
             if !legacy {
-                // The main menu's look: the sets not open dim (less under the pointer), and
-                // the last cards fade out at the list's bottom instead of being cut.
                 if let Row::Song(g) = row
                     && !g.contains(&self.cursor)
                 {
                     let l = lights.get(&g.start).copied().unwrap_or(0.0);
-                    // Darker rather than see-through: through a see-through curtain the picture
-                    // under it showed.
                     c.fade_since(row_start, 1.0, CARD_DIM + (1.0 - CARD_DIM) * l);
                 }
-                // Farther from the target, a little fainter.
                 let e = (away(y + rh / 2.0) / ARC_FADE_REACH).min(1.0);
                 if e > 0.0 {
                     c.fade_since(row_start, 1.0 - ARC_FADE * e * e, 1.0);
                 }
-                // A row going under the list's top or bottom edge is cut by the list's clip,
-                // dimming a little as it goes (eased by how much of it is cut), not faded out
-                // short of the edge.
                 let cut = ((top - y).max(0.0) + (y + rh - bottom).max(0.0)) / rh.max(1.0);
                 let f = cut.clamp(0.0, 1.0);
                 if f > 0.0 {
                     c.fade_since(row_start, 1.0 - EDGE_DIM * f * f * (3.0 - 2.0 * f), 1.0);
                 }
             }
-            // A set just opened: its difficulties drop in one after another, out from the
-            // selected one.
             if !legacy
                 && let Row::Diff(i) = row
                 && let Some((start, at)) = self.anim.opened_at
@@ -3912,7 +3428,6 @@ impl Select {
                     c.fade_since(row_start, ease, 1.0);
                 }
             }
-            // From the main menu: each card drops out of the search row after the one above.
             if let Some(f) = arriving {
                 let (dy, a) = crate::menu_shift::card_drop(f, drawn - 1);
                 if dy != 0.0 || a < 1.0 {
@@ -3921,7 +3436,6 @@ impl Select {
                 }
             }
         }
-        // Lights gone out are forgotten.
         lights.retain(|_, l| *l > 0.001);
         self.anim.card_light = lights;
         self.anim.covers = covers;
@@ -3929,18 +3443,13 @@ impl Select {
             crate::style::glitch_bars(c, [24.0, top, lw, bottom - top], ms / 160.0);
         }
 
-        // The selection outline moves with the same transition.
-        // Not with its heading closed: the heading shows where the selection is instead.
         let oy = outline;
         let outline_start = c.shapes.len();
         if !self.visible.is_empty() && !cursor_hidden && oy > top - diff_h && oy < bottom {
-            // On the list's wave, with the selected difficulty's card.
             let dx = wave(oy + diff_h / 2.0);
             let target = [41.0 + dx, oy - 3.0, lw - 14.0 - dx, diff_h + 3.0];
-            // In Play's colour, a kiai or not (its gold read as a stray yellow on the list).
             let mark = crate::style::role::primary();
             crate::style::brackets_in(c, target, 1.0, mark);
-            // A song landing in it: a flash, the brackets opening out and fading.
             if let Some(t) = self
                 .anim
                 .flash
@@ -3966,13 +3475,11 @@ impl Select {
                 }
             }
         }
-        // From the main menu the outline comes in with the selection's card.
         if let Some(f) = arriving {
             let (dy, a) = crate::menu_shift::card_drop(f, cursor_row);
             c.transform_since(outline_start, [0.0, 0.0], 1.0, 0.0, dy);
             c.fade_since(outline_start, a, 1.0);
         }
-        // Sticky header for the open section currently scrolled off the top of the viewport.
         // Drawn after the rows and selection outline so scrolling items pass cleanly underneath,
         // and inside the list clip so it never overlaps the search row or source tabs.
         if let Some((si, y_off)) = sticky {
@@ -4002,7 +3509,6 @@ impl Select {
                 }
             }
         }
-        // Rows scrolling past the edges slide under them instead of over the search row.
         c.clip_since(list_start, 20.0, top - 2.0, lw + 8.0, bottom - top + 4.0);
         self.list_shapes = [list_start, c.shapes.len()];
         for h in &mut c.hits[hits_start..] {
@@ -4010,8 +3516,6 @@ impl Select {
             let (y0, y1) = (y.max(top - 2.0), (*y + *hh).min(bottom + 2.0));
             (*y, *hh) = (y0, (y1 - y0).max(0.0));
         }
-        // The scroll bar (after the list's clip, outside it), in the margin left of the list: where
-        // the list is, clicked or dragged to go somewhere (`scroll_to`, like right-dragging).
         if groups.len() > 1 {
             let (track_x, track_w) = (8.0, 8.0);
             let track = bottom - top;
@@ -4034,7 +3538,6 @@ impl Select {
                 crate::style::surface(c, [track_x, top, track_w, track], 4.0, level);
             }
             let total = final_y.max(view);
-            // Where each heading starts, as a mark on the track.
             if self.headings && self.sections.len() > 1 {
                 for (si, sec) in self.sections.iter().enumerate() {
                     let ty = top + final_layout.tops[si] / total * track;
@@ -4049,7 +3552,6 @@ impl Select {
                 [track_x + 1.0, top + pos * (track - thumb)],
                 [track_w - 2.0, thumb],
                 3.0,
-                // The accent is the selection's outside Legacy: under the pointer, white.
                 rgba(
                     match (hover, legacy) {
                         (true, true) => accent(),
@@ -4070,7 +3572,6 @@ impl Select {
             );
         }
 
-        // Flying through the list: which heading it's passing.
         if let Some(py) = self.scrubbing {
             let line = scroll + view / 2.0;
             let heading = self
@@ -4097,7 +3598,6 @@ impl Select {
                 c.text(42.0, by + 8.0, 10.0, rgba(0xffffff, 1.0), &label);
             }
         }
-        // Scrolled away from the selection: the way back.
         let cursor_y = top + final_cursor - scroll;
         if self.free.is_some()
             && self.scrubbing.is_none()
@@ -4137,7 +3637,6 @@ impl Select {
                 &Canvas::fit_hints(7.0, w - 48.0, hints),
             );
         }
-        // The status line gives way (smaller) when the hints above come out taller.
         let status_size = Canvas::fit_height(
             7.0,
             2.0 * (469.5 - (455.5 + Canvas::text_height(7.0) / 2.0) - 3.0),
@@ -4153,10 +3652,6 @@ impl Select {
         }
     }
 
-    /// A set's card in the main menu's look over `[x, y, w, h]`: a surface (lifted when open or
-    /// under the pointer), the map's picture over it behind a shade from dark under the title
-    /// to lighter on the right (fading in as it arrives; the plain surface until then), lit by
-    /// `light` under the pointer, and the selection's outline round the open one.
     fn draw_set_card(
         &self,
         c: &mut Canvas,
@@ -4176,7 +3671,6 @@ impl Select {
         if let Some((bg, key)) = e.cover() {
             let shown = c.card_slots.contains_key(key);
             if !shown {
-                // Let go of to make room for others: it fades in again when it's back.
                 covers.remove(key);
             }
             let since = covers.get(key).copied();
@@ -4186,15 +3680,8 @@ impl Select {
                 None => 1.0,
             };
             let inner = [x + 1.0, y + 1.0, w - 2.0, h - 2.0];
-            // Until its picture is in, the card shows the picture's average colour (once known),
-            // and the picture fades in over it: nothing on the card pops.
             let colour = c.card_colour_keyed(key);
-            // Everything on the card is as round as it, 1 in.
             let round = CARD_RADIUS - 1.0;
-            // The picture comes in across the card out of nothing (`CARD_ART`): none of it under
-            // the title and artist, then up to a little of it at the right end, more on the card
-            // open (and under the pointer). One shape, faded in its shader: no edge, no plate
-            // over it to clash with the card's light.
             let (from, rest, lit) = CARD_ART;
             let strength = if open {
                 lit
@@ -4206,7 +3693,6 @@ impl Select {
             if let Some([r, g, b]) = colour
                 && (!shown || a < 1.0)
             {
-                // Its average colour where the picture will be, under it as it fades in.
                 let col = |s: f32| [r, g, b, s];
                 c.shade_eased(
                     [start, cy],
@@ -4224,9 +3710,6 @@ impl Select {
             }
         }
         if open {
-            // The selection's mark, as on the difficulty in it: a light of its colour, a muted
-            // edge of it and the selector's brackets, in Play's colour. On the beat they light a
-            // little.
             let col = style::role::primary();
             let beat = style::pulse();
             c.round_rect(
@@ -4239,7 +3722,6 @@ impl Select {
             );
             style::brackets_in(c, [x - 3.0, y - 3.0, w + 6.0, h + 6.0], OPEN_BRACKETS, col);
         } else {
-            // Under the pointer a little lighter, with a faint edge; at rest nothing round it.
             if light > 0.0 {
                 let lift = rgba(0xffffff, 0.06 * light);
                 let edge = rgba(0xffffff, CARD_EDGE * light);
@@ -4248,14 +3730,11 @@ impl Select {
         }
     }
 
-    /// The collection picker and the right-click menu, over everything else on the screen
-    /// (call after the map panel is drawn).
     pub fn draw_popups(&self, c: &mut Canvas, library: &[Entry]) {
         self.draw_overlays(c, library);
         self.draw_lens_popup(c);
     }
 
-    /// The collection or sort list and a row's menu: over the whole screen, in its units.
     pub fn draw_overlays(&self, c: &mut Canvas, library: &[Entry]) {
         if let Some(cursor) = self.picker {
             self.draw_picker(c, cursor);
@@ -4265,14 +3744,11 @@ impl Select {
         }
     }
 
-    /// The sort and filter panel, hanging from the search row (in the list's units).
     pub fn draw_lens_popup(&self, c: &mut Canvas) {
         self.draw_lens(c, 20.0, self.frame_top() - 2.0);
     }
 }
 
-/// The largest width each of `widths` may take (narrow ones keep theirs) so they add up to at
-/// most `total`; infinite if they already fit.
 fn shared_cap(widths: &[f32], total: f32) -> f32 {
     let mut sorted = widths.to_vec();
     sorted.sort_by(f32::total_cmp);
@@ -4287,9 +3763,6 @@ fn shared_cap(widths: &[f32], total: f32) -> f32 {
     f32::INFINITY
 }
 
-/// The mod select (F1): a column per group, each mod a chip to switch on or off, a row of the
-/// player's presets (with the speed `rate` they're compared at) and one of their favourites.
-/// `cursor` is the keyboard selection (index into `mods::ALL`).
 pub fn draw_mod_select(
     c: &mut Canvas,
     mods: crate::mods::Mods,
@@ -4344,7 +3817,6 @@ pub fn draw_mod_select(
         &Canvas::fit(6.0, room, hint),
     );
     let col_w = (pw - 24.0) / GROUPS.len() as f32;
-    // The presets' and favourites' rows go under the longest column.
     let fav_y = py + ph - 76.0;
     let preset_y = fav_y - 22.0;
     let rows = GROUPS.iter().map(|g| g.2.len()).max().unwrap_or(1) as f32;
@@ -4392,7 +3864,6 @@ pub fn draw_mod_select(
                 rgba(border, 1.0),
                 if i == cursor { 1.5 } else { 1.0 },
             );
-            // The acronym's badge keeps room for its letters when there are many rows.
             let inset = ((h - 13.0) / 2.0).clamp(1.0, 4.0);
             c.round_rect(
                 [x + 4.0, y + inset],
@@ -4413,7 +3884,6 @@ pub fn draw_mod_select(
             if fav {
                 c.text(x + col_w - 15.0, y + 3.0, 7.0, rgba(GOLD, 1.0), "*");
             }
-            // Narrow columns show just the acronym; the name is in the description below.
             let name = Canvas::fit(6.0, col_w - if fav { 48.0 } else { 40.0 }, m.name());
             c.text(
                 x + 31.0,
@@ -4434,7 +3904,6 @@ pub fn draw_mod_select(
             c.hit(x, y, col_w - 6.0, h, Hit::ModToggle(i));
         }
     }
-    // Presets: a click (or 1-9) puts on their mods and speed; lit while that's what is on.
     const TEAL: u32 = 0x5ad6e0;
     let label_w = c.text(
         px + 16.0,
@@ -4516,7 +3985,6 @@ pub fn draw_mod_select(
         c.text(x + 7.0, preset_y + 5.0, 6.0, rgba(TEAL, 1.0), save);
         c.hit(x, preset_y, cw, 16.0, Hit::ModPresetSave);
     }
-    // Favourites: one click away, lit while on.
     let label_w = c.text(
         px + 16.0,
         fav_y + 4.5,
@@ -4603,7 +4071,6 @@ pub fn draw_mod_select(
         c.hit(fx, fav_y, cw, 16.0, Hit::ModToggle(i));
         fx += cw + 5.0;
     }
-    // What the pointed-at preset holds, else what the pointed-at (else the selected) mod does.
     let shown = hovered.unwrap_or(ALL[cursor.min(ALL.len() - 1)]);
     let dy = py + ph - 46.0;
     if let Some(p) = hovered_preset {
@@ -4697,8 +4164,6 @@ pub fn draw_mod_select(
         Hit::Key(KeyCode::KeyR),
         false,
     );
-    // The settings of the mods that have some (Multiverse's universes, Shapeshift's shapes),
-    // only while one of them is on.
     if !crate::mods::customizable(mods).is_empty() {
         c.button(
             px + pw - 4.0 * bw - 30.0,
@@ -4713,16 +4178,13 @@ pub fn draw_mod_select(
     }
 }
 
-/// The mod customization's tabs, above its panel: one per customizable mod that's on.
 pub fn draw_customization_tabs(c: &mut Canvas, tabs: &[crate::mods::Mod], open: crate::mods::Mod) {
     let phone = crate::mobile::active();
     let (y, h) = if phone { (0.0, 44.0) } else { (20.0, 18.0) };
     let mut x = if phone {
-        // Over the mods' own bar: its buttons aren't for now.
         c.rect(0.0, 0.0, c.width, 49.0, rgba(0x0b0b10, 1.0));
         0.0
     } else {
-        // On a plate of its own: it sits over the top of the screen under it.
         let title = tr!("MOD CUSTOMIZATION", "MOD のカスタマイズ", "НАСТРОЙКА МОДОВ");
         let tw = Canvas::text_width(9.0, title);
         crate::style::surface(
@@ -4767,44 +4229,29 @@ pub fn draw_customization_tabs(c: &mut Canvas, tabs: &[crate::mods::Mod], open: 
     }
 }
 
-/// A difficulty, or a whole set, asked to be deleted: what the confirmation says and does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeleteAsk {
-    /// The difficulties that go (library indices).
     pub maps: Vec<usize>,
-    /// The set's whole folder goes (the set asked for, or its last difficulty).
     pub whole: bool,
-    /// The whole set was asked for (not one difficulty).
     pub set: bool,
-    /// The set's folder.
     pub folder: std::path::PathBuf,
-    /// "Artist - Title [Oni]", or "Artist - Title" for a set.
     pub name: String,
-    /// It's in osu!'s Songs folder: osu! loses it too.
     pub osu: bool,
-    /// Deleted maps go to the system's recycle bin (else the game's own Trash folder).
     pub system_bin: bool,
-    /// The Delete button has the keys; at first Cancel has.
     pub on_delete: bool,
 }
 
-/// Moving taiko.rs's maps out of osu!'s Songs folder, offered over song select.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MoveAsk {
-    /// What would move.
     pub found: Vec<crate::custom::migrate::Found>,
     pub sets: usize,
     pub bytes: u64,
-    /// The Move button has the keys (it has at first).
     pub on_move: bool,
 }
 
-/// The right-click menu of a song list row, opened where the pointer was (virtual units).
 pub struct SongMenu {
     pub row: usize,
-    /// Opened on the song's own row (not one of its difficulties).
     pub header: bool,
-    /// The map has a skin of its own to turn off or on.
     pub skin: bool,
     /// A custom set in taiko.rs's own folder with an older version kept: the website's version
     /// number of that one (0: not known).
@@ -4815,13 +4262,10 @@ pub struct SongMenu {
     pub y: f32,
 }
 
-/// A collection as song select lists it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shown {
     pub name: String,
-    /// The player's own (else osu!'s).
     pub own: bool,
-    /// Its maps here (library indices), and how many of its maps aren't.
     pub maps: std::collections::HashSet<usize>,
     pub missing: usize,
 }
@@ -4830,26 +4274,18 @@ pub struct Shown {
 /// "shown", "in it") and whether it has a list of its own (a collection's "...").
 pub type PickRow = (String, Option<&'static str>, bool);
 
-/// What the list opened over song select is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PickList {
     Collections,
-    /// The player's collections to put these maps (library indices) in.
     AddTo(Vec<usize>),
-    /// What can be done with collection `k`.
     Manage(usize),
-    /// Is collection `k` to be deleted?
     Delete(usize),
-    /// Are the player's collections to be written into osu!'s `collection.db`?
     Export,
 }
 
-/// What a collection's name is being typed for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NameFor {
-    /// A new collection holding these maps (library indices; none for an empty one).
     New(Vec<usize>),
-    /// Collection `k` renamed.
     Rename(usize),
 }
 
@@ -4859,7 +4295,6 @@ pub struct Naming {
     pub then: NameFor,
 }
 
-/// Which maps a song menu item acts on, when its row has a button for each.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MenuScope {
     Difficulty,
@@ -4867,7 +4302,6 @@ pub enum MenuScope {
 }
 
 impl MenuScope {
-    /// The words on its button.
     pub fn label(self) -> &'static str {
         match self {
             MenuScope::Difficulty => tr!("difficulty", "難易度", "сложность"),
@@ -4876,31 +4310,23 @@ impl MenuScope {
     }
 }
 
-/// The song menu's parts, drawn in this order with a line between them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MenuPart {
-    /// What the player does with the map on their computer.
     Own,
-    /// What a loved nominator or an admin does with it on taiko.rs.
     Online,
-    /// Deleting it, kept away from the rest at the bottom.
     Delete,
 }
 
-/// One thing the song menu offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuItem {
-    /// Its row's words ("Collect"); the items sharing a row are told apart by `scope`.
     pub label: String,
     /// The button it is in its row, or none: the whole row is the item.
     pub scope: Option<MenuScope>,
-    /// Already so for its scope (loved, EPIC): it takes that back.
     pub on: bool,
     pub part: MenuPart,
     pub action: MenuAction,
 }
 
-/// The song menu's items grouped into rows: the ranges of `items` drawn on one row each.
 pub fn menu_rows(items: &[MenuItem]) -> Vec<std::ops::Range<usize>> {
     let mut rows: Vec<std::ops::Range<usize>> = Vec::new();
     for (k, it) in items.iter().enumerate() {
@@ -4921,36 +4347,22 @@ pub fn menu_rows(items: &[MenuItem]) -> Vec<std::ops::Range<usize>> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MenuAction {
-    /// Delete the menu's difficulty (asked first).
     DeleteDifficulty,
-    /// Delete the menu's whole set (asked first).
     DeleteSet,
-    /// Loved nominators: love the map set on the online server (false: take it back), just the
-    /// menu's difficulty when the last is true.
     Love(u32, bool, bool),
-    /// Admins: mark the menu's map EPIC on the online server (false: take the mark back), just
-    /// its difficulty when the last is true (osu! sets only: a custom set is marked whole).
     Epic(bool, bool),
-    /// Download the song's set again, its newest version (replacing its difficulties).
     UpdateSong,
-    /// Put back the older version of a custom set kept in taiko.rs's own folder.
     PreviousVersion,
-    /// Like the song, or not any more.
     Like,
-    /// Turn the map's own skin off, or back on.
     MapSkin,
-    /// Open the difficulty in the map editor.
     Edit,
-    /// Start a new, empty difficulty from this one's timing and music.
     NewDifficulty,
-    /// Put the difficulty (or the whole song, if true) in a collection, or take it out.
     Collect(bool),
 }
 
 /// The map sets loved on the online server, each with the difficulties loved (none: all of them).
 pub type ServerLoved = std::collections::HashMap<u32, Vec<String>>;
 
-/// Whether `versions` (a set's in `ServerLoved`) take in difficulty `version`.
 pub fn covers(versions: &[String], version: &str) -> bool {
     versions.is_empty()
         || versions
@@ -4974,11 +4386,7 @@ impl ServerEpic {
         }
     }
 
-    /// Whether map `e` is marked: its custom set (`custom`, when it's in one), or its osu! set,
-    /// or this difficulty of it. `custom` is asked only when it can change the answer: a search
-    /// asks this of every map, and finding a map's custom set hashes its whole path.
     pub fn covers(&self, e: &Entry, custom: impl FnOnce() -> Option<u32>) -> bool {
-        // A map's set id may be read off its folder's name: not for an empty list.
         let in_set = !self.sets.is_empty() && loved_here(&self.sets, e);
         if !in_set && self.custom.is_empty() {
             return false;
@@ -4990,35 +4398,27 @@ impl ServerEpic {
     }
 }
 
-/// Whether map `e` is loved on the online server: its set, or this difficulty of it.
 pub fn loved_here(loved: &ServerLoved, e: &Entry) -> bool {
     e.set_id()
         .and_then(|set| loved.get(&set))
         .is_some_and(|v| covers(v, &e.meta.version))
 }
 
-/// The name a map's folder goes by in `map_skins_off`: the same wherever the Songs folder is.
 fn folder_name(dir: &std::path::Path) -> Option<String> {
     Some(dir.file_name()?.to_string_lossy().into_owned())
 }
 
-/// Whether a newer version of a set than the one here is known: osu!'s, or the website's for a
-/// custom set (`Select::update_of`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SetUpdate {
     Checking,
     UpToDate,
     Available,
     Updating,
-    /// The mirrors couldn't be asked.
     Unknown,
 }
 
 impl Select {
-    /// The right-click menu, next to the pointer and kept on screen: the map's name once on top,
-    /// then a row per action, an action on the difficulty or the whole set with a button for each.
     pub(crate) fn draw_menu(&self, c: &mut Canvas, library: &[Entry]) {
-        // Sized for a thumb on a phone.
         let phone = crate::mobile::active();
         let Some(m) = &self.menu else { return };
         let Some(&i) = self.visible.get(m.row) else {
@@ -5036,7 +4436,6 @@ impl Select {
         } else {
             (8.0, 6.0, 31.0)
         };
-        // A line between parts, the online one with its name on it.
         let (gap, caption) = if phone { (12.0, 24.0) } else { (7.0, 13.0) };
         let bw = if phone { 380.0 } else { 236.0 };
         let chip_w = [MenuScope::Difficulty, MenuScope::Set]
@@ -5057,7 +4456,6 @@ impl Select {
                 bh += part_gap(part);
             }
         }
-        // An admin's menu on a phone has the most rows: they shrink to stay on screen.
         row = row.min((464.0 - bh) / rows.len().max(1) as f32);
         bh += row * rows.len() as f32;
         let x = m.x.min(c.width - bw - 8.0).max(8.0);
@@ -5070,7 +4468,6 @@ impl Select {
             rgba(accent(), 0.8),
             1.5,
         );
-        // The map's name, once for every row under it.
         let e = &library[i];
         let (title, sub) = if m.header {
             (e.title().to_string(), e.artist().to_string())
@@ -5148,7 +4545,6 @@ impl Select {
                 ry += row;
                 continue;
             }
-            // The set's button on the right, the difficulty's left of it: in columns.
             let right = x + bw - 8.0;
             let chip_x = |s: MenuScope| match s {
                 MenuScope::Set => right - chip_w,
@@ -5166,7 +4562,6 @@ impl Select {
                 let Some(scope) = it.scope else { continue };
                 let (cx, cy, ch) = (chip_x(scope), ry + 1.0, rh - 2.0);
                 let hover = c.hovered(cx, cy, chip_w, ch) || m.cursor == Some(k);
-                // Lit in the colour its status shows in, not the accent: that can be red.
                 let lit = match it.action {
                     MenuAction::Epic(..) => 0x9b7bff,
                     _ => 0xff66aa,
@@ -5198,9 +4593,7 @@ impl Select {
         }
     }
 
-    /// The collection or sort list over the song list.
     fn draw_picker(&self, c: &mut Canvas, cursor: usize) {
-        // Sized for a thumb on a phone.
         let phone = crate::mobile::active();
         let (row, size) = if phone { (40.0, 12.0) } else { (18.0, 7.0) };
         let w = c.width;
@@ -5213,7 +4606,6 @@ impl Select {
         };
         let bh = (rows.len() as f32 * row + if phone { 46.0 } else { 56.0 }).min(max_h);
         let (bx, by) = ((w - bw) / 2.0, (480.0 - bh) / 2.0);
-        // Song select's panel: its tone and a thin neutral edge (the accent is the selection's).
         c.round_rect(
             [bx, by],
             [bw, bh],
@@ -5256,7 +4648,6 @@ impl Select {
                 );
             }
             c.hit(bx + 8.0, y, bw - 16.0, row, Hit::PickRow(i));
-            // A collection's own list (rename, delete, ...), to its right.
             let more_w = if more { row.max(28.0) } else { 0.0 };
             if more {
                 let mx = bx + bw - 8.0 - more_w;
@@ -5302,8 +4693,6 @@ impl Select {
         self.collections.iter().take_while(|c| c.own).count()
     }
 
-    /// The open list's title, its rows (each with what's marked on it and whether it has a list
-    /// of its own) and the keys it takes.
     pub fn picker_rows(&self) -> (String, Vec<PickRow>, &'static str) {
         let new = || {
             (

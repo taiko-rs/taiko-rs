@@ -1,34 +1,24 @@
-//! Song select in the main menu's look draws with the design tokens (`style`: surfaces, ink,
-//! colour roles): its surfaces have the main menu's crisp neutral edge, the accent is only on Play and the
-//! selection, and a rating's colour only on the selected difficulty. The Legacy layout keeps its
-//! own look (its goldens in `screens`).
-
 use super::harness::{self, *};
 use super::maps;
 use crate::hit::Hit;
 use crate::render::Shape;
 use crate::*;
 
-/// A frame, in song select's own units (`harness::in_select_units`): what's tested here is its
-/// layout, whatever the size of the space it lays itself out in.
 fn frame(s: &mut State, now: Instant) -> Canvas {
     let c = harness::frame(s, now);
     harness::in_select_units(c, s)
 }
 
-/// An accent nothing else on the screen is drawn in, so what's in it is the accent's.
 const ACCENT: u32 = 0x13c4a7;
 
 fn menu_look(tag: &str) -> (State, Songs, Instant) {
     menu_look_with(tag, &maps::all())
 }
 
-/// `menu_look` with these charts, each a set of its own, every one naming a picture.
 fn menu_look_with(tag: &str, charts: &[maps::Chart]) -> (State, Songs, Instant) {
     menu_look_cfg(tag, charts, harness::config().animations)
 }
 
-/// `menu_look` with animations on.
 fn menu_look_moving(tag: &str) -> (State, Songs, Instant) {
     menu_look_cfg(tag, &maps::all(), true)
 }
@@ -52,7 +42,6 @@ fn menu_look_cfg(tag: &str, charts: &[maps::Chart], animations: bool) -> (State,
     (s, songs, now)
 }
 
-/// The screen once its fades have settled.
 fn settled(s: &mut State, now: &mut Instant) -> Canvas {
     frame(s, *now);
     s.scene_since = *now - Duration::from_secs(5);
@@ -62,7 +51,6 @@ fn settled(s: &mut State, now: &mut Instant) -> Canvas {
     frame(s, *now)
 }
 
-/// Where song select's point `x`, `y` (its own units) is on the window, in pixels.
 fn to_pixels(s: &State, x: f32, y: f32) -> (f64, f64) {
     let k = s.window_h / render::VIRTUAL_HEIGHT * s.select_scale;
     (((x + s.select_left) * k) as f64, (y * k) as f64)
@@ -72,7 +60,6 @@ fn same_rgb(a: [f32; 4], b: [f32; 4]) -> bool {
     a.iter().zip(b).take(3).all(|(x, y)| (x - y).abs() < 1e-4)
 }
 
-/// A shape's `[x, y, w, h]`.
 fn rect(s: &Shape) -> [f32; 4] {
     [
         s.center[0] - s.half[0],
@@ -86,12 +73,10 @@ fn inside([x, y]: [f32; 2], [rx, ry, rw, rh]: [f32; 4], slack: f32) -> bool {
     x >= rx - slack && x <= rx + rw + slack && y >= ry - slack && y <= ry + rh + slack
 }
 
-/// A rectangle or rounded box (not a letter, a skin image or a picture).
 fn plain(s: &Shape) -> bool {
     (0.0..10.0).contains(&s.params[3])
 }
 
-/// The right column's one panel: song select's cold one right of the list.
 fn column_panel(c: &Canvas, s: &State) -> Option<[f32; 4]> {
     let lw = s.select.list_w(c.width);
     let fill = render::rgba(style::PANEL_COLD, style::PANEL_COLD_ALPHA);
@@ -103,7 +88,6 @@ fn column_panel(c: &Canvas, s: &State) -> Option<[f32; 4]> {
         .next()
 }
 
-/// The lines across the right column's panel parting its sections, top down.
 fn column_rules(c: &Canvas, s: &State) -> Vec<[f32; 4]> {
     let Some([px, py, pw, ph]) = column_panel(c, s) else {
         return Vec::new();
@@ -128,9 +112,6 @@ fn column_rules(c: &Canvas, s: &State) -> Vec<[f32; 4]> {
     found
 }
 
-/// The right column's sections, top down: the map's details, the row of tabs and the body under
-/// it (the preview or the leaderboard), on the column's one panel. A line parts the details
-/// from the tabs, another closes the body over the lane of actions.
 fn sections(c: &Canvas, s: &State) -> Vec<[f32; 4]> {
     let Some([px, py, pw, _]) = column_panel(c, s) else {
         return Vec::new();
@@ -150,15 +131,12 @@ fn sections(c: &Canvas, s: &State) -> Vec<[f32; 4]> {
     ]
 }
 
-/// Song select with the right column's body on the local (`online`: the online) leaderboard.
 fn on_board(s: &mut State, now: &mut Instant, online: bool) -> Canvas {
     settled(s, now);
     s.click(Hit::BoardTab(online), None);
     settled(s, now)
 }
 
-/// A badge as the mods' are (`style::badge`): a dark tint of its colour under a one-unit edge
-/// of it.
 fn badge(sh: &Shape) -> bool {
     sh.params[0] == style::radius::SMALL
         && sh.params[1] == 1.0
@@ -166,14 +144,10 @@ fn badge(sh: &Shape) -> bool {
         && (sh.fill[3] - 0.92).abs() < 1e-3
 }
 
-/// A letter of the font (the test canvas draws text as plain rectangles, a pixel each, so text
-/// counts in what's plain too).
 fn glyph(s: &Shape) -> bool {
     s.params[3] >= 100.0
 }
 
-/// Song select's own part of the screen: under the top bar, left of the friends tab, down to the
-/// lane of actions.
 fn on_select(s: &Shape, c: &Canvas, state: &State) -> bool {
     let [_, end] = state.select.frame_span();
     let room = [0.0, 16.0, c.width - social::TAB_ROOM, end - 16.0];
@@ -184,7 +158,6 @@ fn hit_rect(c: &Canvas, want: impl Fn(&Hit) -> bool) -> Option<[f32; 4]> {
     c.hits.iter().find(|h| want(&h.hit)).map(|h| h.rect)
 }
 
-/// Where the selected set's card is (its row's hit).
 fn open_card(c: &Canvas, s: &State) -> [f32; 4] {
     let cursor = s.select.cursor();
     let start = s
@@ -196,7 +169,6 @@ fn open_card(c: &Canvas, s: &State) -> [f32; 4] {
     hit_rect(c, |h| matches!(h, Hit::SongHeader(i) if Some(*i) == start)).expect("the open set")
 }
 
-/// The sets' cards drawn: first row and where.
 fn cards(c: &Canvas) -> Vec<(usize, [f32; 4])> {
     c.hits
         .iter()
@@ -207,7 +179,6 @@ fn cards(c: &Canvas) -> Vec<(usize, [f32; 4])> {
         .collect()
 }
 
-/// Twenty sets: more than the list shows.
 fn many() -> Vec<maps::Chart> {
     (0..20)
         .map(|i| maps::Chart {
@@ -263,15 +234,8 @@ fn the_progress_button_has_a_different_icon_from_sort() {
 fn surfaces_are_parted_by_tone_with_lines_only_round_what_is_pressed_or_selected() {
     let (mut s, _songs, mut now) = menu_look("select-look-edges");
     let c = settled(&mut s, &mut now);
-    // The selection's outline round the open set's card and the brackets round the selected
-    // difficulty are the strong edges; a badge (a rating, the map's status) is edged in its
-    // colour, and a button has the main menu's neutral edge. Nothing else has a line round it:
-    // not the other cards, the difficulty rows, the right column's sections, the pp strip, the
-    // leaderboard's tabs and rows or the preview's lane.
     let open = open_card(&c, &s);
     let set_cards = cards(&c);
-    // What a click presses: the search row's and the actions' buttons, the search, the grip
-    // (small; not a row, a card, a tab or the lane).
     let pressed = |p: [f32; 2]| {
         c.hits.iter().any(|h| {
             !matches!(
@@ -284,7 +248,6 @@ fn surfaces_are_parted_by_tone_with_lines_only_round_what_is_pressed_or_selected
                     | Hit::BoardTab(false)
                     | Hit::PpSim
             ) && (h.rect[2] < 400.0 || h.hit == Hit::TextField)
-                // (A button, the search field, or the list's grip down its side.)
                 && (h.rect[3] < 60.0 || h.rect[2] <= 24.0)
                 && inside(p, h.rect, 0.5)
         })
@@ -296,7 +259,6 @@ fn surfaces_are_parted_by_tone_with_lines_only_round_what_is_pressed_or_selected
         .filter(|sh| plain(sh) && on_select(sh, &c, &s) && !inside(sh.center, open, 1.0))
         .filter(|sh| sh.params[1] > 0.0 && sh.border[3] > 0.01)
         .filter(|sh| !same_rgb(sh.border, sh.fill) || sh.fill[3] < sh.border[3])
-        // The brackets round the selected difficulty.
         .filter(|sh| !same_rgb(sh.border, primary))
         .filter(|sh| !badge(sh))
         .filter(|sh| !pressed(sh.center))
@@ -306,15 +268,12 @@ fn surfaces_are_parted_by_tone_with_lines_only_round_what_is_pressed_or_selected
         edged.is_empty(),
         "lines round what isn't pressed or selected: {edged:?}"
     );
-    // The column is one panel (its sections parted by lines across it), as the list is.
     assert!(column_panel(&c, &s).is_some(), "the column's one panel");
     assert_eq!(
         sections(&c, &s).len(),
         3,
         "its details, its tabs and the body under them"
     );
-    // No line under a row of the list: rows are parted by room (the one line is the list's
-    // panel's, along its top above the rows).
     let lw = s.select.list_w(c.width);
     let first_top = set_cards.iter().map(|(_, r)| r[1]).fold(f32::MAX, f32::min);
     let lines: Vec<[f32; 4]> = c
@@ -344,8 +303,6 @@ fn the_accent_is_only_on_play_and_the_selection() {
         .map(|g| g.start);
     let set = hit_rect(&c, |h| matches!(h, Hit::SongHeader(i) if Some(*i) == start))
         .expect("the selected set's row");
-    // The column's tab shown (the preview's, at first) is selected too: a bar of the accent
-    // under its word.
     let tab = hit_rect(&c, |h| *h == Hit::PreviewTab).expect("the Preview tab");
     let stray: Vec<[f32; 4]> = c
         .shapes
@@ -356,7 +313,6 @@ fn the_accent_is_only_on_play_and_the_selection() {
             lit(sh.fill, true) || lit(sh.border, sh.params[1] > 0.0)
         })
         .filter(|sh| {
-            // Play's glow reaches a little past it, the selector's brackets past the rows.
             !inside(sh.center, play, 10.0)
                 && !inside(sh.center, row, 6.0)
                 && !inside(sh.center, set, 6.0)
@@ -382,15 +338,12 @@ fn the_selected_difficulty_is_in_its_ratings_colour() {
     let colour = render::rgba(style::role::rating_ink(level, stars), 1.0);
     let cursor = s.select.cursor();
     let row = hit_rect(&c, |h| matches!(h, Hit::SongRow(r) if *r == cursor)).expect("the row");
-    // Its pill in the list.
     assert!(
         c.shapes
             .iter()
             .any(|sh| plain(sh) && inside(sh.center, row, 0.0) && same_rgb(sh.fill, colour)),
         "the selected difficulty's pill is in its rating's colour"
     );
-    // Its name in the details, on a badge edged in its rating's colour (left of the details'
-    // middle; the rating's own badge is at their right end).
     let head = sections(&c, &s)[0];
     let middle = head[0] + head[2] / 2.0;
     assert!(
@@ -429,8 +382,6 @@ fn the_cards_sit_on_the_lists_wave_the_rest_dimmed_and_one_under_the_pointer_com
     let c = settled(&mut s, &mut now);
     let open = open_card(&c, &s);
     let (top, bottom) = (s.select.list_top(), s.select.list_bottom());
-    // Every card where the list's wave has it for where it is, the open one too (no step out
-    // of the line for it), its right edge on the list's.
     let lw = s.select.list_w(c.width);
     for r in cards(&c)
         .into_iter()
@@ -453,9 +404,6 @@ fn the_cards_sit_on_the_lists_wave_the_rest_dimmed_and_one_under_the_pointer_com
         .filter(|r| *r != open)
         .collect();
     assert!(!others.is_empty());
-    // The others are dimmed, darker rather than see-through: none of their text is at full
-    // brightness.
-    // (One far enough off the middle to come out of the wave by all of it.)
     let first = others
         .iter()
         .copied()
@@ -477,11 +425,9 @@ fn the_cards_sit_on_the_lists_wave_the_rest_dimmed_and_one_under_the_pointer_com
             .all(|sh| sh.fill[0].max(sh.fill[1]).max(sh.fill[2]) < 0.71),
         "a set not open is dimmed"
     );
-    // The pointer on one: it comes out 4 units (animations are off: at once).
     let (px, py) = to_pixels(&s, first[0] + first[2] / 2.0, first[1] + 10.0);
     s.mouse_moved(px, py);
     s.mouse = (px, py);
-    // Two frames: a frame's hits come back with the next one.
     for _ in 0..2 {
         now += Duration::from_millis(16);
         frame(&mut s, now);
@@ -499,8 +445,6 @@ fn the_cards_sit_on_the_lists_wave_the_rest_dimmed_and_one_under_the_pointer_com
     );
 }
 
-/// The strongest fill of what's drawn of the list in `r` (its plain shapes: the card, its
-/// light, its text's plate).
 fn strongest_in(c: &Canvas, r: [f32; 4]) -> f32 {
     c.shapes
         .iter()
@@ -520,23 +464,18 @@ fn a_card_cut_by_the_lists_bottom_is_drawn_down_to_it_only_a_little_dimmed() {
         .map(|(_, r)| r)
         .find(|r| r[1] < bottom && r[1] + r[3] > bottom)
         .expect("a card runs past the list's bottom");
-    // The card above it, in full view: as far from the target, all but.
     let above = cards(&c)
         .into_iter()
         .map(|(_, r)| r)
         .filter(|r| r[1] + r[3] <= cut[1] + 0.5)
         .max_by(|a, b| a[1].total_cmp(&b[1]))
         .expect("a card above it");
-    // What of it is drawn just above the bottom is still seen, a little dimmed: cut by the
-    // list's clip, not faded out short of it.
     let near: Vec<f32> = c
         .shapes
         .iter()
         .filter(|sh| plain(sh) && sh.center[0] > 20.0 && sh.center[0] < 28.0 + lw)
-        // The card's, not the panel the list runs down.
         .filter(|sh| sh.half[1] * 2.0 < 100.0)
         .filter(|sh| {
-            // Reaching into the last 3 units above the bottom.
             let [_, y, _, h] = rect(sh);
             y < bottom && y + h > bottom - 3.0
         })
@@ -560,20 +499,15 @@ fn a_card_cut_by_the_lists_top_is_drawn_up_to_it_only_a_little_dimmed() {
     settled(&mut s, &mut now);
     let (rh, _, _) = s.select.row_heights();
     let (mut deep, mut shallow) = (0, 0);
-    // Dragged by what isn't a whole number of rows, cards come to sit across the top.
     drag_then_wheel(&mut s, &mut now, 413.0, 12, |s, c, how| {
         let lw = s.select.list_w(c.width);
         let top = s.select.list_top();
         let shown = cards(c);
-        // A card cut by the list's top takes the pointer from the top down only: its hit is
-        // the part of it under the top.
         for (_, r) in &shown {
-            // (Not one cut by the list's bottom, nor one with only its edge left.)
             if r[3] >= rh - 0.01 || r[1] > c.height / 2.0 || r[3] < 6.0 {
                 continue;
             }
             let under = rh - r[3];
-            // What of it reaches below the top, where it's seen.
             let most = c
                 .shapes
                 .iter()
@@ -585,7 +519,6 @@ fn a_card_cut_by_the_lists_top_is_drawn_up_to_it_only_a_little_dimmed() {
                 })
                 .map(|sh| sh.fill[3])
                 .fold(0.0, f32::max);
-            // The next card down, in full view.
             let Some(next) = shown
                 .iter()
                 .map(|(_, n)| *n)
@@ -595,8 +528,6 @@ fn a_card_cut_by_the_lists_top_is_drawn_up_to_it_only_a_little_dimmed() {
                 continue;
             };
             let full = strongest_in(c, next);
-            // Drawn right up to the clip, a little dimmed (and a step fainter for being
-            // farther from the target), never left out leaving a hole under the tabs.
             assert!(
                 most >= 0.55 * full,
                 "{how}: {under} of a card cut by the top at {}: {most}, {full} on the next",
@@ -615,8 +546,6 @@ fn a_card_cut_by_the_lists_top_is_drawn_up_to_it_only_a_little_dimmed() {
     );
 }
 
-/// Twenty sets, the eleventh with eight difficulties, one of them selected (in the target,
-/// about the view's middle: its rows on different steps of the list's wave).
 fn a_set_of_many_difficulties(tag: &str) -> (State, Songs, Instant) {
     let songs = Songs::new(tag, &many());
     let first = songs.paths[10].clone();
@@ -659,7 +588,6 @@ fn an_open_sets_tree_is_one_straight_trunk_with_a_step_short_of_each_difficulty(
     let (top, bottom) = (s.select.list_top(), s.select.list_bottom());
     let open = open_card(&c, &s);
     let cursor = s.select.cursor();
-    // The set's difficulties in full view, top down.
     let mut diffs: Vec<(usize, [f32; 4])> = c
         .hits
         .iter()
@@ -687,7 +615,6 @@ fn an_open_sets_tree_is_one_straight_trunk_with_a_step_short_of_each_difficulty(
         .map(rect)
         .filter(|r| r[0] < least && r[1] >= open[1] && r[1] <= diffs[diffs.len() - 1].1[1] + 22.0)
         .collect();
-    // The trunk: the lines one unit wide down the indent, every one at the same x.
     let mut trunk: Vec<[f32; 4]> = lines
         .iter()
         .copied()
@@ -703,15 +630,12 @@ fn an_open_sets_tree_is_one_straight_trunk_with_a_step_short_of_each_difficulty(
         trunk.iter().all(|r| (r[0] - x).abs() < 1e-3),
         "one straight trunk, not pieces at each row's indent: {trunk:?}"
     );
-    // Unbroken from the set's card down to the last difficulty in view.
     assert!(
         trunk
             .windows(2)
             .all(|w| w[1][1] <= w[0][1] + w[0][3] + 0.01),
         "no gaps down the trunk: {trunk:?}"
     );
-    // Inside the set's card, and clear of every difficulty's left (the selection's brackets 3
-    // out from its row).
     assert!(
         x > open[0] + 4.0 && x < open[0] + open[2],
         "the trunk at {x} comes down from the set's card at {open:?}"
@@ -725,7 +649,6 @@ fn an_open_sets_tree_is_one_straight_trunk_with_a_step_short_of_each_difficulty(
         x + 1.0 < least - 3.0 - 2.0,
         "the trunk at {x} clear of the rows from {least}"
     );
-    // A step from the trunk into each row, stopping short of its card and the brackets.
     for (_, r) in &diffs {
         let step = lines
             .iter()
@@ -746,7 +669,6 @@ fn an_open_sets_tree_is_one_straight_trunk_with_a_step_short_of_each_difficulty(
     assert!(selected[0] >= least);
 }
 
-/// A picture drawn (`render::Canvas::picture`): its slot is in `params[3]` below -1000.
 fn picture(s: &Shape) -> bool {
     s.params[3] <= -1000.0
 }
@@ -762,8 +684,6 @@ fn the_banners_text_sits_on_a_plate_dark_at_its_left_lighter_across_and_gone_dow
     let c = settled(&mut s, &mut now);
     let lw = s.select.list_w(c.width);
     let dark = render::rgba(style::SURFACE_1, 1.0);
-    // Right of the list: one eased sweep of the panel's tone across the banner from dark at the
-    // left to lighter at the right, fading out downwards with the picture in the shader.
     let plates: Vec<&Shape> = c
         .shapes
         .iter()
@@ -791,12 +711,8 @@ fn the_banners_text_sits_on_a_plate_dark_at_its_left_lighter_across_and_gone_dow
     );
     let (top, bottom) = (r[1], r[1] + r[3]);
     let tall = r[3];
-    // Dense under the title at the left, open at the right end where the picture shows; the
-    // picture itself near its own brightness, not a black box.
     assert!(left > 0.5, "dark under the title: {left}");
     assert!(right < 0.05, "open at the right end: {right}");
-    // Tall, for the picture to show (on 720), its text down at its foot: the picture open over
-    // its top.
     assert!((230.0..=250.0).contains(&tall), "the banner {tall} tall");
     assert!(
         plate.params[1] > 0.0 && plate.params[1] < tall,
@@ -810,7 +726,6 @@ fn the_banners_text_sits_on_a_plate_dark_at_its_left_lighter_across_and_gone_dow
         .map(|sh| sh.fill[0])
         .fold(0.0, f32::max);
     assert!(bright >= 0.8, "the picture shows: drawn at {bright}");
-    // The title has a soft shadow: a dark copy of it just under it, drawn first.
     let title = s.library[i].meta.title.clone();
     let (r, _) = c
         .texts
@@ -858,7 +773,6 @@ fn the_details_sections_are_split_by_lines_of_the_panels_edge() {
         between(pp[1] - 8.0, pp[1]),
         "over the pp: {lines:?}, {pp:?}"
     );
-    // The preview is a section of its own, under the leaderboard's: no line needed over it.
     let column = sections(&c, &s);
     assert_eq!(column.len(), 3, "{column:?}");
     assert!(inside([pp[0] + 1.0, pp[1] + 1.0], column[0], 0.0), "{pp:?}");
@@ -866,8 +780,6 @@ fn the_details_sections_are_split_by_lines_of_the_panels_edge() {
         inside([lane[0] + 1.0, lane[1] + 1.0], column[2], 0.0),
         "{lane:?}"
     );
-    // The timeline's bars stand on one, starting with it (its times are under its left end,
-    // 5 under its bars' box).
     let all = texts_in(&c, [0.0, 0.0, c.width, c.height]);
     let times = all
         .iter()
@@ -891,7 +803,6 @@ fn the_details_open_on_a_banner_of_the_maps_picture_fading_out() {
         .pretend_loaded(&render::path_picture_key(&bg), 16.0 / 9.0);
     let c = settled(&mut s, &mut now);
     let lw = s.select.list_w(c.width);
-    // Right of the list: one banner picture shape fading out downwards in the shader.
     let banners: Vec<(&Shape, [f32; 4])> = c
         .shapes
         .iter()
@@ -987,7 +898,6 @@ fn a_cards_picture_comes_in_across_it_out_of_nothing_with_nothing_over_it() {
         preview::background_path(&s.library[i]).is_some(),
         "it names a picture"
     );
-    // Every card's picture in, the open one's and the others'.
     for e in &s.library {
         let bg = preview::background_path(e).expect("each names a picture");
         s.card_pictures
@@ -1005,7 +915,6 @@ fn a_cards_picture_comes_in_across_it_out_of_nothing_with_nothing_over_it() {
     let (at, picture) = in_card(open);
     let [px, _, pw, _] = rect(picture);
     assert!(picture.params[0] > 0.0, "the picture as round as the card");
-    // Over the whole card (1 in), not cut anywhere: no edge of it to show.
     assert!(
         (px - (open[0] + 1.0)).abs() < 0.01 && (pw - (open[2] - 2.0)).abs() < 0.01,
         "the whole card: {:?} in {open:?}",
@@ -1018,9 +927,6 @@ fn a_cards_picture_comes_in_across_it_out_of_nothing_with_nothing_over_it() {
                 && (cut[0] > px + 1.0 || cut[0] + cut[2] < px + pw - 1.0)),
         "not cut"
     );
-    // It comes in across the card in its shader: none of it over the left third, under the
-    // title and artist, then eased in to the right end, a little more than half of it there on
-    // the card open.
     let (from, rest, lit) = ui::CARD_ART;
     assert!((0.30..=0.35).contains(&from), "{from}");
     assert_eq!(
@@ -1034,8 +940,6 @@ fn a_cards_picture_comes_in_across_it_out_of_nothing_with_nothing_over_it() {
         "the open card's: {}",
         picture.fill[3]
     );
-    // Nothing over it: no plate, no sweep, nothing of the card's dark tone on it (which showed a
-    // seam where it ended and clashed with the card's light under the pointer).
     let dark = render::rgba(style::SURFACE_1, 1.0);
     let over: Vec<[f32; 4]> = c.shapes[at + 1..]
         .iter()
@@ -1047,7 +951,6 @@ fn a_cards_picture_comes_in_across_it_out_of_nothing_with_nothing_over_it() {
         .map(rect)
         .collect();
     assert!(over.is_empty(), "nothing over the picture: {over:?}");
-    // The cards not open show less of theirs, the same way.
     let other = cards(&c)
         .into_iter()
         .map(|(_, r)| r)
@@ -1092,8 +995,6 @@ fn flying_through_songs_asks_for_no_pictures_until_the_list_settles() {
         c = frame(&mut s, now);
     }
     assert!(asked(&c) > 0, "the cards ask for their pictures");
-    // A song every other frame, as Random spammed or an arrow held: once they come faster than
-    // the list gets to them, nothing new is asked for.
     for k in 0..16 {
         if k % 2 == 0 {
             press(&mut s, KeyCode::ArrowRight, now);
@@ -1108,7 +1009,6 @@ fn flying_through_songs_asks_for_no_pictures_until_the_list_settles() {
             );
         }
     }
-    // Settled: they're asked for again.
     for _ in 0..30 {
         now += Duration::from_millis(16);
         c = frame(&mut s, now);
@@ -1136,7 +1036,6 @@ fn a_jump_reads_the_pictures_where_the_list_is_going_on_its_way() {
         now += Duration::from_millis(16);
         frame(&mut s, now);
     }
-    // Far down the list, as Random goes: the set it lands on isn't on screen yet.
     let to = s.select.song_groups().len() - 3;
     let row = s.select.song_groups()[to].start;
     s.select.set_cursor(row);
@@ -1160,7 +1059,6 @@ fn a_jump_reads_the_pictures_where_the_list_is_going_on_its_way() {
     );
 }
 
-/// Sixty sets, each naming a picture: screens of them.
 fn many_sets(tag: &str) -> (State, Songs, Instant) {
     let charts: Vec<maps::Chart> = (0..60)
         .map(|i| maps::Chart {
@@ -1171,7 +1069,6 @@ fn many_sets(tag: &str) -> (State, Songs, Instant) {
     menu_look_with(tag, &charts)
 }
 
-/// The picture key of the set whose first row is `row`.
 fn set_key(s: &State, row: usize) -> String {
     let e = &s.library[s.select.row_map(row).expect("a set's map")];
     render::path_picture_key(&preview::background_path(e).expect("it names a picture"))
@@ -1209,13 +1106,10 @@ fn the_card_colour_fade_greys_each_cards_picture_towards_its_side() {
     );
 }
 
-/// A card's picture drawn (`render::Canvas::card_picture`): its slot in `params[3]` below
-/// -100000.
 fn card_picture(s: &Shape) -> bool {
     s.params[3] <= -100_000.0
 }
 
-/// The cards wholly in the list's view (their hits not cut by its ends): first row and where.
 fn cards_in_view(c: &Canvas, s: &State) -> Vec<(usize, [f32; 4])> {
     let end = s.select.list_bottom() + 4.0;
     cards(c)
@@ -1224,9 +1118,6 @@ fn cards_in_view(c: &Canvas, s: &State) -> Vec<(usize, [f32; 4])> {
         .collect()
 }
 
-/// Drags the list up by `by` units over `frames` frames, then wheels it on down a notch a
-/// frame for `frames` more, calling `each` with every frame (drawn twice: a frame's hits come
-/// back with the next one, and no time passes between the two, so nothing moves).
 fn drag_then_wheel(
     s: &mut State,
     now: &mut Instant,
@@ -1254,7 +1145,6 @@ fn drag_then_wheel(
 #[test]
 fn dragging_or_wheeling_the_list_draws_every_card_on_screen_with_its_picture() {
     let (mut s, _songs, mut now) = many_sets("select-look-fly-drawn");
-    // Every strip in, as the read-ahead has them by the time their cards come into view.
     let groups: Vec<usize> = s.select.song_groups().iter().map(|g| g.start).collect();
     for &row in &groups {
         let key = set_key(&s, row);
@@ -1293,7 +1183,6 @@ fn rebuilding_the_list_keeps_the_cards_pictures_shown_without_fading_them_in_aga
         let key = set_key(&s, row);
         s.card_pictures.pretend_loaded(&key, [0.3, 0.4, 0.5]);
     }
-    // How strong each card's picture is drawn.
     let pictures = |s: &State, c: &Canvas| -> Vec<(usize, f32)> {
         cards_in_view(c, s)
             .into_iter()
@@ -1315,12 +1204,10 @@ fn rebuilding_the_list_keeps_the_cards_pictures_shown_without_fading_them_in_aga
         before.iter().all(|&(_, a)| a > 0.5 * ui::CARD_ART.1),
         "pictures in: {before:?}"
     );
-    // The list rebuilt (a library update, the search, a sort): the pictures on screen stay.
     s.select.refilter(&s.library);
     now += Duration::from_millis(16);
     let c = frame(&mut s, now);
     let after = pictures(&s, &c);
-    // As strong as before (give or take the beat's pulse), not faded out to come in again.
     assert_eq!(after.len(), before.len());
     for ((row, a), (_, b)) in after.iter().zip(&before) {
         assert!(
@@ -1344,7 +1231,6 @@ fn dragging_or_wheeling_the_list_reads_the_cards_ahead_of_it() {
                 "{how}: the card of row {row} asks for its picture as it's drawn"
             );
         }
-        // Not drawn yet: the sets below the screen (the way it goes) and fewer above it.
         let (top, bottom) = (shown[0].0, shown[shown.len() - 1].0);
         let ahead = rows
             .iter()
@@ -1354,8 +1240,6 @@ fn dragging_or_wheeling_the_list_reads_the_cards_ahead_of_it() {
             .iter()
             .filter(|&&r| r < top && wanted(r).is_some_and(|w| !w.2))
             .count();
-        // The sets below the screen still to be drawn: a card cut by the list's bottom edge is
-        // drawn already, so it's neither ahead nor missing.
         let below = rows
             .iter()
             .filter(|&&r| r > bottom && !wanted(r).is_some_and(|w| w.2))
@@ -1381,8 +1265,6 @@ fn a_thrown_list_is_timed_by_the_frames_not_the_wall_clock() {
         frame(&mut s, now);
     }
     let held = s.select.list_scroll();
-    // A slow machine: the wall clock runs on past the last frame before the button comes up.
-    // Let go in the same frame as the last move, the list is still thrown.
     std::thread::sleep(Duration::from_millis(80));
     s.select.drag_end(&s.library, now);
     for _ in 0..30 {
@@ -1398,7 +1280,6 @@ fn a_card_shows_its_pictures_colour_until_the_picture_is_in_then_fades_it_in() {
     let (mut s, _songs, mut now) = menu_look_with("select-look-card-colour", &many());
     s.cfg.animations = true;
     let c = settled(&mut s, &mut now);
-    // The open set's card: not dimmed, so its picture's at full once in.
     let card = open_card(&c, &s);
     let (row, _) = cards_in_view(&c, &s)
         .into_iter()
@@ -1414,7 +1295,6 @@ fn a_card_shows_its_pictures_colour_until_the_picture_is_in_then_fades_it_in() {
             .copied()
             .collect()
     };
-    // Its colour where the picture comes in, out of nothing as the picture does.
     let coloured = |sh: &Shape| {
         sh.params[3] == render::SHADE_EASED
             && same_rgb(sh.border, [0.2, 0.6, 0.9, 1.0])
@@ -1429,7 +1309,6 @@ fn a_card_shows_its_pictures_colour_until_the_picture_is_in_then_fades_it_in() {
         "the picture's colour stands in for it"
     );
     assert!(in_card(&c, &card_picture).is_empty(), "no picture yet");
-    // It comes in: over the colour, from nothing.
     s.card_pictures.pretend_loaded(&key, colour);
     let mut last = 0.0f32;
     let mut first = true;
@@ -1451,7 +1330,6 @@ fn a_card_shows_its_pictures_colour_until_the_picture_is_in_then_fades_it_in() {
             "the colour under it meanwhile"
         );
     }
-    // Quickly: in well under a fifth of a second, scrolled to fast they ease in, not snap.
     for _ in 0..3 {
         now += Duration::from_millis(16);
         frame(&mut s, now);
@@ -1469,13 +1347,11 @@ fn a_card_shows_its_pictures_colour_until_the_picture_is_in_then_fades_it_in() {
     );
 }
 
-/// Where the selected difficulty's row is (its hit).
 fn target(c: &Canvas, s: &State) -> [f32; 4] {
     let cursor = s.select.cursor();
     hit_rect(c, |h| matches!(h, Hit::SongRow(i) if *i == cursor)).expect("the selected row")
 }
 
-/// `n` songs on, each settled.
 fn songs_on(s: &mut State, now: &mut Instant, n: usize) -> Canvas {
     for _ in 0..n {
         press(s, KeyCode::ArrowRight, *now);
@@ -1488,7 +1364,6 @@ fn songs_on(s: &mut State, now: &mut Instant, n: usize) -> Canvas {
 fn the_selected_song_sits_in_the_target_at_one_height() {
     let (mut s, _songs, mut now) = menu_look_with("select-look-target", &many());
     let at = |c: &Canvas, s: &State| target(c, s)[1];
-    // At the top of the list it sits at the top: the list doesn't scroll past its end.
     let c = settled(&mut s, &mut now);
     let first = at(&c, &s);
     let c = songs_on(&mut s, &mut now, 6);
@@ -1512,7 +1387,6 @@ fn cards_lie_on_one_wave_about_the_views_middle_however_the_list_is_scrolled() {
         let (top, bottom) = (s.select.list_top(), s.select.list_bottom());
         let mid = (top + bottom) / 2.0;
         let lw = s.select.list_w(c.width);
-        // The cards in full view, nearest the view's middle first.
         let mut shown: Vec<(f32, [f32; 4])> = cards(c)
             .into_iter()
             .map(|(_, r)| r)
@@ -1522,7 +1396,6 @@ fn cards_lie_on_one_wave_about_the_views_middle_however_the_list_is_scrolled() {
         shown.sort_by(|a, b| a.0.total_cmp(&b.0));
         assert!(shown.len() >= 4, "{how}: cards in view: {shown:?}");
         for (_, r) in &shown {
-            // Where its row's middle is.
             let cy = r[1] + r[3] / 2.0;
             let wave = crate::ui::list_wave(cy, top, bottom);
             assert!(
@@ -1534,7 +1407,6 @@ fn cards_lie_on_one_wave_about_the_views_middle_however_the_list_is_scrolled() {
                 "{how}: its right edge on the list's: {r:?}"
             );
         }
-        // Farther from the middle, farther in; up to the wave's most at the view's edges.
         assert!(
             shown
                 .windows(2)
@@ -1550,15 +1422,12 @@ fn cards_lie_on_one_wave_about_the_views_middle_however_the_list_is_scrolled() {
     assert!(lw > 0.0);
     let c = songs_on(&mut s, &mut now, 6);
     check(&c, &s, "settled");
-    // A card at the view's middle sits against the list's left edge.
     assert_eq!(crate::ui::list_wave(300.0, 100.0, 500.0), 0.0);
     assert!(
         (crate::ui::list_wave(100.0, 100.0, 500.0) - crate::ui::WAVE_MAX).abs() < 1e-4
             && (crate::ui::list_wave(500.0, 100.0, 500.0) - crate::ui::WAVE_MAX).abs() < 1e-4,
         "the most at both edges"
     );
-    // Wheeled away from the selection, and held mid-drag: still on the one wave (no card left
-    // in, no step).
     for _ in 0..3 {
         s.wheel(-1);
         now += Duration::from_millis(16);
@@ -1572,7 +1441,6 @@ fn cards_lie_on_one_wave_about_the_views_middle_however_the_list_is_scrolled() {
     let c = frame(&mut s, now);
     check(&c, &s, "dragged");
     s.select.drag_end(&s.library, now);
-    // Farther from the selection's target, fainter.
     let c = songs_on(&mut s, &mut now, 1);
     let t = target(&c, &s);
     let ty = t[1] + t[3] / 2.0;
@@ -1601,8 +1469,6 @@ fn cards_lie_on_one_wave_about_the_views_middle_however_the_list_is_scrolled() {
     );
 }
 
-/// The target's flash: soft white fills across the selected row, more of them than it has at
-/// rest (the selected difficulty sits on a light of its own).
 fn flashes(c: &Canvas, s: &State) -> usize {
     let lw = s.select.list_w(c.width);
     c.shapes
@@ -1630,7 +1496,6 @@ fn a_song_landing_in_the_target_flashes_it() {
         let mut s = state_with(cfg, songs.entries());
         let mut now = Instant::now();
         ready(&mut s, &mut now);
-        // Settled first (what was selected on opening has landed and its flash is over).
         for _ in 0..120 {
             now += Duration::from_millis(16);
             frame(&mut s, now);
@@ -1658,7 +1523,6 @@ fn a_song_landing_in_the_target_flashes_it() {
     }
 }
 
-/// Where a text starting with `s` is drawn: its first letter's top left.
 fn text_at(c: &Canvas, s: &str) -> Option<[f32; 2]> {
     c.texts
         .iter()
@@ -1677,7 +1541,6 @@ fn the_preview_lane_has_no_lines_round_it_and_its_corners_round() {
     let lw = s.select.list_w(c.width);
     let right_of_list = |sh: &&Shape| plain(sh) && sh.center[0] > 28.0 + lw;
     let lane_hit = hit_rect(&c, |h| *h == Hit::Preview).expect("the lane");
-    // The strip: a tile as the stats' are (not a dark box), as round as them.
     let fill = style::surface_fill(style::Surface::Raised);
     let strips: Vec<&Shape> = c
         .shapes
@@ -1686,7 +1549,6 @@ fn the_preview_lane_has_no_lines_round_it_and_its_corners_round() {
         .filter(|sh| {
             same_rgb(sh.fill, fill) && sh.half[0] * 2.0 > 100.0 && inside(sh.center, lane_hit, 1.0)
         })
-        // The section it's in (the column's last) isn't the lane's.
         .filter(|sh| sh.params[0] != style::radius::CARD)
         .collect();
     let found: Vec<[f32; 4]> = strips.iter().map(|sh| rect(sh)).collect();
@@ -1699,20 +1561,16 @@ fn the_preview_lane_has_no_lines_round_it_and_its_corners_round() {
     );
     let [left, y, w, h] = rect(strip);
     let right = left + w;
-    // From the lane's start (no drum left of it, out past the details' edge), on past the lane's
-    // end, so it's round there too (the lane itself is cut square to its box).
     let (before, after) = (lane_hit[0] - left, right - (lane_hit[0] + lane_hit[2]));
     assert!(
         before.abs() < 0.01 && after > 4.0,
         "{before} before the lane, {after} after it"
     );
-    // Its notes run on to the tile's end and come in out of it, not out of its middle.
     let notes_end = preview::bare_notes_end(lane_hit[0] + lane_hit[2]);
     assert!(
         (notes_end - right).abs() < 0.5,
         "notes to {notes_end}, the tile to {right}"
     );
-    // No lines along it or across its ends (the lane's corridor in it has its own two).
     let edge = render::rgba(style::PANEL_EDGE, 1.0);
     let [_, cy, _, ch] = s.preview.corridor().expect("the lane's corridor");
     let lines: Vec<[f32; 4]> = c
@@ -1741,7 +1599,6 @@ fn the_timeline_is_quiet_and_its_kiai_in_gold() {
     let c = settled(&mut s, &mut now);
     let lw = s.select.list_w(c.width);
     let [_, ty] = text_at(&c, "0:00 / ").expect("the timeline's time");
-    // The bars: thin shapes over the timeline, its 28 units up from the time under it.
     let (top, bottom) = (ty - 5.0 - 30.0, ty - 5.0);
     let green = render::rgba(0x86E05A, 1.0);
     let in_text = |i: usize| c.texts.iter().any(|(r, _)| r.contains(&i));
@@ -1753,13 +1610,10 @@ fn the_timeline_is_quiet_and_its_kiai_in_gold() {
         .map(|(_, sh)| sh)
         .filter(|sh| plain(sh) && sh.center[0] > 28.0 + lw)
         .filter(|sh| sh.half[0] * 2.0 < 8.0 && sh.center[1] > top && sh.center[1] < bottom)
-        // The bins, not their top edges.
         .filter(|sh| sh.half[1] * 2.0 > style::tone::LINE + 0.01)
         .filter(|sh| !same_rgb(sh.fill, green))
         .collect();
     assert!(bars.len() > 20, "a timeline of bars: {}", bars.len());
-    // Blocky, side by side: as wide as each other, each starting where the one before ends (no
-    // pixel of room between them), their heights in whole steps.
     let mut bins: Vec<[f32; 4]> = bars
         .iter()
         .map(|sh| rect(sh))
@@ -1780,7 +1634,6 @@ fn the_timeline_is_quiet_and_its_kiai_in_gold() {
         bins.iter().all(|r| (r[1] + r[3] - base).abs() < 0.01),
         "on one base line"
     );
-    // Each with a crisp top: a line of its colour, stronger than it, along its top.
     for r in &bins {
         let fill = c.shapes.iter().find(|sh| rect(sh) == *r).expect("the bin");
         let cap = c.shapes.iter().any(|sh| {
@@ -1793,7 +1646,6 @@ fn the_timeline_is_quiet_and_its_kiai_in_gold() {
         });
         assert!(cap, "a top edge on {r:?}");
     }
-    // The playhead a plain line among the bars: nothing glows round it.
     let glows: Vec<[f32; 4]> = c
         .shapes
         .iter()
@@ -1827,7 +1679,6 @@ fn the_timeline_is_quiet_and_its_kiai_in_gold() {
     );
 }
 
-/// The texts drawn inside `r`.
 fn texts_in(c: &Canvas, [x, y, w, h]: [f32; 4]) -> Vec<String> {
     c.texts
         .iter()
@@ -1841,7 +1692,6 @@ fn texts_in(c: &Canvas, [x, y, w, h]: [f32; 4]) -> Vec<String> {
         .collect()
 }
 
-/// A local play on the selected map.
 fn local_play(s: &State, player: &str, score: u64, accuracy: f64) -> crate::scores::ScoreRow {
     let i = s.select.selected().expect("a map selected");
     crate::scores::ScoreRow {
@@ -1905,12 +1755,10 @@ fn play_is_the_menus_play_note_and_its_map_starts_at_once() {
     let (mut s, _songs, mut now) = animated("select-look-play-note");
     let c = settled(&mut s, &mut now);
     let play = hit_rect(&c, |h| matches!(h, Hit::Key(KeyCode::Enter))).expect("Play");
-    // Where the menu's note lands is on the screen: in song select's units here.
     let (at, r) = s.play_icon_at.expect("where the menu's note lands");
     let k = s.select_scale;
     let (at, r) = ([at[0] / k - s.select_left, at[1] / k], r / k);
     assert!(inside(at, play, 0.0) && r > 10.0, "{at:?} {r} in {play:?}");
-    // The note itself: its white rim round where the flying note lands.
     let rim = c
         .shapes
         .iter()
@@ -1918,7 +1766,6 @@ fn play_is_the_menus_play_note_and_its_map_starts_at_once() {
         .filter(|sh| (sh.center[0] - at[0]).hypot(sh.center[1] - at[1]) <= r * 1.2)
         .count();
     assert!(rim > 20, "the Play note's pixels: {rim}");
-    // With animations on too, nothing plays first: the map is loading on the press.
     press(&mut s, KeyCode::Enter, now);
     assert_eq!(scene_name(&s), "Loading", "the map at once");
 }
@@ -1939,10 +1786,7 @@ fn mods_random_and_play_are_blocks_of_one_height_and_the_mods_on_show_beside_mod
     let mods = |c: &Canvas| hit_rect(c, |h| *h == Hit::ModsButton).expect("Mods");
     let random = |c: &Canvas| hit_rect(c, |h| matches!(h, Hit::Key(KeyCode::F2))).expect("Random");
     let play = hit_rect(&c, |h| matches!(h, Hit::Key(KeyCode::Enter))).expect("Play");
-    // No strip round them: the row under the column, from its left edge.
     let lane = sections(&c, &s)[0];
-    // Mods from 8 in from the column's start, Random after it, Play at the end: one height, one
-    // middle line, each a block of its own (what's drawn is what takes the click).
     let (m, r) = (mods(&c), random(&c));
     assert!(
         (m[0] - lane[0] - 8.0).abs() < 0.5,
@@ -1970,8 +1814,6 @@ fn mods_random_and_play_are_blocks_of_one_height_and_the_mods_on_show_beside_mod
         })
     };
     assert!(at_rest(&c, m), "Mods at rest with no mods on");
-    // Mods on: Mods and Random stay where they were (Random keeps its word), Mods is lit, and
-    // the mods' badges are a group in the room between Random and Play, on the same line.
     s.cfg.mods = crate::mods::Mods::parse("HD,HR");
     s.select.mods_label = s.cfg.mods.label();
     let c = settled(&mut s, &mut now);
@@ -2023,7 +1865,6 @@ fn many_mods_on_show_four_badges_and_a_count_of_the_rest_with_all_of_them_under_
         texts_in(&c, random).iter().any(|t| t == "Random"),
         "Random whole beside many mods"
     );
-    // The badges between Random and Play: four of them and a +2, none touching the next.
     let row: Vec<(String, [f32; 4])> = text_boxes(&c)
         .into_iter()
         .filter(|(_, r)| r[0] > random[0] + random[2] && r[0] + r[2] < play[0])
@@ -2047,7 +1888,6 @@ fn many_mods_on_show_four_badges_and_a_count_of_the_rest_with_all_of_them_under_
     for w in by_x.windows(2) {
         assert!(w[1][0] - (w[0][0] + w[0][2]) >= 4.0, "apart: {by_x:?}");
     }
-    // Under the pointer: every mod that's on, by name, over the row.
     let first = by_x[0];
     let (px, py) = to_pixels(&s, first[0] + first[2] / 2.0, first[1] + first[3] / 2.0);
     s.mouse_moved(px, py);
@@ -2098,8 +1938,6 @@ fn the_right_column_s_sections_stay_put_from_map_to_map() {
     let c = settled(&mut s, &mut now);
     let first = sections(&c, &s);
     assert_eq!(first.len(), 3);
-    // Every other map (titles, mappers and stats of their own), one of them with plays on its
-    // leaderboard, and the pp simulator open: the sections don't move or change size.
     for k in 0..maps::all().len() {
         if k == 2 {
             for (n, name) in ["Ann", "Bo", "Cy"].iter().enumerate() {
@@ -2115,7 +1953,6 @@ fn the_right_column_s_sections_stay_put_from_map_to_map() {
     let c = settled(&mut s, &mut now);
     assert!(s.preview.sim.is_some());
     assert_eq!(sections(&c, &s), first, "with the simulator open");
-    // On either board's tab too.
     for online in [false, true] {
         let c = on_board(&mut s, &mut now, online);
         assert_eq!(sections(&c, &s), first, "on the board (online: {online})");
@@ -2133,7 +1970,6 @@ fn the_search_row_has_a_glass_a_quiet_hint_its_key_at_its_end_and_the_counts_on_
         c.texts.iter().all(|(_, t)| !t.contains("(ctrl+f)")),
         "the key isn't in the hint"
     );
-    // A magnifying glass before the hint: the icon's pixels left of it, inside the box.
     let glass = c.shapes.iter().any(|sh| {
         plain(sh)
             && same_rgb(sh.fill, render::rgba(style::ink::CAPTION, 1.0))
@@ -2149,7 +1985,6 @@ fn the_search_row_has_a_glass_a_quiet_hint_its_key_at_its_end_and_the_counts_on_
         key[0] > field[0] + field[2] * 0.6 && key[0] < field[0] + field[2],
         "at the box's right end: {key:?} in {field:?}"
     );
-    // Quiet: on no cap of its own.
     let cap = c.shapes.iter().any(|sh| {
         plain(sh)
             && inside(key.map(|v| v + 1.0), rect(sh), 0.0)
@@ -2157,8 +1992,6 @@ fn the_search_row_has_a_glass_a_quiet_hint_its_key_at_its_end_and_the_counts_on_
             && rect(sh)[2] > 8.0
     });
     assert!(!cap, "the key on a cap");
-    // The counts on a chip of their own beside the search row, not floating at the screen's
-    // right edge.
     let counts = c
         .texts
         .iter()
@@ -2184,7 +2017,6 @@ fn the_map_s_picture_behind_song_select_is_blurred_to_a_field_of_colour() {
     let (mut s, _songs, mut now) = menu_look("select-look-blur");
     settled(&mut s, &mut now);
     assert_eq!(s.background_blur(), 1.0, "the main menu's look");
-    // Legacy keeps the picture sharp.
     let songs = Songs::new("select-look-blur-legacy", &maps::all());
     let mut legacy = state_with(harness::config(), songs.entries());
     let mut now = Instant::now();
@@ -2199,7 +2031,6 @@ fn the_search_row_sits_under_the_performance_readout_its_buttons_blocks_of_one_h
     let c = settled(&mut s, &mut now);
     let search = hit_rect(&c, |h| *h == Hit::TextField).expect("the search");
     let sort = hit_rect(&c, |h| *h == Hit::SortList).expect("Sort");
-    // The readout (`show_fps`) takes 6 to 22 at the top left: the row starts below it.
     for r in [search, sort] {
         assert!(r[1] >= 24.0, "below the readout: {r:?}");
         assert!(
@@ -2207,7 +2038,6 @@ fn the_search_row_sits_under_the_performance_readout_its_buttons_blocks_of_one_h
             "one row: {r:?} {search:?}"
         );
     }
-    // No way back in it (it's under the list): the search from the row's start.
     assert!(
         search[0] <= 24.0 + 0.5,
         "the search from the left: {search:?}"
@@ -2225,7 +2055,6 @@ fn the_search_row_sits_under_the_performance_readout_its_buttons_blocks_of_one_h
         });
         assert!(drawn, "a block under {b:?}");
     }
-    // The list starts under the row's strip, not into it.
     let top = cards(&c)
         .into_iter()
         .map(|(_, r)| r[1])
@@ -2244,8 +2073,6 @@ fn the_way_back_is_under_the_list_at_the_bottom_left_on_the_actions_line() {
     let mods = hit_rect(&c, |h| *h == Hit::ModsButton).expect("Mods");
     let play = hit_rect(&c, |h| *h == Hit::Key(KeyCode::Enter)).expect("Play");
     let search = hit_rect(&c, |h| *h == Hit::TextField).expect("the search");
-    // At the bottom left, level with the list's cards, on the middle line of Mods and Play and
-    // as tall as their blocks: bigger than the search row's.
     assert!((menu[0] - 24.0).abs() < 0.5, "at the list's left: {menu:?}");
     let mid = |r: [f32; 4]| r[1] + r[3] / 2.0;
     for r in [mods, play] {
@@ -2260,7 +2087,6 @@ fn the_way_back_is_under_the_list_at_the_bottom_left_on_the_actions_line() {
     );
     assert!(menu[3] > style::BLOCK_H + 4.0, "a big target: {menu:?}");
     assert!(menu[1] > search[1] + 200.0, "not in the search row");
-    // Under the list: its cards end above it.
     let lowest = cards(&c)
         .into_iter()
         .map(|(_, r)| r[1] + r[3])
@@ -2270,7 +2096,6 @@ fn the_way_back_is_under_the_list_at_the_bottom_left_on_the_actions_line() {
         "the cards above it: {lowest} vs {menu:?}"
     );
     assert!(s.select.list_bottom() <= menu[1], "the list ends above it");
-    // It goes back.
     s.click(Hit::ToMenu, None);
     assert!(s.on_menu(), "back to the menu");
 }
@@ -2282,9 +2107,6 @@ fn play_and_the_row_of_actions_keep_the_screen_s_margin_at_the_foot_of_the_colum
     let play = hit_rect(&c, |h| *h == Hit::Key(KeyCode::Enter)).expect("Play");
     let column = sections(&c, &s);
     let last = column[column.len() - 1];
-    // Under the column, level with its edges: Play ends 8 in from the right of it (the
-    // screen's margin past that: 28 in the interface's space, clear of the friends tab),
-    // under its last section.
     let right = c.width - 28.0;
     assert!(
         (last[0] + last[2] - right).abs() < 0.5,
@@ -2295,9 +2117,6 @@ fn play_and_the_row_of_actions_keep_the_screen_s_margin_at_the_foot_of_the_colum
         "Play 8 in from the margin: {play:?}"
     );
     assert!(play[1] > last[1] + last[3], "under the column: {play:?}");
-    // No strip of their own round the buttons: they stand at the foot of the column's one
-    // panel, under the line closing its last section, 8 up from its bottom, which is level
-    // with the list's.
     let fill = style::surface_fill(style::Surface::Raised);
     let strips: Vec<[f32; 4]> = c
         .shapes
@@ -2340,7 +2159,6 @@ fn the_right_column_s_panel_starts_level_with_the_search_row() {
         (panel[1] - search[1]).abs() < 0.5,
         "no hole over the column: {panel:?}, the search at {search:?}"
     );
-    // The details start at the panel's top.
     assert!((sections(&c, &s)[0][1] - panel[1]).abs() < 0.01);
 }
 
@@ -2351,27 +2169,22 @@ fn the_right_column_is_the_details_a_row_of_tabs_and_the_tab_shown_under_them() 
     let column = sections(&c, &s);
     assert_eq!(column.len(), 3, "{column:?}");
     let [head, tabs, body] = [column[0], column[1], column[2]];
-    // One above the other, as wide as each other, to the screen's margin.
     for r in [tabs, body] {
         assert!(
             (r[0] - head[0]).abs() < 0.01 && (r[2] - head[2]).abs() < 0.01,
             "{column:?}"
         );
     }
-    // (28 in the interface's space: clear of the friends tab at the screen's edge.)
     assert!(
         (head[0] + head[2] - (c.width - 28.0)).abs() < 0.5,
         "{head:?}"
     );
-    // The details as tall as what's on them (with a generous banner for the art), and the body
-    // still has plenty of room for the compact preview and the leaderboard.
     assert!(body[3] >= 220.0, "the body has the room: {column:?}");
     let pp = hit_rect(&c, |h| *h == Hit::PpSim).expect("the pp button");
     assert!(
         head[1] + head[3] - (pp[1] + pp[3]) < 8.0,
         "nothing under the pp: {pp:?} in {head:?}"
     );
-    // The title on the details; Preview, Local, Online and the website on the row of tabs.
     let title = s.library[s.select.selected().unwrap()].meta.title.clone();
     assert!(
         c.texts.iter().any(|(r, t)| t.trim() == title
@@ -2393,14 +2206,12 @@ fn the_right_column_is_the_details_a_row_of_tabs_and_the_tab_shown_under_them() 
         assert!(r[0] > last_x, "in order");
         last_x = r[0];
     }
-    // At first the preview: the lane in the body, no leaderboard's rows.
     let lane = hit_rect(&c, |h| *h == Hit::Preview).expect("the preview lane");
     assert!(
         inside([lane[0], lane[1]], body, 0.0) && lane[0] + lane[2] <= body[0] + body[2],
         "{lane:?} in {body:?}"
     );
     assert!(s.board_rect.is_none(), "no board under the preview");
-    // A board's tab: the body is the board's, no lane in it; the sections stay where they were.
     let c = on_board(&mut s, &mut now, false);
     assert_eq!(sections(&c, &s), column);
     assert!(hit_rect(&c, |h| *h == Hit::Preview).is_none(), "no lane");
@@ -2410,7 +2221,6 @@ fn the_right_column_is_the_details_a_row_of_tabs_and_the_tab_shown_under_them() 
             .any(|t| t == "No plays on this map yet"),
         "the local board in the body"
     );
-    // No way to a leaderboard page: it's on the screen.
     assert!(hit_rect(&c, |h| *h == Hit::BoardPage).is_none());
     assert!(!c.texts.iter().any(|(_, t)| t.trim() == "Leaderboard"));
 }
@@ -2433,7 +2243,6 @@ fn the_tab_shown_stays_from_map_to_map_and_song_select_opens_on_the_preview() {
         );
         assert!(s.board_online, "the online one");
     }
-    // Back to the preview's tab, then away from song select and back: the preview again.
     s.click(Hit::PreviewTab, None);
     let c = settled(&mut s, &mut now);
     assert!(
@@ -2455,19 +2264,15 @@ fn the_preview_s_tab_gives_the_lane_room_and_the_density_graph_height() {
     let c = settled(&mut s, &mut now);
     let body = sections(&c, &s)[2];
     let [_, ly, _, lane_h] = s.preview.box_rect().expect("the lane's box");
-    // The density graph between the lane's box and its times under it: well taller than the
-    // bare timeline's 28, the lane's box taller still.
     let [_, times] = text_at(&c, "0:00 / 0:10").expect("the timeline's times");
     let gh = times - (ly + lane_h) - 8.0;
     assert!(gh >= 50.0, "a graph to read: {gh}");
     assert!(lane_h > gh, "the lane's box over it: {lane_h} vs {gh}");
-    // All within the body, near all of it used.
     assert!(times < body[1] + body[3], "{times} in {body:?}");
     assert!(
         lane_h + gh > 0.6 * body[3],
         "the body is the preview's: {lane_h}+{gh} of {body:?}"
     );
-    // A click on it still goes fullscreen (the lane takes the click).
     let lane = hit_rect(&c, |h| *h == Hit::Preview).expect("the lane");
     assert!(inside([lane[0], lane[1]], body, 0.0));
 }
@@ -2489,7 +2294,6 @@ fn the_stats_are_one_dense_line_under_the_difficulty() {
         .iter()
         .map(|n| at(n))
         .collect();
-    // One line, left to right, small: no taller than the body text's line.
     for w in caps.windows(2) {
         assert!(
             ((w[0][1] + w[0][3] / 2.0) - (w[1][1] + w[1][3] / 2.0)).abs() < 1.0,
@@ -2503,7 +2307,6 @@ fn the_stats_are_one_dense_line_under_the_difficulty() {
         caps.iter().all(|r| r[3] < title_h * 0.8),
         "small next to the title ({title_h}): {caps:?}"
     );
-    // No tiles under them.
     let fill = style::surface_fill(style::Surface::Raised);
     let tiles = c
         .shapes
@@ -2531,8 +2334,6 @@ fn the_stats_the_don_and_kat_bar_and_the_pp_have_air_between_them_their_text_kep
     let od = at(&|t| t == "OD", "OD");
     let don = at(&|t| t.ends_with(" DON"), "the Don count");
     let ss = at(&|t| t == "SS", "the SS pp");
-    // Room between the three lines (the stats, Don and Kat's bar, the pp), not one cramped
-    // block under the banner.
     assert!(
         don[1] - (od[1] + od[3]) >= 15.0,
         "the stats over the bar: {od:?} {don:?}"
@@ -2545,12 +2346,10 @@ fn the_stats_the_don_and_kat_bar_and_the_pp_have_air_between_them_their_text_kep
         ss[1] + ss[3] + 8.0 <= head[1] + head[3],
         "room under the pp: {ss:?} in {head:?}"
     );
-    // Still small text, not tiles.
     assert!(
         [od, don, ss].iter().all(|r| r[3] < 10.0),
         "{od:?} {don:?} {ss:?}"
     );
-    // Taken from the body under the tabs: still room for the lane and the board.
     assert!(body[3] >= 220.0, "the body under the tabs: {body:?}");
 }
 
@@ -2564,7 +2363,6 @@ fn the_plays_are_on_the_leaderboard_section_under_the_details() {
     let c = on_board(&mut s, &mut now, false);
     let column = sections(&c, &s);
     let board = column[2];
-    // Each play a row of its own on the board's section, best first.
     let rows: Vec<[f32; 4]> = (0..2)
         .map(|k| hit_rect(&c, |h| *h == Hit::ScoreRow(k)).expect("a row per play"))
         .collect();
@@ -2582,10 +2380,8 @@ fn the_plays_are_on_the_leaderboard_section_under_the_details() {
             texts_in(&c, r)
         );
     }
-    // Not on the details: nothing of the board over them.
     let head = texts_in(&c, column[0]);
     assert!(!head.iter().any(|t| t == "Ann" || t == "Bo"), "{head:?}");
-    // Both fit: nothing pinned under them.
     assert!(!texts_in(&c, board).iter().any(|t| t == "PB"));
 }
 
@@ -2609,7 +2405,6 @@ fn the_players_best_is_pinned_under_the_rows_when_not_all_of_them_fit() {
         "five plays at least and the best: {}",
         rows.len()
     );
-    // The last row is the best, pinned at the section's bottom under the others, marked PB.
     let pinned = hit_rect(&c, |h| *h == Hit::ScoreRow(rows.len() - 1)).expect("pinned");
     assert!(
         rows.iter().all(|r| r[1] < pinned[1] || *r == pinned),
@@ -2625,7 +2420,6 @@ fn the_players_best_is_pinned_under_the_rows_when_not_all_of_them_fit() {
         rows.len(),
         "a click on each opens its play"
     );
-    // Scrolled to the end, the best stays pinned.
     let [bx, by, bw, bh] = s.board_rect.expect("the rows' box");
     let k = s.window_h / render::VIRTUAL_HEIGHT;
     s.mouse = (((bx + bw / 2.0) * k) as f64, ((by + bh / 2.0) * k) as f64);
@@ -2646,7 +2440,6 @@ fn an_empty_local_board_says_so_calmly_and_offers_the_online_one() {
         shown.iter().any(|t| t == "No plays on this map yet"),
         "{shown:?}"
     );
-    // A button over to the online board, besides its tab.
     let tabs: Vec<[f32; 4]> = c
         .hits
         .iter()
@@ -2722,16 +2515,12 @@ fn the_full_combo_pp_is_one_button_across_its_row() {
     let c = settled(&mut s, &mut now);
     let head = sections(&c, &s)[0];
     let pp = hit_rect(&c, |h| *h == Hit::PpSim).expect("the pp button");
-    // The row is the button's alone (no way to a leaderboard page at its end): across the
-    // details, as far in from the section's right edge as its left.
     assert!(hit_rect(&c, |h| *h == Hit::BoardPage).is_none());
     let (left_in, right_in) = (pp[0] - head[0], head[0] + head[2] - (pp[0] + pp[2]));
     assert!(
         (left_in - right_in).abs() < 0.5,
         "across the row: {pp:?} in {head:?}"
     );
-    // A block of the buttons' tone, no line round it at rest (a strip of numbers in a box read
-    // as a table's cell; the edge comes under the pointer).
     let block = c.shapes.iter().any(|sh| {
         same_rgb(sh.fill, render::rgba(style::tone::CONTROL, 1.0))
             && sh.params[0] == style::radius::CONTROL
@@ -2758,7 +2547,6 @@ fn the_pp_button_opens_a_simulator_of_accuracy_and_misses() {
     s.click(Hit::PpSim, None);
     let c = settled(&mut s, &mut now);
     let button = hit_rect(&c, |h| *h == Hit::PpSim).expect("the simulator");
-    // The button and the row of the play under it.
     let steps = hit_rect(&c, |h| *h == Hit::PpSimStep(1, 1)).expect("a step");
     let pp = [
         button[0],
@@ -2783,7 +2571,6 @@ fn the_pp_button_opens_a_simulator_of_accuracy_and_misses() {
         "as the 98% chip: {at_98} vs {}",
         full[2]
     );
-    // A miss and less accuracy give less.
     for hit in [
         Hit::PpSimStep(1, 1),
         Hit::PpSimStep(0, -1),
@@ -2831,7 +2618,6 @@ fn the_list_s_grip_sits_in_the_gap_between_the_cards_and_the_details_panel() {
     );
 }
 
-/// Every text drawn and its `[x, y, w, h]` (from its letters).
 fn text_boxes(c: &Canvas) -> Vec<(String, [f32; 4])> {
     c.texts
         .iter()
@@ -2874,8 +2660,6 @@ fn the_pp_button_shows_every_number_whole_and_its_simulator_overlaps_nothing() {
         );
     }
 
-    // Open: the button reads the play and its pp; the play's fields are on a row of their own
-    // under it, and nothing on the two rows overlaps.
     s.click(Hit::PpSim, None);
     let c = settled(&mut s, &mut now);
     let steps: Vec<[f32; 4]> = c
@@ -2885,8 +2669,6 @@ fn the_pp_button_shows_every_number_whole_and_its_simulator_overlaps_nothing() {
         .map(|h| h.rect)
         .collect();
     assert_eq!(steps.len(), 4, "- and + for accuracy and misses");
-    // (In the details' section the button goes up into the DON / KAT bar's place, which the
-    // play's fields take.)
     let button = hit_rect(&c, |h| *h == Hit::PpSim).expect("the pp button");
     let row = steps[0][1];
     assert!(row >= button[1] + button[3], "under the button: {row}");
@@ -2908,7 +2690,6 @@ fn the_pp_button_shows_every_number_whole_and_its_simulator_overlaps_nothing() {
                 || rb[0] + rb[2] <= ra[0] + 0.5
                 || ra[1] + ra[3] <= rb[1] + 0.5
                 || rb[1] + rb[3] <= ra[1] + 0.5;
-            // A step's own mark is inside it.
             let own =
                 (a == "step") != (b == "step") && (a == "-" || a == "+" || b == "-" || b == "+");
             assert!(apart || own, "{a} {ra:?} overlaps {b} {rb:?}");
@@ -2919,8 +2700,6 @@ fn the_pp_button_shows_every_number_whole_and_its_simulator_overlaps_nothing() {
 
 #[test]
 fn song_select_s_routes_are_plain_shapes_with_no_frosted_glass_over_them() {
-    // #643 tagged the routes as frosted (`params[3]` 5) and softened them under panes of
-    // glass; that look was dropped. The routes are drawn as on the menu, sharp everywhere.
     let (mut s, _songs, mut now) = menu_look("select-look-no-glass");
     let c = settled(&mut s, &mut now);
     let frosted = c
@@ -2954,7 +2733,6 @@ fn a_song_picked_on_its_own_sends_the_old_details_out_to_the_left() {
         title,
         "another song"
     );
-    // The old title's first letter, a little left and fainter, for a moment.
     let gone = |c: &Canvas| {
         c.shapes.iter().any(|sh| {
             sh.half == letter.half
@@ -2965,7 +2743,6 @@ fn a_song_picked_on_its_own_sends_the_old_details_out_to_the_left() {
                 && sh.fill[3] < letter.fill[3]
         })
     };
-    // The frame that sees the change starts the way out; a little later it's on it.
     now += Duration::from_millis(16);
     frame(&mut s, now);
     now += Duration::from_millis(32);
@@ -3012,7 +2789,6 @@ fn set_cards_carry_no_difficulty_count_over_their_pictures() {
             .count()
     };
     assert_eq!(counts(&c), 0, "the main menu's look");
-    // Legacy keeps it.
     let songs = Songs::new("select-look-no-count-legacy", &many());
     let mut legacy = state_with(harness::config(), songs.entries());
     let mut now = Instant::now();
@@ -3028,7 +2804,6 @@ fn the_pp_button_leaves_values_out_rather_than_spill_out_of_a_narrow_panel() {
     let (_, widest) = s.select.share_range_here(c.width).expect("a range");
     let mut fewest = 3;
     for k in 0..=8 {
-        // From the list's default share to its widest (the panel's narrowest).
         let share = s.cfg.song_list_share + (widest - s.cfg.song_list_share) * k as f32 / 8.0;
         s.cfg.song_list_share = share;
         for open in [false, true] {
@@ -3045,7 +2820,6 @@ fn the_pp_button_leaves_values_out_rather_than_spill_out_of_a_narrow_panel() {
             {
                 area[3] = area[3].max(h.rect[1] + h.rect[3] - area[1]);
             }
-            // The details' section, as far in from its right edge as the button's left.
             let head = sections(&c, &s)[0];
             let panel_right = head[0] + head[2] - (button[0] - head[0]) + 1.0;
             let boxes: Vec<(String, [f32; 4])> = text_boxes(&c)
@@ -3089,8 +2863,6 @@ fn the_pp_button_leaves_values_out_rather_than_spill_out_of_a_narrow_panel() {
             }
         }
     }
-    // In the interface's own space the panel is never narrower than `PANEL_MIN_UI`: room for
-    // all three there.
     assert_eq!(fewest, 3, "the narrowest panel shows every value");
 }
 
@@ -3109,8 +2881,6 @@ fn the_leaderboard_stays_in_place_on_a_song_change() {
     };
     let rest = label(&settled(&mut s, &mut now));
     press(&mut s, KeyCode::ArrowRight, now);
-    // While the details change, the board's tabs neither move nor fade: the section is the
-    // same, only its rows are the new map's.
     for _ in 0..12 {
         now += Duration::from_millis(24);
         let l = label(&frame(&mut s, now));
@@ -3119,7 +2889,6 @@ fn the_leaderboard_stays_in_place_on_a_song_change() {
     }
 }
 
-/// The y of the card of set `row` (its first row), if drawn.
 fn card_y(c: &Canvas, row: usize) -> Option<f32> {
     cards(c)
         .into_iter()
@@ -3127,7 +2896,6 @@ fn card_y(c: &Canvas, row: usize) -> Option<f32> {
         .map(|(_, r)| r[1])
 }
 
-/// A frame 16 ms on, drawn twice (a frame's hits come back with the next one).
 fn step(s: &mut State, now: &mut Instant) -> Canvas {
     *now += Duration::from_millis(16);
     frame(s, *now);
@@ -3149,7 +2917,6 @@ fn a_notch_of_the_wheel_glides_the_cards_rather_than_jumping_them() {
     let end = card_y(&settled(&mut s, &mut now), row).expect("still on screen");
     let total = y0 - end;
     assert!(total > 60.0, "a notch moves the list up: {y0} to {end}");
-    // Moving on the very first frame, then still on its way for a while: seen gliding.
     let moved = |k: usize| (y0 - ys[k]) / total;
     assert!(moved(0) > 0.02, "it moves at once: {ys:?}");
     assert!(moved(0) < 0.3, "not a jump on the first frame: {ys:?}");
@@ -3192,7 +2959,6 @@ fn a_set_picked_after_wheeling_glides_to_the_target_without_a_jump() {
         s.wheel(-1);
     }
     let c = settled(&mut s, &mut now);
-    // A set low on the screen, far from the target.
     let end = s.select.list_bottom() + 4.0;
     let (row, r) = cards(&c)
         .into_iter()
@@ -3235,7 +3001,6 @@ fn the_volume_mixer_comes_up_opaque_above_the_lane_of_actions() {
     let (mut s, _songs, mut now) = menu_look("select-look-mixer");
     s.volume.touch(now);
     let c = settled(&mut s, &mut now);
-    // The mixer's panel: the menu's tone, all but opaque (an overlay's).
     let mixer = c
         .shapes
         .iter()
@@ -3285,7 +3050,6 @@ fn the_wheel_over_a_pp_simulator_field_steps_it() {
         hit_rect(c, |h| *h == Hit::PpSimField(f)).expect("the simulator's field")
     };
     let point = |s: &mut State, r: [f32; 4]| {
-        // Its middle: the value, between its - and +.
         s.mouse = to_pixels(s, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
     };
     let before = s.preview.sim.expect("open");
@@ -3308,7 +3072,6 @@ fn the_wheel_over_a_pp_simulator_field_steps_it() {
         before.misses + 3,
         "up: more misses"
     );
-    // A click on the field itself does nothing.
     let at = s.preview.sim.unwrap();
     s.click(Hit::PpSimField(1), None);
     assert_eq!(s.preview.sim.unwrap().misses, at.misses);
@@ -3326,19 +3089,14 @@ fn the_preview_lane_fits_its_round_tile_and_its_notes_slide_in_from_under_its_ed
     };
     let (x, end, h) = (100.0, 400.0, 40.0);
     let mut shapes = vec![
-        // Something before the lane, left alone.
         plain([50.0, 20.0], [50.0, 20.0], [0.0; 4]),
-        // The lane's band, from its drum to the end, and a line along its top.
         plain([250.0, 20.0], [150.0, 20.0], [0.0; 4]),
         plain([250.0, 0.5], [150.0, 0.5], [0.0; 4]),
-        // The drum's dark panel, square, from the lane's start.
         plain([x + 25.0, 20.0], [25.0, 20.0], [0.0; 4]),
-        // A note at the very end, one coming in, and one well inside.
         plain([end - 2.0, 20.0], [12.0, 12.0], [12.0, 0.0, 0.0, 0.0]),
         plain([end - 14.0, 20.0], [12.0, 12.0], [12.0, 0.0, 0.0, 0.0]),
         plain([end - 120.0, 20.0], [12.0, 12.0], [12.0, 0.0, 0.0, 0.0]),
     ];
-    // The drum shown: the tile starts with it.
     let mut drum = shapes.clone();
     preview::bare_lane_end(&mut drum, 1, x, x, end, h);
     let round = style::radius::SMALL;
@@ -3353,7 +3111,6 @@ fn the_preview_lane_fits_its_round_tile_and_its_notes_slide_in_from_under_its_ed
             && (drum[4].center[0] + drum[4].half[0] - (x + 50.0)).abs() < 0.01,
         "over its right half"
     );
-    // The drum off: the tile starts right of it.
     let tile_left = x + 50.0;
     preview::bare_lane_end(&mut shapes, 1, x, tile_left, end, h);
     let span = |sh: &Shape| [sh.center[0] - sh.half[0], sh.center[0] + sh.half[0]];
@@ -3371,14 +3128,11 @@ fn the_preview_lane_fits_its_round_tile_and_its_notes_slide_in_from_under_its_ed
         shapes[2].fill[3] == 0.0 && shapes[2].border[3] == 0.0,
         "no line along it: the tile is its frame"
     );
-    // The drum's panel, left of the tile: not drawn.
     assert!(
         shapes[3].fill[3] == 0.0 && shapes[3].border[3] == 0.0,
         "no drum panel"
     );
     let a = |i: usize| shapes[i].fill[3];
-    // The notes aren't faded near the end: they slide in from under the tile's edge, cut by it
-    // (faded in short of it, they seemed to appear in plain view).
     for i in [4, 5, 6] {
         assert_eq!(a(i), 1.0, "note {i} drawn as it is");
     }
@@ -3405,12 +3159,10 @@ fn the_preview_never_draws_the_black_playfield_and_plays_keep_it() {
 
 #[test]
 fn a_difficulty_rows_rating_bar_is_drawn_over_its_light_and_the_light_is_as_round_as_it() {
-    // The selected row's light (the pointer's is drawn the same way, as round).
     let (mut s, _songs, mut now) = menu_look("select-look-diff-light");
     let c = settled(&mut s, &mut now);
     let cursor = s.select.cursor();
     let row = hit_rect(&c, |h| *h == Hit::SongRow(cursor)).expect("the selected row");
-    // The row's own shapes, the full-width ones (its card and its light) and its bar.
     let at_row = |sh: &&Shape| inside(sh.center, row, 0.5);
     let wide: Vec<(usize, &Shape)> = c
         .shapes
@@ -3419,7 +3171,6 @@ fn a_difficulty_rows_rating_bar_is_drawn_over_its_light_and_the_light_is_as_roun
         .filter(|(_, sh)| at_row(sh) && sh.half[0] * 2.0 > row[2] * 0.8)
         .collect();
     assert!(wide.len() >= 2, "its card and its light: {}", wide.len());
-    // Its card, then its light over exactly the same box.
     let card = wide[0];
     let light = *wide[1..]
         .iter()
@@ -3448,7 +3199,6 @@ fn the_pp_simulator_opens_within_the_details_section() {
     s.click(Hit::PpSim, None);
     let c = settled(&mut s, &mut now);
     let head = sections(&c, &s)[0];
-    // Its fields and steps, and the button, all inside the details' section.
     let sim: Vec<[f32; 4]> = c
         .hits
         .iter()
@@ -3473,7 +3223,6 @@ fn the_pp_simulator_opens_within_the_details_section() {
 #[test]
 fn everything_in_the_right_column_is_within_the_preview_tiles_edges_at_any_list_width() {
     let (mut s, _songs, mut now) = menu_look("select-look-page-edges");
-    // The screen's width in song select's own units.
     let own = harness::WIDTH / s.select_scale - 2.0 * s.select_left;
     let (min, max) = s.select.share_range_here(own).expect("room for both");
     for (share, drum) in [min, crate::config::LIST_SHARE.2, max]
@@ -3503,14 +3252,10 @@ fn everything_in_the_right_column_is_within_the_preview_tiles_edges_at_any_list_
             .next()
             .expect("the lane's tile");
         let (left, right) = (tile[0], tile[0] + tile[2]);
-        // Everything drawn on the column's sections (not the sections themselves or the
-        // picture across the top) keeps within the lane tile's edges: the details, the
-        // leaderboard and the preview line up, nothing sticks out, not by part of a pixel.
         let out: Vec<[f32; 4]> = c
             .shapes
             .iter()
             .filter(|sh| inside(sh.center, page, 0.0) && sh.half[0] * 2.0 < page[2] - 1.0)
-            // (Not the screen's backdrop, taller than the page: the vignette down its side.)
             .filter(|sh| sh.half[1] * 2.0 <= page[3] + 1.0)
             .filter(|sh| sh.fill[3] > 0.0 || sh.border[3] > 0.0)
             .map(rect)
@@ -3520,7 +3265,6 @@ fn everything_in_the_right_column_is_within_the_preview_tiles_edges_at_any_list_
             out.is_empty(),
             "share {share}: out of {left}..{right}: {out:?}"
         );
-        // No text runs into another.
         let texts: Vec<(String, [f32; 4])> = c
             .texts
             .iter()
@@ -3541,8 +3285,6 @@ fn everything_in_the_right_column_is_within_the_preview_tiles_edges_at_any_list_
                 assert!(apart, "share {share}: {a:?} {ra:?} runs into {b:?} {rb:?}");
             }
         }
-        // And the details start on the same line as the lane: the title, the stats' line (OD
-        // first), the timeline's times.
         let od = c
             .texts
             .iter()
@@ -3589,7 +3331,6 @@ fn the_selected_difficulty_has_no_line_round_it_and_its_badge_room_inside_the_br
     let c = settled(&mut s, &mut now);
     let cursor = s.select.cursor();
     let row = hit_rect(&c, |h| matches!(h, Hit::SongRow(r) if *r == cursor)).expect("the row");
-    // Only the brackets and a light lift mark it: nothing the row's size has a line round it.
     let lined: Vec<[f32; 4]> = c
         .shapes
         .iter()
@@ -3605,7 +3346,6 @@ fn the_selected_difficulty_has_no_line_round_it_and_its_badge_room_inside_the_br
         lined.is_empty(),
         "no line round the selected difficulty: {lined:?}"
     );
-    // Its rating's badge well inside the brackets' right side (3 out from the row).
     let badge_right = c
         .shapes
         .iter()
@@ -3628,7 +3368,6 @@ fn a_board_row_s_value_and_its_age_under_it_have_room_between_them() {
     s.scores.push(play);
     let c = on_board(&mut s, &mut now, false);
     let row = hit_rect(&c, |h| *h == Hit::ScoreRow(0)).expect("the row");
-    // The texts ending at the row's right end, by their ink: the value on top, its age under it.
     let ink = |r: &std::ops::Range<usize>| {
         c.shapes[r.clone()]
             .iter()
@@ -3694,8 +3433,6 @@ fn the_collection_button_is_on_the_search_row_with_or_without_collections() {
         texts.iter().any(|t| t == "COLLECTION"),
         "its caption: {texts:?}"
     );
-    // Its list opens over the screen: every row named whole, inside it, and framed in song
-    // select's palette (a thin neutral edge, the accent left to the selection).
     s.click(Hit::CollectionPick, None);
     let c = settled(&mut s, &mut now);
     let rows: Vec<[f32; 4]> = c
@@ -3757,7 +3494,6 @@ fn the_collection_button_is_on_the_search_row_with_or_without_collections() {
         same_rgb(frame.border, edge),
         "a neutral edge round the list"
     );
-    // (Drawn over the screen in its units: one there is 1.5 in song select's.)
     assert!(
         frame.params[1] <= 1.5 * style::tone::LINE + 0.01,
         "a thin one: {} {:?}",
@@ -3777,8 +3513,6 @@ fn the_song_list_runs_down_a_dark_panel_with_a_line_along_its_top() {
         .iter()
         .map(|(_, r)| r[1] + r[3])
         .fold(f32::MIN, f32::max);
-    // A dark panel the whole list is on (nothing bright shows between its rows), no line round
-    // it.
     let panel_rgb = render::rgba(style::PANEL_COLD, 1.0);
     let panel = c
         .shapes
@@ -3796,7 +3530,6 @@ fn the_song_list_runs_down_a_dark_panel_with_a_line_along_its_top() {
         panel[1] < first_top && panel[1] + panel[3] >= last_bottom - 0.5,
         "the list on it: {panel:?}, cards {first_top}..{last_bottom}"
     );
-    // A thin line along its top, under the search row: the rows scrolling up go under it.
     let edge = render::rgba(style::tone::EDGE, 1.0);
     c.shapes
         .iter()
@@ -3824,11 +3557,7 @@ fn a_maps_picture_behind_song_select_is_under_a_dense_cold_ground_darker_at_the_
     now += Duration::from_millis(16);
     frame(&mut s, now);
     let c = frame(&mut s, now + Duration::from_millis(16));
-    // Over the whole screen a deep navy, not a grey: a yellow or white picture doesn't colour
-    // the screen and the room between the panels brown.
     let ground = render::rgba(style::GROUND, 1.0);
-    // One shape (`Canvas::ground_shade`): drawn as a tint and shades and bands over it, it went
-    // over the screen some three times, a good part of a slow graphics chip's frame.
     let grounds: Vec<&Shape> = c
         .shapes
         .iter()
@@ -3850,7 +3579,6 @@ fn a_maps_picture_behind_song_select_is_under_a_dense_cold_ground_darker_at_the_
         s.bg_brightness,
         tint.fill[3]
     );
-    // Darker still towards the screen's edges (the shader eases it in from `border`'s alpha).
     assert!(
         same_rgb(tint.border, ground) && tint.border[3] >= 0.5,
         "a vignette round the edges: {:?}",
@@ -3867,13 +3595,11 @@ fn the_sort_and_filter_panel_has_room_for_every_label_and_song_select_s_colours(
     press(&mut s, KeyCode::KeyS, now);
     s.modifiers_ctrl = false;
     assert!(s.select.lens_ui.is_some());
-    // A big library: every status there, counts of three digits.
     s.select.facets.has_status = 0x1f;
     s.select.facets.statuses = [837, 232, 151, 74, 28];
     s.select.facets.lengths = [209, 745, 318, 96];
     let c = settled(&mut s, &mut now);
     let panel = hit_rect(&c, |h| *h == Hit::Lens(ui::LensItem::Panel)).expect("the panel");
-    // The panel's own texts: drawn over its frame (the list's are under it).
     let over = c
         .shapes
         .iter()
@@ -3898,7 +3624,6 @@ fn the_sort_and_filter_panel_has_room_for_every_label_and_song_select_s_colours(
         .map(|(t, _)| t)
         .collect();
     let has = |t: &str| texts.iter().any(|(s, _)| s == t);
-    // Every label whole: the sorts, the filters' captions and each block's name and count.
     for t in [
         "recently played",
         "date added",
@@ -3919,7 +3644,6 @@ fn the_sort_and_filter_panel_has_room_for_every_label_and_song_select_s_colours(
     for n in ["837", "232", "151", "74", "28", "209", "745"] {
         assert!(has(n), "the count {n}: {texts:?}");
     }
-    // No text runs into another, and each block's text keeps within it.
     for (i, (a, ra)) in texts.iter().enumerate() {
         for (b, rb) in &texts[i + 1..] {
             let apart = ra[0] + ra[2] <= rb[0]
@@ -3945,8 +3669,6 @@ fn the_sort_and_filter_panel_has_room_for_every_label_and_song_select_s_colours(
             }
         }
     }
-    // Song select's palette: a thin neutral edge round the panel (no yellow or gold frame), the
-    // sort picked in Play's colour.
     let edge = render::rgba(style::tone::EDGE, 1.0);
     let frame = c
         .shapes
@@ -3990,8 +3712,6 @@ fn the_preview_s_notes_run_along_a_corridor_as_tall_as_the_lane_not_through_empt
     let [bx, by, bw, bh] = s.preview.box_rect().expect("the lane's box");
     let corridor = s.preview.corridor().expect("a plain map's corridor");
     let [cx, cy, cw, ch] = corridor;
-    // Across the lane's tile, in the middle of its box, a share of it: the notes' and the drum's
-    // height (the band of a play's lane at the preview's scale), not the whole box.
     let tile = hit_rect(&c, |h| *h == Hit::Preview).expect("the lane");
     assert!(
         (cx - tile[0]).abs() < 0.01 && cx + cw >= tile[0] + tile[2] - 0.01 && cw > 0.9 * bw,
@@ -4007,7 +3727,6 @@ fn the_preview_s_notes_run_along_a_corridor_as_tall_as_the_lane_not_through_empt
         ch < bh * 0.95 && ch > bh * 0.3,
         "the lane's height: {ch} of {bh}"
     );
-    // A step lighter than the tile, a thin line of the panels' edge along its top and bottom.
     let lifted = style::surface_fill(style::Surface::Lifted);
     let at = |r: [f32; 4]| (r[0] - cx).abs() < 0.01 && (r[2] - cw).abs() < 0.01;
     assert!(
@@ -4055,13 +3774,11 @@ fn the_right_column_leans_with_the_pointer_as_one_its_actions_with_it() {
             hit(Hit::PreviewTab),
         ]
     };
-    // The pointer in the middle leans nothing; at the top left the column leans away.
     let still = parts(&at(&mut s, w / 2.0, h / 2.0), &s);
     let leant = parts(&at(&mut s, 30.0, 60.0), &s);
     let moved = |a: [f32; 4], b: [f32; 4]| [b[0] - a[0], b[1] - a[1]];
     let panel = moved(still[0], leant[0]);
     assert!(panel[0].abs() > 0.5, "the column leans: {panel:?}");
-    // Mods, Random and Play (their hits too) and the tabs go with it, as one.
     for (a, b) in still.iter().zip(&leant).skip(1) {
         let d = moved(*a, *b);
         assert!(
@@ -4073,13 +3790,11 @@ fn the_right_column_leans_with_the_pointer_as_one_its_actions_with_it() {
 
 #[test]
 fn picture_copies_made_ahead_wait_while_the_list_flies_and_go_on_once_it_rests() {
-    // The copies take a core a small machine needs for the cards and banner coming into view.
     let (mut s, _songs, mut now) = many_sets("select-look-flying");
     settled(&mut s, &mut now);
     let held = |s: &State| (s.pictures.held(), s.card_pictures.held());
     assert!(!s.select.flying());
     assert_eq!(held(&s), (false, false), "the list at rest: they go on");
-    // Dragged, then wheeled: each frame's hold follows the list as the frame before left it.
     let mut flown = 0;
     drag_then_wheel(&mut s, &mut now, 600.0, 12, |s, _, how| {
         if s.select.flying() {
@@ -4107,7 +3822,6 @@ fn the_autoplay_is_not_played_on_while_a_board_s_tab_hides_it() {
     s.click(Hit::PreviewTab, None);
     settled(&mut s, &mut now);
     assert!(!s.preview.autoplay_hidden, "back on the preview's tab");
-    // Legacy shows the autoplay beside its board: it plays on there.
     on_board(&mut s, &mut now, false);
     s.cfg.main_menu = false;
     settled(&mut s, &mut now);
@@ -4119,7 +3833,6 @@ fn the_autoplay_is_not_played_on_while_a_board_s_tab_hides_it() {
 fn a_rows_letter_and_the_board_wait_for_the_maps_hash_worked_out_off_the_frame() {
     let (mut s, _songs, mut now) = menu_look("select-look-hash-later");
     let i = s.select.selected().expect("a map selected");
-    // A play on it, as one made before.
     settled(&mut s, &mut now);
     let hash = s.library[i]
         .known_hash()
@@ -4146,9 +3859,6 @@ fn a_rows_letter_and_the_board_wait_for_the_maps_hash_worked_out_off_the_frame()
     assert_eq!(s.grades.get(hash), Some("SS"));
 }
 
-/// Song names show romanised, as osu! lists them, and in their own script with Settings >
-/// Original names. Russian ones used to show in Cyrillic whatever the setting, while Japanese
-/// ones always showed romanised.
 #[test]
 fn song_names_show_romanised_unless_original_names_is_on() {
     let songs = Songs::new("original-names", &maps::all()[..1]);
@@ -4175,10 +3885,6 @@ fn song_names_show_romanised_unless_original_names_is_on() {
     assert!(shows(&c, "かめりあ"), "the artist in its own script");
 }
 
-/// Scrolling down inside an expanded folder pins its header to the top of the list viewport
-/// (above scrolling song rows, clipped below the search bar and source tabs), disappears when
-/// scrolled back or collapsed, and clicking it collapses the folder while keeping its heading
-/// in view.
 #[test]
 fn sticky_folder_header_pins_when_scrolled_past_and_collapses_cleanly() {
     struct TempDir(std::path::PathBuf);
@@ -4266,7 +3972,6 @@ fn sticky_folder_header_pins_when_scrolled_past_and_collapses_cleanly() {
             .map(|h| h.hit)
     };
 
-    // At the top of the list: normal folder header at `top`, no duplicate hit box.
     now += Duration::from_millis(16);
     let c = frame(&mut s, now);
     let top = s.select.list_top();
@@ -4279,8 +3984,6 @@ fn sticky_folder_header_pins_when_scrolled_past_and_collapses_cleanly() {
     assert!((headers[0].rect[1] - top).abs() < 1.0);
     assert!(s.select.open_sections().contains(&0));
 
-    // Scroll deep into the expanded TJA folder: sticky header pins at `top`, stays below the
-    // search row / tabs, and wins hit-testing over the scrolling song rows underneath.
     s.select.scroll_by(3, &s.library);
     now += Duration::from_millis(16);
     let c = frame(&mut s, now);
@@ -4325,8 +4028,6 @@ fn sticky_folder_header_pins_when_scrolled_past_and_collapses_cleanly() {
         );
     }
 
-    // Clicking the sticky header collapses the folder and brings the collapsed header back to
-    // the top of the list so it isn't stranded offscreen.
     s.click(Hit::SectionHeader(0), None);
     now += Duration::from_millis(16);
     let c = frame(&mut s, now);
@@ -4343,7 +4044,6 @@ fn sticky_folder_header_pins_when_scrolled_past_and_collapses_cleanly() {
         .expect("collapsed header stays visible");
     assert!((collapsed.rect[1] - top).abs() < 1.0);
 
-    // Re-open folder 0 and verify classic layout (`legacy_menu`) also pins the sticky header.
     s.click(Hit::SectionHeader(0), None);
     s.cfg.legacy_menu = true;
     now += Duration::from_millis(16);
@@ -4380,7 +4080,6 @@ fn map_hp_is_shown_across_song_select_and_pause_with_mods() {
     map.hp = 6.0;
     let (mut s, _songs, mut now) = menu_look_with("select-map-hp", &[map]);
 
-    // Modern song select shows HP with NM, EZ (x0.5), and HR (x1.4).
     for (mods, expected) in [
         (Mods::NONE, "6.0"),
         (Mods::parse("EZ"), "3.0"),
@@ -4395,7 +4094,6 @@ fn map_hp_is_shown_across_song_select_and_pause_with_mods() {
         );
     }
 
-    // Classic song select also shows HP with mods applied.
     s.cfg.main_menu = false;
     s.cfg.mods = Mods::parse("HR");
     now += Duration::from_millis(16);
@@ -4406,7 +4104,6 @@ fn map_hp_is_shown_across_song_select_and_pause_with_mods() {
         c.texts.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>()
     );
 
-    // Pause overlay displays effective HP alongside OD.
     press(&mut s, KeyCode::Enter, now);
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
     press(&mut s, KeyCode::Escape, now);
@@ -4420,8 +4117,6 @@ fn map_hp_is_shown_across_song_select_and_pause_with_mods() {
     );
 }
 
-/// Owner report: the leaderboard's Mods chip vanished once pressed with no mods picked (its
-/// "NM" was too narrow to draw). The board's scope is a dropdown now, there after every pick.
 #[test]
 fn the_board_scope_is_a_dropdown_that_stays_after_picking_mods() {
     let (mut s, _songs, mut now) = menu_look("select-look-board-scope");
@@ -4456,7 +4151,6 @@ fn the_board_scope_is_a_dropdown_that_stays_after_picking_mods() {
         "{:?}",
         texts_in(&c, button)
     );
-    // A click anywhere else closes it without picking.
     s.click(Hit::BoardScopeMenu, None);
     assert_eq!(picks(&settled(&mut s, &mut now)), 2);
     s.click(Hit::BoardScopeClose, None);
@@ -4518,7 +4212,6 @@ fn the_friends_scope_lists_only_friends_and_the_player_on_the_online_board() {
     s.mp_menu.account = Some("nobody".into());
     let c = settled(&mut s, &mut now);
     assert!(shows(&c, "Add friends (F9) to see their scores here"));
-    // The local board has no friends: it lists all its plays.
     let c = on_board(&mut s, &mut now, false);
     let button = hit_rect(&c, |h| *h == Hit::BoardScopeMenu).expect("the dropdown");
     assert!(texts_in(&c, button).iter().any(|t| t == "All scores"));

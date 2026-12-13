@@ -1,11 +1,3 @@
-//! Long songs, played as they're decoded. Held whole, a song takes about 22 MB a minute, and as
-//! much again at another rate: a 3 hour map is gigabytes. So past `LONG_MS` only the file is kept
-//! in memory, and a thread decodes and stretches a few seconds ahead of the music, through the
-//! very steps a whole song goes through, into a ring the audio callback reads from.
-//!
-//! The callback never waits. If the ring runs dry it holds the song's position until the music
-//! is there again: a dropout, with the notes still on the music after it.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
@@ -17,30 +9,19 @@ use crate::mods::Speed;
 /// Songs from this long are streamed. Shorter ones stay whole: that's every ordinary map, at
 /// about 350 MB at most at another rate.
 pub const LONG_MS: f64 = 8.0 * 60.0 * 1000.0;
-/// A file smaller than this isn't worth looking into: it can't be that long.
 const SMALL_FILE: u64 = 4 << 20;
-/// Frames the ring holds, a power of two.
 const RING: usize = 1 << 20;
-/// How far ahead of the music (seconds) the ring is kept filled.
 const AHEAD_SECS: f64 = 8.0;
-/// Frames produced at a time.
 const BLOCK: usize = 4096;
-/// Source frames kept back from the end until the file's over: its last packets may cut some.
 const HOLD: i64 = 16384;
-/// How far before a seek's target to land (ms), for the decoder to settle.
 const PREROLL_MS: f64 = 150.0;
 
-/// A song being played as it's decoded: the ring between the thread filling it and the callback.
 pub struct Stream {
-    /// Samples, as bits: being atomic is what lets the callback read without a lock.
     ring: Box<[AtomicU32]>,
-    /// The frames in it are `from..to`.
     from: AtomicI64,
     to: AtomicI64,
-    /// The next frame the callback wants.
     head: AtomicI64,
     frames: AtomicI64,
-    /// How many times the callback found the ring dry.
     pub stalls: AtomicU64,
 }
 
@@ -60,7 +41,6 @@ impl Stream {
         self.frames.load(Ordering::Relaxed).max(0) as usize
     }
 
-    /// The callback is at `at`: where the thread should be working.
     pub fn want(&self, at: i64) {
         self.head.store(at.max(0), Ordering::Relaxed);
     }
@@ -95,51 +75,41 @@ impl Stream {
         self.to.store(to, Ordering::Release);
     }
 
-    /// Starts the ring over at frame `at`.
     fn restart(&self, at: i64) {
         self.to.store(at, Ordering::Release);
         self.from.store(at, Ordering::Release);
     }
 }
 
-/// What's between the decoded song and what's heard.
 enum Change {
     Nothing,
     Stretch,
     Resample,
 }
 
-/// Output frame -> frame of the decoded song.
 type InOf = Box<dyn Fn(f64) -> f64 + Send>;
 
-/// The steps a whole song goes through, on a stretch of it at a time.
 struct Pipeline {
     bytes: Arc<[u8]>,
     ext: Option<String>,
     sample_rate: u32,
     change: Change,
     in_of: InOf,
-    /// Output frames there are.
     out_frames: usize,
     reader: Reader,
-    /// Source samples from source frame `src_base`.
     src: Vec<f32>,
     src_base: i64,
     src_over: bool,
-    /// Frames at the device's rate from `dev_base`, the next being `dev_next`.
     dev: Vec<f32>,
     dev_base: usize,
     dev_next: i64,
     dev_over: bool,
-    /// The coarse copy of them for the stretch, from value `coarse_base`.
     coarse: Vec<[f32; 2]>,
     coarse_base: usize,
     grains: Option<Grains>,
-    /// Output being added up, from frame `out_base`; it's final up to `ready`.
     out: Vec<f32>,
     out_base: usize,
     ready: usize,
-    /// The next output frame to hand over, and the first wanted.
     next: usize,
     finished: bool,
 }
@@ -184,17 +154,14 @@ impl Pipeline {
         })
     }
 
-    /// Source frames per frame at the device's rate, once a packet's said.
     fn ratio(&self) -> f64 {
         self.reader.src_rate as f64 / self.sample_rate as f64
     }
 
-    /// Goes to output frame `at`.
     fn start(&mut self, at: usize) -> Result<(), String> {
         let in_of = &self.in_of;
         let (first_grain, want) = match self.change {
             Change::Stretch => {
-                // Two grains early, to warm up on; from the top they're the whole song's.
                 let hop = Grains::new(self.sample_rate, 0).hop_out;
                 let grains = Grains::new(self.sample_rate, (at / hop).saturating_sub(2));
                 let back = grains.search * 3 + grains.win;
@@ -220,7 +187,6 @@ impl Pipeline {
         Ok(())
     }
 
-    /// Reads the file from just before device frame `want`, so that frame can be worked out.
     fn seek_source(&mut self, want: usize) -> Result<(), String> {
         let sr = self.sample_rate as f64;
         let mut back = PREROLL_MS;
@@ -233,7 +199,6 @@ impl Pipeline {
                 self.reader.seek(ms)?;
             }
             self.src.clear();
-            // Till something's come out of it, and it's known where that sits.
             while self.src.is_empty() {
                 let src = &mut self.src;
                 let more = self.reader.next(&mut |l, r| {
@@ -248,19 +213,16 @@ impl Pipeline {
                 return Err("nothing to play there".into());
             }
             self.src_base = self.reader.src_start.unwrap_or(0);
-            // The first frame on the device's grid that's in what came, as a whole decode has it.
             let ratio = self.ratio();
             let first = (self.src_base as f64 / ratio).ceil() as i64;
             if first <= want as i64 || ms <= 0.0 {
                 self.dev_next = first.max(want as i64);
                 return Ok(());
             }
-            // It landed past where it was asked to: further back.
             back = back * 4.0 + 500.0;
         }
     }
 
-    /// Reads a packet in. False once the file's over.
     fn read_source(&mut self) -> Result<bool, String> {
         if self.src_over {
             return Ok(false);
@@ -278,7 +240,6 @@ impl Pipeline {
         Ok(more)
     }
 
-    /// Works out frames at the device's rate up to frame `end`, if the song goes that far.
     fn fill_dev(&mut self, end: usize) -> Result<(), String> {
         let dec = crate::audio::DEC;
         while self.dev_base + self.dev.len() / 2 < end && !self.dev_over {
@@ -290,7 +251,6 @@ impl Pipeline {
                 self.read_source()?;
                 continue;
             }
-            // As a whole decode has it: the song ends with its last whole frame.
             if self.src_over && pos >= src_end as f64 {
                 self.dev_over = true;
                 break;
@@ -304,14 +264,12 @@ impl Pipeline {
                 self.dev.push(v);
             }
             self.dev_next += 1;
-            // What's been read past can go, in lumps.
             let behind = i - 2 - self.src_base;
             if behind > 1 << 16 {
                 self.src.drain(..behind as usize * 2);
                 self.src_base += behind;
             }
         }
-        // The coarse copy keeps up, a group at a time (the last may be short).
         let have = self.dev.len() / 2;
         let from_group = self.coarse_base + self.coarse.len();
         let mut group = from_group * dec - self.dev_base;
@@ -324,7 +282,6 @@ impl Pipeline {
         Ok(())
     }
 
-    /// Drops what the music has gone past, keeping frames from `keep` on.
     fn trim_dev(&mut self, keep: usize) {
         let dec = crate::audio::DEC;
         let keep = keep / dec * dec;
@@ -337,7 +294,6 @@ impl Pipeline {
         }
     }
 
-    /// One more grain. False: the song's over.
     fn stretch_grain(&mut self) -> Result<bool, String> {
         let Some(g) = &self.grains else {
             return Ok(false);
@@ -383,7 +339,6 @@ impl Pipeline {
         Ok(more)
     }
 
-    /// The next frames of the song into `to`, up to `max`. None more: the song's over.
     fn produce(&mut self, max: usize, to: &mut Vec<f32>) -> Result<(), String> {
         to.clear();
         match self.change {
@@ -449,7 +404,6 @@ fn fill_frames(ahead: i64, unread: i64) -> usize {
     (ahead.min(RING as i64) - unread).clamp(0, BLOCK as i64) as usize
 }
 
-/// Keeps the ring filled ahead of the music, until the song's let go of.
 fn run(stream: Weak<Stream>, mut pipeline: Pipeline, sample_rate: u32) {
     let ahead = (AHEAD_SECS * sample_rate as f64) as i64;
     let mut block = Vec::with_capacity(BLOCK * 2);
@@ -495,13 +449,11 @@ fn run(stream: Weak<Stream>, mut pipeline: Pipeline, sample_rate: u32) {
             Ok(()) => {
                 s.write(&block);
                 if pipeline.finished {
-                    // Now it's known just where the song ends.
                     s.frames
                         .store(s.to.load(Ordering::Relaxed), Ordering::Relaxed);
                 }
             }
             Err(e) => {
-                // As where it can't start: the song ends here until it's started over.
                 eprintln!("stream: {e}");
                 s.frames.store(to, Ordering::Relaxed);
                 pipeline.finished = true;
@@ -510,7 +462,6 @@ fn run(stream: Weak<Stream>, mut pipeline: Pipeline, sample_rate: u32) {
     }
 }
 
-/// How `speed` and `keep_pitch` change the song.
 fn change_for(speed: Speed, keep_pitch: bool, sample_rate: u32) -> (Change, InOf) {
     let sr = sample_rate as f64;
     if speed.is_constant() {
@@ -533,7 +484,6 @@ fn change_for(speed: Speed, keep_pitch: bool, sample_rate: u32) -> (Change, InOf
     )
 }
 
-/// `bytes` (an audio file) as a track played as it's decoded, `len_ms` long.
 fn stream_of(
     bytes: Arc<[u8]>,
     ext: Option<String>,
@@ -608,7 +558,6 @@ mod tests {
         assert_eq!(fill_frames(ahead, RING as i64 - 1), 1);
     }
 
-    /// A WAV of `secs` seconds at `rate`: a tone with clicks on it, not the same twice.
     fn wav(secs: f64, rate: u32) -> Arc<[u8]> {
         let frames = (secs * rate as f64) as usize;
         let mut out = Vec::with_capacity(44 + frames * 4);
@@ -636,7 +585,6 @@ mod tests {
         out.into()
     }
 
-    /// `open` on a real file of `secs` seconds, big enough to be considered.
     fn opened(secs: f64) -> Option<Arc<Track>> {
         let path =
             std::env::temp_dir().join(format!("taiko-stream-{}-{secs}.wav", std::process::id()));
@@ -653,7 +601,6 @@ mod tests {
         let stream = track.stream.as_ref().unwrap();
         assert_eq!(stream.ring.len(), RING * 2);
 
-        // Nothing else keeps it alive: the thread goes when the song does.
         let gone = Arc::downgrade(stream);
         drop(track);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -685,7 +632,6 @@ mod tests {
         Pipeline::new(bytes.clone(), Some("wav".into()), sr, change, in_of, frames).unwrap()
     }
 
-    /// All of the song from output frame `from`.
     fn streamed(p: &mut Pipeline, from: usize) -> Vec<f32> {
         p.start(from).unwrap();
         let (mut all, mut block) = (Vec::new(), Vec::new());
@@ -756,7 +702,6 @@ mod tests {
             let at = 150_000usize;
             let got = streamed(&mut p, at);
             let len = 60_000;
-            // The lag (frames) at which it matches the whole song best.
             let (mut best, mut best_v) = (0i64, f64::MIN);
             for lag in -480i64..=480 {
                 let v: f64 = (2000..len)
@@ -790,8 +735,6 @@ mod tests {
         assert_eq!(out[..2], [5.0, 6.0]);
     }
 
-    /// Plays `s` the way the audio callback does from frame `at` until frame `until`, the song's
-    /// end or `secs` have passed; returns the frame it got to.
     fn listen(s: &Stream, mut at: i64, until: i64, secs: f64) -> i64 {
         let deadline = Instant::now() + Duration::from_secs_f64(secs);
         let mut out = vec![0.0f32; 1024];
@@ -812,11 +755,6 @@ mod tests {
 
     #[test]
     fn a_song_that_played_to_its_end_plays_again_from_where_it_loops() {
-        // The song select preview: the music plays out and the callback's position runs on past
-        // the end, silent, until the preview sees it and sends it back to the preview point. With
-        // the window out of sight the preview doesn't look for a while, and the position gets
-        // seconds past the end. The thread, asked to start out there, failed to seek, quit, and
-        // the song went silent for good, held at the preview point.
         let sr = 48000;
         let bytes = wav(12.0, sr);
         let source = Box::new(std::io::Cursor::new(bytes.clone()));
@@ -840,7 +778,6 @@ mod tests {
         );
         assert_eq!(s.frames() as i64, end, "the end is known");
 
-        // Past the end for a few callbacks.
         for past in [256, 512, 4096, 48000, 240000] {
             s.want(end + past);
             std::thread::sleep(Duration::from_millis(20));

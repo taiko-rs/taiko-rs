@@ -1,24 +1,12 @@
-//! Collections: named lists of maps, kept in `taiko.db` (`store`). Each is the player's own or a
-//! mirror of one in osu!'s `collection.db`, brought in again whenever that file changes (osu!
-//! owns those: a change made in osu! shows up here).
-//!
-//! A collection holds maps by the `.osu`'s MD5, as osu! does, plus what finds a map again when
-//! the library changes: the folder and file it was in, its beatmap ID, and its set ID with the
-//! difficulty's name. A map that isn't in the library (deleted, or not downloaded here) stays in
-//! the collection.
-
 use std::collections::{HashMap, HashSet};
 
 use crate::library::Entry;
 use crate::osudb::OsuDb;
 use crate::store::Store;
 
-/// Where a collection comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// Made in taiko.rs.
     Local,
-    /// osu!'s `collection.db`.
     Osu,
 }
 
@@ -39,14 +27,12 @@ impl Source {
     }
 }
 
-/// A map in a collection.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MapRef {
     /// The `.osu`'s MD5, lowercase hex.
     pub md5: String,
     pub beatmap_id: Option<u32>,
     pub set_id: Option<u32>,
-    /// [Version]: the difficulty's name.
     pub version: String,
     /// The map's folder's name (not the whole path) and its `.osu` file's name.
     pub folder: String,
@@ -60,11 +46,8 @@ pub struct Collection {
     pub maps: Vec<MapRef>,
 }
 
-/// The meta key keeping which `collection.db` the osu! collections were last brought in from.
 pub const OSU_STAMP: &str = "osu_collections_from";
 
-/// osu!'s collections as `collection.db` lists them, each map filled in from `osu!.db` where it
-/// knows the MD5.
 pub fn from_osu(db: &OsuDb) -> Vec<Collection> {
     db.collections
         .iter()
@@ -95,10 +78,6 @@ pub fn from_osu(db: &OsuDb) -> Vec<Collection> {
         .collect()
 }
 
-/// Brings osu!'s collections into `store` in place of the ones brought in before, unless
-/// they're from the same `collection.db` as last time and it hasn't changed. Without a
-/// `collection.db` the last ones are kept (osu! may be on a drive that isn't there now).
-/// Whether they were brought in.
 pub fn mirror_osu(store: &mut Store, db: &OsuDb, now: u64) -> Result<bool, String> {
     let Some(stamp) = &db.collections_stamp else {
         return Ok(false);
@@ -114,7 +93,6 @@ pub fn mirror_osu(store: &mut Store, db: &OsuDb, now: u64) -> Result<bool, Strin
     Ok(true)
 }
 
-/// Where each collection's maps are in `library` (indices), and how many of them aren't there.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Found {
     pub entries: HashSet<usize>,
@@ -125,8 +103,6 @@ fn lower(s: &str) -> String {
     s.trim().to_lowercase()
 }
 
-/// Finds maps in the library: by the folder and file they were in, else their beatmap ID, else
-/// their set ID and difficulty name (so a map that was moved or updated is still found).
 pub struct Finder {
     by_file: HashMap<(String, String), usize>,
     by_id: HashMap<u32, usize>,
@@ -162,13 +138,10 @@ impl Finder {
         f
     }
 
-    /// Where map `m` is in the library, if it's there.
     pub fn at(&self, m: &MapRef) -> Option<usize> {
         self.found(m).map(|(i, _)| i)
     }
 
-    /// Where map `m` is in the library, and whether that's the folder and file it was in (else
-    /// it was moved or updated, and found by its IDs).
     pub fn found(&self, m: &MapRef) -> Option<(usize, bool)> {
         let by_file = (!m.file.is_empty())
             .then(|| self.by_file.get(&(lower(&m.folder), lower(&m.file))))
@@ -186,14 +159,12 @@ impl Finder {
     }
 }
 
-/// Finds each collection's maps in `library` (see `Finder`).
 #[cfg(test)]
 pub fn find(collections: &[Collection], library: &[Entry]) -> Vec<Found> {
     let finder = Finder::new(library);
     find_with(collections, &finder)
 }
 
-/// Finds each collection's maps using an already-built `Finder`.
 pub fn find_with(collections: &[Collection], finder: &Finder) -> Vec<Found> {
     collections
         .iter()
@@ -237,9 +208,6 @@ impl MapRef {
     }
 }
 
-/// Points collection `c`'s maps that were moved or updated at where they are now (their new
-/// folder, file and MD5), so they're found by their file again and the MD5 is the map's now.
-/// Whether any changed.
 pub fn repoint(c: &mut Collection, finder: &Finder, library: &[Entry]) -> bool {
     let mut changed = false;
     for m in &mut c.maps {
@@ -250,7 +218,6 @@ pub fn repoint(c: &mut Collection, finder: &Finder, library: &[Entry]) -> bool {
             changed = true;
         }
     }
-    // Two old versions of a map now the same one: kept once.
     if changed {
         let mut seen = HashSet::new();
         c.maps.retain(|m| seen.insert(m.md5.clone()));
@@ -258,8 +225,6 @@ pub fn repoint(c: &mut Collection, finder: &Finder, library: &[Entry]) -> bool {
     changed
 }
 
-/// The sets of collection `c`'s maps that aren't in the library: (set ID, the folder they were
-/// in), once each.
 pub fn missing_sets(c: &Collection, finder: &Finder) -> Vec<(u32, String)> {
     let mut seen = HashSet::new();
     c.maps
@@ -273,15 +238,12 @@ pub fn missing_sets(c: &Collection, finder: &Finder) -> Vec<(u32, String)> {
 /// The longest name a collection can have, in characters.
 pub const MAX_NAME: usize = 60;
 
-/// Why a name wasn't taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BadName {
     Empty,
-    /// One of the player's own is called that already (case aside).
     Taken,
 }
 
-/// How many of `all` are the player's own (they come first).
 pub fn own_len(all: &[Collection]) -> usize {
     all.iter().take_while(|c| c.source == Source::Local).count()
 }
@@ -291,7 +253,6 @@ pub fn own_len(all: &[Collection]) -> usize {
 pub struct Own<'a>(pub &'a mut Vec<Collection>);
 
 impl Own<'_> {
-    /// How many of the player's own there are (they're `0..len`).
     pub fn len(&self) -> usize {
         own_len(self.0)
     }
@@ -311,7 +272,6 @@ impl Own<'_> {
         Ok(name)
     }
 
-    /// A new collection of the player's own holding `maps`, after the others; where it is.
     pub fn add(&mut self, name: &str, maps: Vec<MapRef>) -> Result<usize, BadName> {
         let name = self.check(name, None)?;
         let at = self.len();
@@ -340,7 +300,6 @@ impl Own<'_> {
         }
     }
 
-    /// Moves collection `k` one place up (or down) among the player's own; where it is now.
     pub fn shift(&mut self, k: usize, up: bool) -> usize {
         let to = if up {
             k.checked_sub(1)
@@ -356,8 +315,6 @@ impl Own<'_> {
         }
     }
 
-    /// osu!'s collection `k` copied into the player's own (named like it, with a number after
-    /// it if they have one of that name already); where the copy is.
     pub fn copy(&mut self, k: usize) -> Option<usize> {
         let c = self.0.get(k).filter(|c| c.source == Source::Osu)?.clone();
         let base = c.name.trim();
@@ -373,8 +330,6 @@ impl Own<'_> {
         self.add(&name, c.maps).ok()
     }
 
-    /// Puts `maps` (library indices, each with how it's kept) in collection `k`, or takes them
-    /// out if they're all in it already; whether they went in.
     pub fn toggle(&mut self, k: usize, maps: &[(usize, MapRef)], finder: &Finder) -> bool {
         if k >= self.len() {
             return false;
@@ -397,11 +352,8 @@ impl Own<'_> {
     }
 }
 
-/// The `collection.db` version written when there's none to keep (osu! stable's of 2025-01-08,
-/// which reads the same format).
 const NEW_DB_VERSION: i32 = 20250108;
 
-/// What exporting did: how many collections went in new, and how many of osu!'s gained maps.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Exported {
     pub added: usize,
@@ -544,7 +496,6 @@ mod tests {
             },
         ];
 
-        // Copy ASCII >=60-char osu! collection three times: first takes 60 chars, next fit " 2", " 3".
         let first = Own(&mut all).copy(0).unwrap();
         assert_eq!(all[first].name.chars().count(), MAX_NAME);
         let osu_ascii = all.iter().position(|c| c.source == Source::Osu).unwrap();
@@ -556,7 +507,6 @@ mod tests {
         assert!(all[third].name.ends_with(" 3"));
         assert!(all[third].name.chars().count() <= MAX_NAME);
 
-        // Multi-byte UTF-8 60-char name copied twice stays on valid char boundaries and terminates.
         let osu_utf8 = all
             .iter()
             .position(|c| c.source == Source::Osu && c.name.starts_with('曲'))

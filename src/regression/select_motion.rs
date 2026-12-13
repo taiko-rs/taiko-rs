@@ -1,11 +1,7 @@
-//! Song select's motion in the main menu's look: how the details come in on a song change, what
-//! stands in for what's still being read, and that a quick run of changes doesn't queue up.
-
 use super::harness::{self, *};
 use super::maps;
 use crate::*;
 
-/// Song select in the main menu's look with the interface's animations on, several sets.
 fn animated(tag: &str) -> (State, Songs, Instant) {
     let charts: Vec<maps::Chart> = (0..6)
         .map(|i| maps::Chart {
@@ -26,7 +22,6 @@ fn animated(tag: &str) -> (State, Songs, Instant) {
     (s, songs, now)
 }
 
-/// The screen once its fades have settled.
 fn settled(s: &mut State, now: &mut Instant) -> Canvas {
     frame(s, *now);
     s.scene_since = *now - Duration::from_secs(5);
@@ -41,7 +36,6 @@ fn title(s: &State) -> String {
     s.library[i].meta.title.clone()
 }
 
-/// Where the text `t` is drawn on the details' side (left of its first letter) and how opaque.
 fn text_on_panel(c: &Canvas, s: &State, t: &str) -> Option<(f32, f32)> {
     let lw = s.select.list_w(c.width);
     c.texts.iter().find_map(|(r, text)| {
@@ -61,7 +55,6 @@ fn a_song_picked_on_its_own_comes_in_a_part_at_a_time() {
     let c = settled(&mut s, &mut now);
     let (rest_x, _) = text_on_panel(&c, &s, &title(&s)).expect("the title");
     press(&mut s, KeyCode::ArrowRight, now);
-    // The frame that takes the new song starts its entrance; one later it's on its way.
     step(&mut s, &mut now, 16);
     let c = step(&mut s, &mut now, 16);
     let name = title(&s);
@@ -71,7 +64,6 @@ fn a_song_picked_on_its_own_comes_in_a_part_at_a_time() {
         x > rest_x + 0.5,
         "from the right of its place: {x} vs {rest_x}"
     );
-    // The tiles come after the title.
     let (_, od) = text_on_panel(&c, &s, "OD").expect("the OD tile");
     assert!(od < a, "the tiles later than the title: {od} vs {a}");
     let c = step(&mut s, &mut now, 600);
@@ -122,7 +114,6 @@ fn details_on_their_way_show_skeletons_not_dots() {
         })
         .count();
     assert!(blocks >= 6, "skeletons where the values go: {blocks}");
-    // Once the map is read they make way for the values.
     let c = settled(&mut s, &mut now);
     let (_, a) = text_on_panel(&c, &s, "BPM").expect("the BPM tile");
     assert_eq!(a, 1.0);

@@ -1,7 +1,3 @@
-//! Song select's lens (`ui::lens`): the source tabs over the list and each source's own sort,
-//! order, headings and filters; the sort and filter panel's keys; the config keeping it all. On a
-//! made-up library of osu!'s maps, taiko.rs's own and TJA charts.
-
 use super::snapshot::assert_snapshot;
 use crate::beatmap::Meta;
 use crate::library::Entry;
@@ -13,8 +9,6 @@ use winit::keyboard::KeyCode;
 
 const OWN_ROOT: &str = "/regress-lens-own";
 
-/// (path, artist, title, version, TJA level, date added). TJA charts are entries at their file's
-/// path and course (`song.tja#oni`).
 type Map = (
     &'static str,
     &'static str,
@@ -142,7 +136,6 @@ fn select(library: &[Entry]) -> Select {
     s
 }
 
-/// The list as headings and songs, each song as its difficulties.
 fn list(out: &mut String, s: &Select, library: &[Entry]) {
     let _ = writeln!(out, "  [{}: {}]", s.shown_source().label(), s.lens().text());
     let songs = s.songs();
@@ -203,14 +196,12 @@ fn each_source_has_its_tab_and_its_own_lens() {
     assert_eq!(s.sort, SortMode::Difficulty);
     assert_snapshot("lens-sources", &out);
 
-    // Ctrl and a digit: the tabs in order, all first; none past the last.
     assert!(s.source_key(0, &lib));
     assert_eq!(s.shown_source(), Source::All);
     assert!(s.source_key(3, &lib));
     assert_eq!(s.shown_source(), Source::Own);
     assert!(!s.source_key(4, &lib), "four tabs only");
 
-    // One source only: no tabs, and all of it listed whatever was picked.
     let osu: Vec<Entry> = library()
         .into_iter()
         .filter(|e| Source::of(e) == Source::Osu)
@@ -240,7 +231,6 @@ fn the_config_keeps_the_source_and_each_lens() {
     assert_eq!(cfg.song_order, "added");
     assert_eq!(cfg.song_source, "own");
     assert_eq!(cfg.lens_tja, "folder stars desc headings");
-    // osu!'s tab keeps the lens all sources had when the game started: each tab is its own.
     assert_eq!(cfg.lens_osu, "artist sort asc flat");
     assert_eq!(cfg.lens_own, "", "as it starts");
     let cfg = crate::config::Config::parse_text(&cfg.to_text());
@@ -251,7 +241,6 @@ fn the_config_keeps_the_source_and_each_lens() {
     for source in Source::ALL {
         assert_eq!(back.lens_of(source), s.lens_of(source), "{source:?}");
     }
-    // A lens the config can't read: the one the source starts with.
     assert_eq!(Lens::parse("folder sideways asc headings"), None);
     assert_eq!(
         Lens::parse("recently_played bpm desc flat").map(|l| l.sort),
@@ -286,7 +275,6 @@ fn the_lens_filters_and_orders_the_list() {
     s.set_source(Source::Tja, &lib);
     s.toggle_lens(&lib);
     let _ = writeln!(out, "TJA star bars: {:?}", s.facets.stars);
-    // A bar, then a higher one: from the first to the second.
     s.lens_pick(LensItem::Star(7), &lib);
     s.lens_pick(LensItem::Star(9), &lib);
     let _ = writeln!(out, "stars 8 to 10+ ({:?}):", s.tabs.filters.tokens());
@@ -294,7 +282,6 @@ fn the_lens_filters_and_orders_the_list() {
     s.lens_pick(LensItem::Course(3), &lib);
     let _ = writeln!(out, "and Oni only:");
     list(&mut out, &s, &lib);
-    // The only bar on, clicked again: any stars.
     s.lens_pick(LensItem::Star(7), &lib);
     s.lens_pick(LensItem::Star(7), &lib);
     assert_eq!(s.tabs.filters.stars, None);
@@ -312,7 +299,6 @@ fn the_lens_filters_and_orders_the_list() {
     let _ = writeln!(out, "reset:");
     list(&mut out, &s, &lib);
 
-    // osu!'s status and plays.
     s.set_source(Source::All, &lib);
     let path = |title: &str| {
         lib.iter()
@@ -335,12 +321,10 @@ fn the_lens_filters_and_orders_the_list() {
     list(&mut out, &s, &lib);
     let tokens: Vec<String> = s.tabs.filters.tokens().into_iter().map(|t| t.1).collect();
     let _ = writeln!(out, "tokens: {tokens:?}");
-    // Taking a token off takes its filter off.
     s.tabs.filters.clear(crate::ui::Token::Status);
     s.refilter(&lib);
     let _ = writeln!(out, "status token off:");
     list(&mut out, &s, &lib);
-    // Lengths aren't known without the background analysis: nothing passes a length filter.
     s.tabs.filters = Default::default();
     s.lens_pick(LensItem::Length(1), &lib);
     assert!(s.song_groups().is_empty(), "lengths not worked out yet");
@@ -356,26 +340,21 @@ fn the_panel_keys_move_pick_and_close() {
     let ui = s.lens_ui.expect("open");
     assert_eq!(ui.at.0, 0, "on the sort column");
     assert_eq!(SortMode::ALL[ui.at.1], s.sort, "on the sort the list has");
-    // Down to the next sort, Enter picks it.
     s.lens_key(KeyCode::ArrowDown, &lib);
     assert!(s.lens_key(KeyCode::Enter, &lib), "a pick changes the lens");
     assert_eq!(s.sort, SortMode::Title);
-    // Right: the order column, at about the same height.
     s.lens_key(KeyCode::ArrowRight, &lib);
     s.lens_key(KeyCode::Space, &lib);
     assert_eq!(s.tabs.order, Order::Title);
-    // Right again: the star bars, then along them.
     s.lens_key(KeyCode::ArrowRight, &lib);
     s.lens_key(KeyCode::ArrowUp, &lib);
     s.lens_key(KeyCode::ArrowUp, &lib);
     s.lens_key(KeyCode::ArrowRight, &lib);
     s.lens_key(KeyCode::Enter, &lib);
     assert_eq!(s.tabs.filters.stars, Some((1, 1)), "the second bar");
-    // Esc closes, the lens staying as picked.
     assert!(!s.lens_key(KeyCode::Escape, &lib));
     assert!(s.lens_ui.is_none());
     assert_eq!(s.tabs.filters.stars, Some((1, 1)));
-    // Opening again, then the toggle: closed.
     s.toggle_lens(&lib);
     s.toggle_lens(&lib);
     assert!(s.lens_ui.is_none());
@@ -430,20 +409,17 @@ fn the_filters_stay_across_tabs_and_count_what_they_leave() {
     s.toggle_lens(&lib);
     state(&mut out, &s, "all sources, nothing on");
     list(&mut out, &s, &lib);
-    // Not played yet: on in every tab, the tabs' counts with it.
     s.lens_pick(LensItem::Unplayed, &lib);
     state(&mut out, &s, "not played yet");
     s.set_source(Source::Tja, &lib);
     state(&mut out, &s, "TJA, still not played yet");
     list(&mut out, &s, &lib);
-    // A course: only among TJA charts.
     s.lens_pick(LensItem::Course(3), &lib);
     state(&mut out, &s, "TJA, and Oni");
     list(&mut out, &s, &lib);
     s.set_source(Source::Osu, &lib);
     state(&mut out, &s, "osu!: the course filter left for TJA");
     list(&mut out, &s, &lib);
-    // A status: never among TJA charts.
     s.lens_pick(LensItem::Status(0), &lib);
     state(&mut out, &s, "osu!, and ranked");
     list(&mut out, &s, &lib);
@@ -460,7 +436,6 @@ fn the_filters_stay_across_tabs_and_count_what_they_leave() {
     );
     assert_snapshot("lens-filters-across-tabs", &out);
 
-    // The status choices are the statuses the tab's maps have, and any picked.
     s.tabs.filters = Default::default();
     s.set_source(Source::Own, &lib);
     let statuses: Vec<String> = s.lens_grid()[2]
@@ -505,7 +480,6 @@ fn the_shown_source_tab_has_a_bar_of_the_accent_and_no_brackets_or_colour_square
         "under the shown tab"
     );
     assert!(by > shown[1] + shown[3] / 2.0, "along its bottom");
-    // No outline in the selector's colour (the list's brackets), no small square per source.
     let selector = crate::render::rgba(crate::style::selector_colour(), 1.0);
     assert!(
         c.shapes

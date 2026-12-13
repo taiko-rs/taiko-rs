@@ -1,13 +1,7 @@
-//! Hotkeys: every shortcut can be moved to another key (Ctrl, Shift and Alt included) or taken
-//! away. The game's handlers know each hotkey by its default key; `State::key` turns a key the
-//! player bound into that (`Bindings::resolve`), and a default key that was moved or removed
-//! does nothing where its hotkey works.
-
 use winit::keyboard::KeyCode;
 
 use crate::config::{key_name, parse_key};
 
-/// A key with the modifiers held for it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Chord {
     pub key: KeyCode,
@@ -68,7 +62,6 @@ impl Chord {
         self.ctrl || self.shift || self.alt || self.super_key
     }
 
-    /// "Ctrl+Shift+F3".
     pub fn name(self) -> String {
         let mut s = String::new();
         for (on, m) in [
@@ -109,8 +102,6 @@ impl Chord {
         Some(c)
     }
 
-    /// Whether pressing `pressed` sets it off. With `shift_free` Shift may be held or not (the
-    /// hotkey uses it to go the other way, or further), unless the chord itself needs it.
     fn fits(self, pressed: Chord, shift_free: bool) -> bool {
         self.key == pressed.key
             && self.ctrl == pressed.ctrl
@@ -120,16 +111,12 @@ impl Chord {
     }
 }
 
-/// Where a hotkey works.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Place {
-    /// Song select.
     Select,
-    /// A song being played (not paused).
     Play,
     Paused,
     Results,
-    /// Anything else (the hotkeys that work anywhere still do).
     Other,
 }
 
@@ -160,9 +147,7 @@ pub enum Hotkey {
     Download,
     Sort,
     Collections,
-    /// Song select: put the selected difficulty in a collection.
     Collect,
-    /// Song select: look at the songs folders again for new and changed maps.
     RefreshSongs,
     Pause,
     SkipIntro,
@@ -264,8 +249,6 @@ impl Hotkey {
             Hotkey::Sort => const { &[Chord::ctrl(KeyS)] },
             Hotkey::Collections => const { &[Chord::ctrl(KeyL)] },
             Hotkey::Collect => const { &[Chord::ctrl(KeyK)] },
-            // No key unless the player gives it one (F5 is a preset key, Ctrl+R restarts a song):
-            // the handlers know it by a key no keyboard sends by accident.
             Hotkey::RefreshSongs => const { &[Chord::plain(F13)] },
             Hotkey::Pause => const { &[Chord::plain(Escape)] },
             Hotkey::SkipIntro => const { &[Chord::plain(Space)] },
@@ -291,8 +274,6 @@ impl Hotkey {
         (!matches!(self, Hotkey::ApplyOffset | Hotkey::RefreshSongs)).then(|| self.default())
     }
 
-    /// Shift held with it does more of it, or the other way (Shift+F2 goes back, Shift + - / +
-    /// moves 5 ms): it stays a modifier wherever the hotkey is bound.
     fn shift_free(self) -> bool {
         matches!(
             self,
@@ -331,7 +312,6 @@ impl Hotkey {
         }
     }
 
-    /// For the settings list.
     pub fn label(self) -> &'static str {
         match self {
             Hotkey::ScrollSlower => tr!(
@@ -473,7 +453,6 @@ impl Hotkey {
         }
     }
 
-    /// For the config: `hotkey.<name> = <chord>`.
     pub fn key(self) -> &'static str {
         match self {
             Hotkey::ScrollSlower => "scroll_slower",
@@ -519,20 +498,15 @@ impl Hotkey {
         Hotkey::ALL.iter().position(|&h| h == self).unwrap_or(0)
     }
 
-    /// Whether `name` is a hotkey of this build (see `Hotkey::key`).
     pub fn known(name: &str) -> bool {
         Hotkey::ALL.iter().any(|h| h.key() == name)
     }
 }
 
-/// What a key press does once the bindings have had their say.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Resolved {
-    /// What it always did.
     Same,
-    /// What this default key of a hotkey does (the player moved the hotkey to the key pressed).
     As(Chord),
-    /// Nothing: the key's hotkey was moved or removed.
     Nothing,
 }
 
@@ -587,7 +561,6 @@ impl Bindings {
         bumped
     }
 
-    /// The player's own keys, for the config (only those that differ from the defaults).
     pub fn config_lines(&self) -> String {
         let mut out = String::from(
             "# hotkeys moved or removed: hotkey.<name> = a key with Ctrl+ / Alt+ / Shift+ before it, or none\n",
@@ -605,7 +578,6 @@ impl Bindings {
         out
     }
 
-    /// One `hotkey.<name> = ...` line of the config.
     pub fn parse_line(&mut self, name: &str, value: &str) {
         let Some(h) = Hotkey::ALL.iter().copied().find(|h| h.key() == name) else {
             return;
@@ -617,7 +589,6 @@ impl Bindings {
         }
     }
 
-    /// What `pressed` does in `place`.
     pub fn resolve(&self, pressed: Chord, place: Place) -> Resolved {
         let here = || {
             Hotkey::ALL
@@ -666,9 +637,6 @@ impl Bindings {
     }
 }
 
-/// Keys the menus run on: Enter starts a song and says yes, Esc and Backspace go back, the arrows
-/// move. A control put on one of them without Ctrl, Alt or Shift took that job away from every
-/// menu: a preset key on Enter made song select's Play change the playfield's size instead.
 pub fn menu_key(chord: Chord) -> bool {
     use KeyCode::*;
     !chord.modified()
@@ -678,12 +646,10 @@ pub fn menu_key(chord: Chord) -> bool {
         )
 }
 
-/// A key setting as the clash check sees it: the keys that set it off and where.
 pub struct Bound<T> {
     pub who: T,
     pub keys: Vec<Chord>,
     pub places: &'static [Place],
-    /// Shift held with its key still sets it off (`Hotkey::shift_free`).
     pub shift_free: bool,
     /// Whether a menu key is wrong for it (not for a drum, which only plays notes), and the menu
     /// keys that are its own all the same (Enter retries on the results, Esc pauses).
@@ -692,7 +658,6 @@ pub struct Bound<T> {
 }
 
 impl<T> Bound<T> {
-    /// A hotkey on `chord`: with its other default keys too when that's its default.
     pub fn hotkey(who: T, h: Hotkey, chord: Option<Chord>) -> Bound<T> {
         let keys = match chord {
             Some(c) if c == h.default() => h.defaults().to_vec(),
@@ -710,12 +675,9 @@ impl<T> Bound<T> {
     }
 }
 
-/// What's wrong with a key setting's key.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Clash<T> {
-    /// Another setting goes off on the same key, somewhere both work.
     With(T),
-    /// It's on a key the menus run on (`menu_key`).
     Menu(Chord),
 }
 
@@ -842,7 +804,6 @@ mod tests {
             b.resolve(press(KeyCode::KeyX, true, false), Place::Select),
             Resolved::As(Chord::plain(KeyCode::F2))
         );
-        // Shift still sends it back.
         assert_eq!(
             b.resolve(press(KeyCode::KeyX, true, true), Place::Select),
             Resolved::As(Chord::shift(KeyCode::F2))
@@ -855,7 +816,6 @@ mod tests {
             b.resolve(press(KeyCode::F2, false, true), Place::Select),
             Resolved::Nothing
         );
-        // Only where the hotkey works.
         assert_eq!(
             b.resolve(press(KeyCode::KeyX, true, false), Place::Play),
             Resolved::Same
@@ -893,7 +853,6 @@ mod tests {
             Some(Hotkey::ScrollSlower)
         );
         assert_eq!(b.get(Hotkey::ScrollSlower), None);
-        // Tab is settings on song select and the offset line in a song: no clash.
         assert_eq!(
             b.set(Hotkey::MapInfo, Some(Chord::plain(KeyCode::Tab))),
             None

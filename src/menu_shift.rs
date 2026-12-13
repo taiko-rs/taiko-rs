@@ -1,21 +1,11 @@
-//! The way between the main menu and song select. The menu's lane doesn't end at the screen's
-//! right edge: it runs on to where song select already stands. Play moves the camera right along
-//! it; on the way the part of the lane that comes into view rises and folds up into song select's
-//! search row, taking on the row's tone and losing its edges so it lands as the row itself; the
-//! song list's cards drop out of that row one after another, and the Play note flies to the Play
-//! button, shedding its disc on the way. Everything goes at once. Back to the menu runs it all the
-//! other way, a little faster, the list going up into the row as one window.
-
 use crate::hit::Canvas;
 use crate::menu::{self, Item};
 use crate::render::{self, rgba};
 use crate::style;
 
-/// How long the way to song select takes (ms), and the way back, of that.
 pub const MS: f32 = crate::style::motion::SCENE_MS;
 pub const BACK: f32 = 0.7;
 
-/// When each part starts and ends, as parts of the whole way (0 to 1).
 const CAM_FROM: f32 = 0.02;
 const CAM_TO: f32 = 0.55;
 const MORPH_FROM: f32 = 0.12;
@@ -23,52 +13,32 @@ const MORPH_TO: f32 = 0.6;
 const DROP_FROM: f32 = 0.38;
 const FLIGHT_FROM: f32 = 0.05;
 const FLIGHT_LEN: f32 = 0.42;
-/// How far off the screen (of its width) a menu coming back can be for Play on it to throw its
-/// note again.
 const FLY_CAM_MAX: f32 = 0.5;
-/// How much later the lane's left end folds up than its right (of the fold): what's under the
-/// menu's notes stays under them until they're gone.
 const STAGGER: f32 = 0.3;
-/// How far the lane sways as it rises (units).
 const WAVE: f32 = 10.0;
-/// How far past the screen's right edge the menu's lane runs, beyond a second screen's width.
 const LANE_PAST: f32 = 340.0;
-/// Points along the lane as it folds.
 const POINTS: usize = 72;
 
-/// A way between the two under way.
 pub struct Shift {
-    /// Towards song select (else back to the menu).
     pub into_songs: bool,
-    /// How far towards song select (0 on the menu, 1 on song select), whichever way it goes.
     t: f32,
-    /// The menu that was left, drawn as the camera leaves it (the way to song select only:
-    /// going back, the menu is the client's own again).
     pub menu: Option<Box<menu::Menu>>,
-    /// The note that was hit, flying to its button (the way to song select only).
     pub flying: Option<Item>,
-    /// Where (`t`) the way was when the note set off: its flight is timed from there.
     flight_from: f32,
 }
 
 impl Shift {
-    /// Off to song select from the menu `left` (hit on `item`), from wherever a way back was.
     pub fn into_songs(left: Option<menu::Menu>, item: Item, from: Option<&Shift>) -> Shift {
         let t = from.map_or(0.0, |s| s.t).max(0.0);
         Shift {
             into_songs: true,
             t,
             menu: left.map(Box::new),
-            // From a menu on the screen, or nearly back on it (Play pressed again as it slides
-            // in), the note flies out whole; one that's halfway back doesn't fly out again.
             flying: (phases(t).cam < FLY_CAM_MAX).then_some(item),
             flight_from: t,
         }
     }
 
-    /// Back to the menu, from wherever a way to song select was. Past the lane's fold (`MORPH_TO`)
-    /// the way in only drops the cards, which the way back doesn't play: it starts there, so the
-    /// camera and the lane move at once, not after a pause with nothing moving.
     pub fn back(from: Option<&Shift>) -> Shift {
         Shift {
             into_songs: false,
@@ -79,7 +49,6 @@ impl Shift {
         }
     }
 
-    /// A frame `dt_ms` on. False once it's over.
     pub fn step(&mut self, dt_ms: f32) -> bool {
         if self.into_songs {
             self.t += dt_ms / MS;
@@ -118,14 +87,12 @@ fn in_out_cubic(t: f32) -> f32 {
     }
 }
 
-/// Past 1 and back, like something dropped that bounces once.
 fn out_back(t: f32) -> f32 {
     const C1: f32 = 1.70158;
     const C3: f32 = C1 + 1.0;
     1.0 + C3 * (t - 1.0).powi(3) + C1 * (t - 1.0).powi(2)
 }
 
-/// Where each part of the way is at `t`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Phases {
     /// The camera: 0 on the menu, 1 on song select.
@@ -147,7 +114,6 @@ pub struct Phases {
 pub fn phases(t: f32) -> Phases {
     let t = clamp01(t);
     let fold = clamp01((t - MORPH_FROM) / (MORPH_TO - MORPH_FROM));
-    // The lane's left end is the last to land.
     let last = in_out_cubic(clamp01((fold - STAGGER) / (1.0 - STAGGER)));
     let drop = clamp01((t - DROP_FROM) / (1.0 - DROP_FROM));
     Phases {
@@ -160,21 +126,13 @@ pub fn phases(t: f32) -> Phases {
     }
 }
 
-/// How long the list takes to drop in (ms), and each card's own drop in it, the next card
-/// starting CARD_STAGGER_MS after the one above it (no later than the `CARD_STAGGER_MAX`th, so
-/// the last cards are in place by the end).
 const CASCADE_MS: f32 = (1.0 - DROP_FROM) * MS;
 const CARD_DROP_MS: f32 = 240.0;
 const CARD_STAGGER_MS: f32 = 30.0;
 const CARD_STAGGER_MAX: usize = 10;
-/// How far above its place a card starts (units), under the search row.
 const CARD_FALL: f32 = 16.0;
-/// Of a card's drop, how much it takes to come fully on.
 const CARD_FADE: f32 = 0.35;
 
-/// The `k`th card from the top of the list (as drawn), `cascade` of the way the list has come in
-/// (`Phases::cascade`): how far it is off its place (units, down; above it as it falls, a little
-/// below as it bounces) and how opaque it is.
 pub fn card_drop(cascade: f32, k: usize) -> (f32, f32) {
     let ms = clamp01(cascade) * CASCADE_MS - k.min(CARD_STAGGER_MAX) as f32 * CARD_STAGGER_MS;
     let f = clamp01(ms / CARD_DROP_MS);
@@ -184,16 +142,12 @@ pub fn card_drop(cascade: f32, k: usize) -> (f32, f32) {
     ((out_back(f) - 1.0) * CARD_FALL, clamp01(f / CARD_FADE))
 }
 
-/// How opaque the folded lane is as the search row comes on over it (`landed`, 0 to 1): the two
-/// are the same tone, so the lane gives way exactly as much as the row covers, the pair going
-/// from the lane's solid fill to the row's own see-through one with no step.
 pub fn lane_alpha(landed: f32) -> f32 {
     let l = clamp01(landed);
     let row = style::SURFACE_1_ALPHA;
     ((1.0 - l) / (1.0 - row * l)).clamp(0.0, 1.0)
 }
 
-/// A point of the lane: its middle, its height, and how far it has folded (0 to 1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LanePoint {
     pub x: f32,
@@ -218,7 +172,6 @@ pub fn lane(t: f32, width: f32, row: [f32; 4]) -> Vec<LanePoint> {
             let v = clamp01((u - on_menu) / (1.0 - on_menu));
             let p = in_out_cubic(clamp01((ph.fold - STAGGER * (1.0 - v)) / (1.0 - STAGGER)));
             let (ax, bx) = (x0 + u * len - ph.cam * width, row[0] + v * row[2]);
-            // A wave runs along it as it moves over, as in the prototype.
             let sway = (std::f32::consts::PI * p).sin()
                 * WAVE
                 * (std::f32::consts::TAU * (1.3 * v - 0.7 * ph.fold)).sin();
@@ -232,11 +185,8 @@ pub fn lane(t: f32, width: f32, row: [f32; 4]) -> Vec<LanePoint> {
         .collect()
 }
 
-/// The kiai's gold, as the menu lights its panel.
 const KIAI_GOLD: u32 = 0xFFD34D;
 
-/// The lane's fill and edge where it has folded `p` of the way into the search row: the menu
-/// panel's fill turning into the row's tone, the edges going out, so it lands as the row.
 fn lane_colours(p: f32, alpha: f32) -> ([f32; 4], [f32; 4]) {
     let p = clamp01(p);
     let (from, to) = (rgba(style::PANEL, 1.0), rgba(style::SURFACE_1, 1.0));
@@ -248,13 +198,6 @@ fn lane_colours(p: f32, alpha: f32) -> ([f32; 4], [f32; 4]) {
     (fill, rgba(style::PANEL_EDGE, alpha * (1.0 - p)))
 }
 
-/// The lane as a ribbon through `points`, as the prototype draws it: across it at each point is
-/// the way between its neighbours turned a quarter, so it bends smoothly and comes to a point
-/// where it folds back on itself; the panel's fill, an edge along both sides with a faint second
-/// line just inside each, its left end closed and its right end closing as it lands. Where it has
-/// folded into the search row it has the row's tone and no edges (`lane_colours`). `kiai`: how
-/// gold its edges and fill are (0 to 1 each, as `menu::Menu::kiai_glow`), the menu's kiai carried
-/// along with it.
 pub fn draw_lane(c: &mut Canvas, points: &[LanePoint], alpha: f32, kiai: (f32, f32)) {
     if alpha <= 0.0 || points.len() < 2 {
         return;
@@ -267,25 +210,18 @@ pub fn draw_lane(c: &mut Canvas, points: &[LanePoint], alpha: f32, kiai: (f32, f
     }
 }
 
-/// How far the ribbon's outer side may run on between two of its pieces (units): where it turns,
-/// a stretch is cut into as many pieces as keep the gaps on the outside of the turn this small.
 const RIBBON_STEP: f32 = 1.0;
 
-/// `colours`: the fill and the edge where the lane has folded `p` of the way. `over`: laid over
-/// the lane, see-through, so its pieces mustn't overdraw where it's straight, or the seams would
-/// show brighter (as nor must the lane's own where it's see-through, landing).
 type Colours<'a> = &'a dyn Fn(f32) -> ([f32; 4], [f32; 4]);
 
 fn band(c: &mut Canvas, points: &[LanePoint], colours: Colours, over: bool) {
     let n = points.len();
-    // The way along the lane at each point (an angle), from its neighbours.
     let along: Vec<f32> = (0..n)
         .map(|i| {
             let (a, b) = (points[i.saturating_sub(1)], points[(i + 1).min(n - 1)]);
             (b.y - a.y).atan2(b.x - a.x)
         })
         .collect();
-    // A line from `a` to `b`, `w` thick.
     let line = |c: &mut Canvas, a: [f32; 2], b: [f32; 2], w: f32, colour: [f32; 4]| {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let len = dx.hypot(dy);
@@ -297,10 +233,7 @@ fn band(c: &mut Canvas, points: &[LanePoint], colours: Colours, over: bool) {
         c.rect(mid[0] - len / 2.0, mid[1] - w / 2.0, len, w, colour);
         c.rotate_since(start, mid, dy.atan2(dx), 1.0, mid);
     };
-    // How far the ribbon has folded `f` of the way from point `i` to the next.
     let folded = |i: usize, f: f32| points[i].p + (points[i + 1].p - points[i].p) * f;
-    // A point of the ribbon `f` of the way from point `i` to the next: its middle, half its
-    // height and the way along it.
     let at = |i: usize, f: f32| {
         let (a, b) = (points[i], points[i + 1]);
         (
@@ -309,7 +242,6 @@ fn band(c: &mut Canvas, points: &[LanePoint], colours: Colours, over: bool) {
             along[i] + wrap(along[i + 1] - along[i]) * f,
         )
     };
-    // Its two sides there, `off` in from each.
     let side = |(m, h, ang): ([f32; 2], f32, f32), off: f32| {
         let (o, d) = (h - off, [-ang.sin(), ang.cos()]);
         (
@@ -317,7 +249,6 @@ fn band(c: &mut Canvas, points: &[LanePoint], colours: Colours, over: bool) {
             [m[0] + d[0] * o, m[1] + d[1] * o],
         )
     };
-    // Each stretch between two points, in pieces short enough round its turn.
     let pieces: Vec<(usize, f32, f32, f32)> = (0..n - 1)
         .flat_map(|i| {
             let (a, b) = (points[i], points[i + 1]);
@@ -329,15 +260,11 @@ fn band(c: &mut Canvas, points: &[LanePoint], colours: Colours, over: bool) {
             })
         })
         .collect();
-    // The fill first, all of it, so no piece of it covers the edges of the one before.
     for &(i, f0, f1, turn) in &pieces {
         let (p0, p1) = (at(i, f0), at(i, f1));
         let (mid, h, ang) = at(i, (f0 + f1) / 2.0);
         let fill = colours(folded(i, (f0 + f1) / 2.0)).0;
         let clear = over || fill[3] < 0.999;
-        // Along the lane, the piece is as long as its middle runs; where the lane turns, longer
-        // by as much as its sides spread from the next piece's, so none of the background shows
-        // through between them (inside the turn, the overlap is under the lane anyway).
         let run = (p1.0[0] - p0.0[0]).hypot(p1.0[1] - p0.0[1]);
         let spread = h * wrap(p1.2 - p0.2).abs();
         let w = run
@@ -358,8 +285,6 @@ fn band(c: &mut Canvas, points: &[LanePoint], colours: Colours, over: bool) {
             continue;
         }
         let faint = [edge[0], edge[1], edge[2], edge[3] * 0.25];
-        // On the inside of a turn tighter than the lane is wide, an edge would run backwards,
-        // over the lane folded there: it's left out, as the lane covers it.
         let forwards =
             |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * ang.cos() + (b[1] - a[1]) * ang.sin() >= 0.0;
         for (off, w, colour) in [(0.75, 1.5, edge), (5.0, 1.0, faint)] {
@@ -371,7 +296,6 @@ fn band(c: &mut Canvas, points: &[LanePoint], colours: Colours, over: bool) {
             }
         }
     }
-    // The left end, closed: the drum's side. The right end closes as it lands in the search row.
     let end = |c: &mut Canvas, i: usize, f: f32, a: f32| {
         let edge = colours(folded(i, f)).1;
         if edge[3] * a > 0.003 {
@@ -386,15 +310,11 @@ fn band(c: &mut Canvas, points: &[LanePoint], colours: Colours, over: bool) {
     }
 }
 
-/// `a` brought into -π..π.
 fn wrap(a: f32) -> f32 {
     use std::f32::consts::{PI, TAU};
     (a + PI).rem_euclid(TAU) - PI
 }
 
-/// The hit note on its way from its place on the menu (`from`: middle and radius) to its button
-/// (`to`: the middle and radius of the note there), `f` of the way: the whole note flies,
-/// shrinking to the one it lands into, its icon split red and cyan in the air.
 pub fn draw_flight(
     c: &mut Canvas,
     item: Item,
@@ -410,7 +330,6 @@ pub fn draw_flight(
     let (x, y) = (bez(from[0], to[0], ctrl[0]), bez(from[1], to[1], ctrl[1]));
     let r = r0 + (r1 - r0) * f;
     menu::note(c, item, x, y, r);
-    // The icon is 16 of the note's 31 art pixels across.
     let icon = item.icon_art();
     let is = 16.0 * r / menu::NOTE_ART_R;
     let air = (std::f32::consts::PI * f).sin();
@@ -449,7 +368,6 @@ mod tests {
             let hi = xs.map(|s| s.center[0] + s.half[0]).fold(f32::MIN, f32::max);
             hi - lo
         };
-        // The white of its rim is 0.9 of the note across.
         assert!(
             (across(0.5) - 0.9 * 57.0).abs() < 3.0,
             "whole on the way: {}",
@@ -491,7 +409,6 @@ mod tests {
         ] {
             assert!((v - 1.0).abs() < 1e-4, "{end:?}");
         }
-        // The list bounces past its place on the way down.
         assert!((0..100).any(|i| phases(i as f32 / 100.0).drop > 1.0));
     }
 
@@ -512,7 +429,6 @@ mod tests {
             assert!(p.x >= 20.0 - 0.01 && p.x <= 472.0 + 0.01);
         }
         assert!((last.last().unwrap().x - 472.0).abs() < 0.01);
-        // It never tears: neighbouring points stay close all the way, however it bends.
         for t in 0..=20 {
             let pts = lane(t as f32 / 20.0, w, row);
             for p in pts.windows(2) {
@@ -559,7 +475,6 @@ mod tests {
         let mut c = Canvas::default();
         draw_lane(&mut c, &pts, 1.0, (0.0, 0.0));
         let edge = rgba(style::PANEL_EDGE, 1.0);
-        // The ends of every piece of its edges.
         let ends: Vec<[f32; 2]> = c
             .shapes
             .iter()
@@ -574,9 +489,6 @@ mod tests {
                 ]
             })
             .collect();
-        // At every point an edge runs on through it, on both sides: on the inside of a turn
-        // tighter than the lane is wide only, where that side would run backwards, the lane
-        // folded over it covers it.
         let side = |i: usize, s: f32| {
             let (p, a) = (
                 pts[i],
@@ -603,7 +515,6 @@ mod tests {
             }
         }
         assert!(checked > 2 * (pts.len() - 2) * 9 / 10, "{checked}");
-        // And nothing round in it: a fold comes to a point, not a knob.
         assert!(c.shapes.iter().all(|s| s.params[0] == 0.0));
     }
 
@@ -623,7 +534,6 @@ mod tests {
                 s.fill
             );
         }
-        // Still folding, it has the menu panel's edges.
         let mut folding = Canvas::default();
         draw_lane(&mut folding, &lane(0.2, 853.3, row), 1.0, (0.0, 0.0));
         let edge = rgba(style::PANEL_EDGE, 1.0);
@@ -638,7 +548,6 @@ mod tests {
     #[test]
     fn the_lane_gives_way_to_the_search_row_with_no_step_in_the_tone() {
         let row = style::SURFACE_1_ALPHA;
-        // The two together, the row over the lane, as opaque as they come out.
         let both = |l: f32| 1.0 - (1.0 - lane_alpha(l)) * (1.0 - row * l);
         assert!((lane_alpha(0.0) - 1.0).abs() < 1e-6 && lane_alpha(1.0).abs() < 1e-6);
         let steps: Vec<f32> = (0..=20).map(|k| both(k as f32 / 20.0)).collect();
@@ -651,17 +560,14 @@ mod tests {
     #[test]
     fn the_list_s_cards_drop_in_one_after_another_and_are_all_in_by_the_end() {
         assert_eq!(card_drop(0.0, 0), (-CARD_FALL, 0.0));
-        // Early on the top card is on its way, the ones under it not yet.
         let early = 0.15;
         assert!(card_drop(early, 0).1 > 0.5);
         assert_eq!(card_drop(early, 4).1, 0.0);
-        // Each card is behind the one above it.
         for f in [0.2, 0.4, 0.6] {
             for k in 0..CARD_STAGGER_MAX {
                 assert!(card_drop(f, k + 1).1 <= card_drop(f, k).1, "{f} {k}");
             }
         }
-        // It falls from under the search row and bounces once past its place.
         let ys: Vec<f32> = (0..=100)
             .map(|i| card_drop(i as f32 / 100.0, 0).0)
             .collect();
@@ -689,7 +595,6 @@ mod tests {
         let mut into = Shift::into_songs(None, Item::Play, None);
         assert!(into.step(MS * 0.7));
         let mut back = Shift::back(Some(&into));
-        // The menu slides in; Play again with it a little short of its place.
         while phases(back.t()).cam > 0.15 {
             assert!(back.step(16.0));
         }

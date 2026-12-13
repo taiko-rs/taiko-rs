@@ -1,13 +1,8 @@
-//! What earning a medal sounds like, one sound per tier, made up rather than sampled. All hit on
-//! the moment the medal lands, and they fall apart the way the picture does: the rarer the
-//! medal, the more of the signal is stuttered, crushed and slowed down.
-
 use std::f32::consts::TAU;
 
 /// When the medal lands, in seconds: its scene is timed to this.
 pub const LAND: f32 = 0.72;
 
-/// A little noise source, the same every run.
 struct Hiss(u32);
 
 impl Hiss {
@@ -19,7 +14,6 @@ impl Hiss {
     }
 }
 
-/// A sound being put together.
 struct Track {
     sr: f32,
     out: Vec<f32>,
@@ -44,13 +38,11 @@ impl Track {
         }
     }
 
-    /// Silence from `from` to `to`: the held breath before a big hit.
     fn cut(&mut self, from: f32, to: f32) {
         let (from, to) = (self.at(from), self.at(to));
         self.out[from..to].fill(0.0);
     }
 
-    /// The `slice` seconds at `at` repeat over the next `times` slices: the buffer got stuck.
     fn stutter(&mut self, at: f32, slice: f32, times: usize) {
         let (from, len) = (self.at(at), (slice * self.sr) as usize);
         for k in 1..=times {
@@ -63,8 +55,6 @@ impl Track {
         }
     }
 
-    /// From `from` on, fewer bits and a coarser sample rate, worse the further it goes, from
-    /// `bits` down to `bits_end`.
     fn crush(&mut self, from: f32, bits: f32, bits_end: f32, hold: usize) {
         let from = self.at(from);
         let len = (self.out.len() - from).max(1);
@@ -80,7 +70,6 @@ impl Track {
         }
     }
 
-    /// From `from`, the tape slows to a halt over the rest of the sound.
     fn tape_stop(&mut self, from: f32) {
         let from = self.at(from);
         let tail = self.out[from..].to_vec();
@@ -96,7 +85,6 @@ impl Track {
         }
     }
 
-    /// Ring modulation from `from` on: the metal edge of the screech.
     fn ring(&mut self, from: f32, freq: f32, depth: f32) {
         let from = self.at(from);
         let sr = self.sr;
@@ -105,7 +93,6 @@ impl Track {
         }
     }
 
-    /// A room around it: four combs into two allpasses.
     fn reverb(&mut self, size: f32, feedback: f32, wet: f32) {
         let mut bank = vec![0.0f32; self.out.len()];
         for delay in [0.0297, 0.0371, 0.0411, 0.0437] {
@@ -135,7 +122,6 @@ impl Track {
         }
     }
 
-    /// Driven and scaled to `peak`, with a short fade so it doesn't end in a click.
     fn finish(mut self, drive: f32, peak: f32) -> Vec<f32> {
         let most = self.out.iter().fold(1e-6f32, |m, s| m.max(s.abs()));
         let top = drive.tanh();
@@ -149,7 +135,6 @@ impl Track {
     }
 }
 
-/// A struck skin: a pitch falling fast, a second mode, and a slap of noise.
 fn drum(sr: f32, seconds: f32, freq: f32, decay: f32, slap: f32, hiss: &mut Hiss) -> Vec<f32> {
     let mut phase = 0.0f32;
     let mut low = 0.0f32;
@@ -165,7 +150,6 @@ fn drum(sr: f32, seconds: f32, freq: f32, decay: f32, slap: f32, hiss: &mut Hiss
         .collect()
 }
 
-/// The rim of the drum: a short high knock.
 fn rim(sr: f32, hiss: &mut Hiss) -> Vec<f32> {
     let mut phase = 0.0f32;
     (0..(0.09 * sr) as usize)
@@ -177,7 +161,6 @@ fn rim(sr: f32, hiss: &mut Hiss) -> Vec<f32> {
         .collect()
 }
 
-/// A bell chord ringing out.
 fn bells(sr: f32, seconds: f32, freqs: &[f32], decay: f32) -> Vec<f32> {
     (0..(seconds * sr) as usize)
         .map(|i| {
@@ -195,7 +178,6 @@ fn bells(sr: f32, seconds: f32, freqs: &[f32], decay: f32) -> Vec<f32> {
         .collect()
 }
 
-/// Detuned saws through a filter closing as it fades: a heavy chord.
 fn saws(sr: f32, seconds: f32, freqs: &[f32], decay: f32) -> Vec<f32> {
     let mut phases = vec![0.0f32; freqs.len() * 2];
     let mut low = 0.0f32;
@@ -215,7 +197,6 @@ fn saws(sr: f32, seconds: f32, freqs: &[f32], decay: f32) -> Vec<f32> {
         .collect()
 }
 
-/// Noise opening up as the medal comes in.
 fn riser(sr: f32, seconds: f32, hiss: &mut Hiss) -> Vec<f32> {
     let n = (seconds * sr) as usize;
     let mut low = 0.0f32;
@@ -229,7 +210,6 @@ fn riser(sr: f32, seconds: f32, hiss: &mut Hiss) -> Vec<f32> {
         .collect()
 }
 
-/// Rim knocks closing in on the landing, faster and faster: the signal winding up.
 fn wind_up(t: &mut Track, hiss: &mut Hiss, knocks: usize, level: f32) {
     let knock = rim(t.sr, hiss);
     let mut at = LAND;
@@ -245,7 +225,6 @@ fn wind_up(t: &mut Track, hiss: &mut Hiss, knocks: usize, level: f32) {
     }
 }
 
-/// Kantan: one clean hit and a small chord.
 fn kantan(sr: f32) -> Vec<f32> {
     let mut hiss = Hiss(0x51ab_1e01);
     let mut t = Track::new(sr, 1.5);
@@ -258,7 +237,6 @@ fn kantan(sr: f32) -> Vec<f32> {
     t.finish(1.0, 0.6)
 }
 
-/// Futsuu: a knock or two first, and the tail catches once.
 fn futsuu(sr: f32) -> Vec<f32> {
     let mut hiss = Hiss(0x0f00_d002);
     let mut t = Track::new(sr, 1.8);
@@ -274,7 +252,6 @@ fn futsuu(sr: f32) -> Vec<f32> {
     t.finish(1.2, 0.72)
 }
 
-/// Muzukashii: a roll into a big hit and a heavy chord, and the bits start running out.
 fn muzukashii(sr: f32) -> Vec<f32> {
     let mut hiss = Hiss(0x7ead_0003);
     let mut t = Track::new(sr, 2.3);
@@ -296,8 +273,6 @@ fn muzukashii(sr: f32) -> Vec<f32> {
     t.finish(1.5, 0.82)
 }
 
-/// Oni: a roll winding up to a breath of silence, then the hit tears the signal apart, stuck and
-/// crushed, until the tape runs down.
 fn oni(sr: f32) -> Vec<f32> {
     let mut hiss = Hiss(0xdead_0004);
     let mut t = Track::new(sr, 3.0);
@@ -328,8 +303,6 @@ fn oni(sr: f32) -> Vec<f32> {
     t.finish(2.2, 0.95)
 }
 
-/// Ura: a chord played backwards into dead silence, then something low and wrong, under radio
-/// static that keeps cutting out. Everything else is in a major key; this isn't.
 fn ura(sr: f32) -> Vec<f32> {
     let mut hiss = Hiss(0xc0de_0005);
     let mut t = Track::new(sr, 3.3);
@@ -381,7 +354,6 @@ mod tests {
 
     const RATE: u32 = 48_000;
 
-    /// The loudest sample in a stretch of seconds.
     fn peak(s: &[f32], from: f32, to: f32) -> f32 {
         let (from, to) = (
             (from * RATE as f32) as usize,

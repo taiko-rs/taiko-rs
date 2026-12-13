@@ -1,14 +1,8 @@
-//! Discord Rich Presence ("Playing taiko.rs" with what you're doing) over Discord's local IPC
-//! socket: a Unix socket on Linux/macOS, a named pipe on Windows. No SDK; when Discord isn't
-//! running nothing happens and it retries now and then.
-
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The taiko.rs application on Discord's developer portal (its name is the "Playing ..." line).
-/// `discord_app_id` in the config overrides it.
 pub const DEFAULT_APP_ID: &str = "1563250293225951262";
 
 /// What the status shows: two lines and the elapsed time since `start` (Unix seconds).
@@ -19,10 +13,8 @@ pub struct Activity {
     pub start: u64,
 }
 
-/// What the presence thread is asked to do.
 enum Msg {
     Show(Option<Activity>),
-    /// Clear the status and close the connection, then stop.
     Quit,
 }
 
@@ -47,7 +39,6 @@ impl Presence {
         let (tx, rx) = mpsc::channel::<Msg>();
         let (stopped_tx, stopped) = mpsc::channel();
         std::thread::spawn(move || {
-            // Told when this thread ends, however it does.
             struct Stopped(Sender<()>);
             impl Drop for Stopped {
                 fn drop(&mut self) {
@@ -56,7 +47,6 @@ impl Presence {
             }
             let _stopped = Stopped(stopped_tx);
             let mut want: Option<Activity> = None;
-            // What Discord shows now (None = nothing sent on this connection yet).
             let mut shown: Option<Option<Activity>> = None;
             let mut conn: Option<Conn> = None;
             let mut next_try = Instant::now();
@@ -75,7 +65,6 @@ impl Presence {
                     }
                 }
                 if quit {
-                    // Nothing shown, then a goodbye: the status goes at once.
                     if let Some(c) = &mut conn {
                         if shown.as_ref().is_some_and(|s| s.is_some()) {
                             let _ = c.set(None);
@@ -128,7 +117,6 @@ struct Conn {
     nonce: u64,
 }
 
-/// Where Discord (or a sandboxed / third-party client) listens.
 fn socket_paths() -> Vec<PathBuf> {
     let mut out = Vec::new();
     #[cfg(unix)]
@@ -210,13 +198,10 @@ impl Conn {
         self.recv().map(|_| ())
     }
 
-    /// Says goodbye (opcode 2), so Discord drops the status right away rather than when it
-    /// notices the socket closed.
     fn close(&mut self) {
         let _ = self.send(2, &serde_json::json!({}));
     }
 
-    /// One frame: opcode, payload length (both little-endian u32), JSON.
     fn send(&mut self, op: u32, v: &serde_json::Value) -> std::io::Result<()> {
         let body = v.to_string();
         let mut frame = Vec::with_capacity(8 + body.len());
@@ -244,7 +229,6 @@ impl Conn {
     }
 }
 
-/// Discord wants 2..=128 characters per line.
 fn field(s: &str) -> String {
     let mut out: String = s.chars().take(128).collect();
     while out.chars().count() < 2 {
@@ -267,7 +251,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn speaks_the_ipc_protocol() {
-        // A fake Discord: answers the handshake with READY and acknowledges one SET_ACTIVITY.
         let dir = std::env::temp_dir().join(format!("taiko-ipc-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("discord-ipc-0");
@@ -287,7 +270,6 @@ mod tests {
                 &serde_json::json!({ "cmd": "SET_ACTIVITY", "evt": null }),
             )
             .unwrap();
-            // Leaving: the status cleared, then a goodbye (opcode 2, which `recv` reports).
             let (_, cleared) = c.recv().unwrap();
             c.send(
                 1,

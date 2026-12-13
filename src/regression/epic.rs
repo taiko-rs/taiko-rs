@@ -1,8 +1,3 @@
-//! Maps marked EPIC on taiko.rs: where the mark comes from (the server's list, none from a
-//! server that doesn't know it), how song select and the download list show it (the pill in the
-//! status's place, the row's title and word), the search finding it, and an admin marking a map from the song menu while
-//! nobody else is offered to.
-
 use super::harness::{self, *};
 use super::maps;
 use crate::hit::Hit;
@@ -10,7 +5,6 @@ use crate::*;
 use std::io::{BufRead, Write as _};
 use std::sync::{Arc, Mutex};
 
-/// A server on a port of its own answering `answer` to each request it gets, and keeping them.
 fn server(
     answer: impl Fn(&online::Request) -> online::Reply + Send + 'static,
 ) -> (String, Arc<Mutex<Vec<online::Request>>>) {
@@ -41,8 +35,6 @@ fn server(
     (address, heard)
 }
 
-/// Song select over the regression charts, the selected one given osu! set 42 (the charts have
-/// none of their own).
 fn client(tag: &str) -> (State, Songs, Instant, usize) {
     let songs = Songs::new(tag, &maps::all());
     let mut s = state_with(harness::config(), songs.entries());
@@ -53,7 +45,6 @@ fn client(tag: &str) -> (State, Songs, Instant, usize) {
     (s, songs, now, i)
 }
 
-/// Asks the server for its EPIC list again and waits for the answer.
 fn ask_epic(s: &mut State, now: &mut Instant, server: String) {
     s.cfg.online_server = server;
     s.epic_asked = false;
@@ -84,7 +75,6 @@ fn the_epic_list_comes_from_the_server_and_an_older_one_marks_none() {
     let others = (0..s.library.len()).filter(|&k| k != i);
     assert!(others.clone().all(|k| !s.select.is_epic(&s.library[k])));
 
-    // A server from before the mark doesn't know the request: no map is EPIC, nothing is said.
     let (old, _) = server(|_| online::Reply::Error("bad request".into()));
     s.select.server_epic = ui::ServerEpic::default();
     s.toast = None;
@@ -93,15 +83,12 @@ fn the_epic_list_comes_from_the_server_and_an_older_one_marks_none() {
     assert!(s.toast.is_none(), "no message about it");
 }
 
-/// Linux only, as the other screen goldens.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_epic_map_wears_its_mark_in_song_select() {
     let (mut s, _songs, mut now, i) = client("epic-screen");
-    // Ranked on osu!, and without the mark it says so.
     s.set_status.insert(42, Some("ranked".into()));
     assert!(shows(&frame(&mut s, now), "RANKED"), "the status");
-    // Marked EPIC: the EPIC pill stands in the status's place, as on the website.
     s.select.server_epic.sets.insert(42, Vec::new());
     let c = frame(&mut s, now);
     assert!(shows(&c, epic::LABEL), "the pill");
@@ -112,13 +99,11 @@ fn an_epic_map_wears_its_mark_in_song_select() {
         "screen-song-select-epic",
         &screen(&frame(&mut s, now), super::screens::VOLATILE),
     );
-    // Just another difficulty of the set marked: this one has no pill.
     s.select
         .server_epic
         .sets
         .insert(42, vec!["some other difficulty".into()]);
     assert!(!s.select.is_epic(&s.library[i]));
-    // A custom set goes by its number on the website, not by osu!'s set.
     s.select.server_epic = ui::ServerEpic::default();
     let folder = s.library[i].path.parent().unwrap().to_path_buf();
     s.select.custom_folder.insert(folder, 7);
@@ -126,7 +111,6 @@ fn an_epic_map_wears_its_mark_in_song_select() {
     assert!(s.select.is_epic(&s.library[i]));
 }
 
-/// The download list's row: a set's status, or EPIC in its place when a map of it is marked.
 #[test]
 fn the_download_list_shows_epic_in_a_sets_status_place() {
     let mut b = browse::Browse::default();
@@ -210,7 +194,6 @@ fn only_an_admin_marks_maps_epic_and_the_server_hears_it() {
     s.cfg.online_token = "admin-token".into();
     s.select.admin = true;
     let version = s.library[i].meta.version.clone();
-    // One EPIC row, a button for the difficulty and one for its whole set.
     let epic = |s: &State| -> Vec<(usize, Option<ui::MenuScope>, bool, ui::MenuAction)> {
         s.select
             .menu_items(&s.library)
@@ -241,7 +224,6 @@ fn only_an_admin_marks_maps_epic_and_the_server_hears_it() {
 
     let k = row[0].0;
     s.click(Hit::SongMenu(k), None);
-    // Asked first, naming the difficulty.
     let asked = s.confirm.as_ref().map(|m| m.target.clone());
     assert_eq!(asked, Some(s.library[i].shown_label()));
     assert!(
@@ -275,7 +257,6 @@ fn only_an_admin_marks_maps_epic_and_the_server_hears_it() {
     let toast = s.toast.as_ref().map(|t| t.text.clone()).unwrap_or_default();
     assert!(toast.contains("is EPIC on taiko.rs now"), "{toast}");
 
-    // Marked now: the menu offers to take it off instead.
     open_menu(&mut s);
     let row = epic(&s);
     assert_eq!(
@@ -297,9 +278,6 @@ fn only_an_admin_marks_maps_epic_and_the_server_hears_it() {
     );
 }
 
-/// Whether a map is EPIC is worked out only when a search asks (`status=epic`), and then its
-/// custom set is looked up only when it can change the answer: hashing every map's path made
-/// searching a third slower.
 #[test]
 fn a_search_looks_a_maps_custom_set_up_only_when_it_can_matter() {
     let (s, _songs, _now, i) = client("epic-lazy");

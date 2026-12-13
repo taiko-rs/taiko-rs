@@ -1,30 +1,19 @@
-//! Each beatmap set's status on osu! as the mirrors told it, kept in the player's database
-//! (`taiko.db`; without one, `set-status.tsv` in the cache folder) so asking the mirrors once is
-//! enough: sorting and searching by status work from it at the next start
-//! (and for every set, since the sweep in the background asks about them all, slowly).
-
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-/// What the cache keeps for a set the mirrors don't know.
 pub const MISSING: &str = "missing";
 
-/// Seconds before an answer is asked again: a ranked, approved or loved set doesn't change, one
-/// that's pending, qualified or in the graveyard might any day.
 const FINAL_TTL: u64 = 60 * 86_400;
 const MISSING_TTL: u64 = 14 * 86_400;
 const OPEN_TTL: u64 = 2 * 86_400;
 
 #[derive(Default)]
 pub struct Cache {
-    /// Set ID -> (status, when it was asked: Unix seconds).
     sets: HashMap<u32, (String, u64)>,
     dirty: bool,
-    /// The sets answered since the cache was last written (the database writes only those).
     changed: HashSet<u32>,
 }
 
-/// The `meta` key set once `set-status.tsv` has been brought into the player's database.
 const MOVED: &str = "set_status_from_file";
 
 pub fn now() -> u64 {
@@ -40,7 +29,6 @@ fn file() -> Option<PathBuf> {
 
 impl Cache {
     pub fn load() -> Cache {
-        // Tests don't read (or write) the player's.
         if cfg!(test) {
             return Cache::default();
         }
@@ -51,8 +39,6 @@ impl Cache {
         text().map(|t| Cache::parse(&t)).unwrap_or_default()
     }
 
-    /// The cache as the player's database keeps it; the first time, filled from the file's
-    /// `text` (which is left as it is).
     pub fn load_from(
         store: &mut crate::store::Store,
         text: impl FnOnce() -> Option<String>,
@@ -72,7 +58,6 @@ impl Cache {
         })
     }
 
-    /// Writes the answers since the last write into the player's database.
     pub fn save_to(&mut self, store: &mut crate::store::Store) -> Result<(), String> {
         let rows: Vec<(u32, &str, u64)> = self
             .changed
@@ -102,7 +87,6 @@ impl Cache {
         }
     }
 
-    /// Writes the cache if it changed since it was last written.
     pub fn save(&mut self) {
         if !self.dirty {
             return;

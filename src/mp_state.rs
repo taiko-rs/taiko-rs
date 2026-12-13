@@ -1,7 +1,6 @@
 use super::*;
 
 impl State {
-    /// The room's lobby is up.
     pub(super) fn in_lobby(&self) -> bool {
         self.scene.room_lobby()
     }
@@ -24,8 +23,6 @@ impl State {
         };
     }
 
-    /// A library map's numbers for a lobby (stars, length and BPM -1 while the background work
-    /// hasn't reached it).
     pub(super) fn map_stats(&self, entry: usize) -> Option<Box<net::MapStats>> {
         let e = self.library.get(entry)?;
         let info = self
@@ -48,8 +45,6 @@ impl State {
 
     pub(super) fn pick_lobby_map(&mut self, entry: usize) {
         self.picking_lobby_map = false;
-        // A TJA chart is played in a lobby (the players without it get it from the host), but
-        // isn't a song to guess: mapguessr's songs are osu! maps.
         if self.library[entry].is_tja() && self.mp.as_ref().is_some_and(|s| s.mapguessr) {
             self.toast(
                 tr!(
@@ -77,8 +72,6 @@ impl State {
         let mut info = map_info(&self.library[entry], self.play_speed().0, self.cfg.mods);
         info.stats = self.map_stats(entry);
         info.seed = lobby_seed(Some(self.cfg.random_seed));
-        // Defense stays on (with its rules) from one map to the next, and so does who picks
-        // the mods.
         info.defense = self.lobby_defense();
         info.host_mods = self.lobby_host_mods();
         info.freestyle = self.lobby_freestyle() && info.defense.is_none();
@@ -91,7 +84,6 @@ impl State {
         self.scene = Lobby::scene();
     }
 
-    /// The lobby's Defense rules, when the map picked is a Defense match.
     pub(super) fn lobby_defense(&self) -> Option<net::Defense> {
         self.mp
             .as_ref()
@@ -99,8 +91,6 @@ impl State {
             .and_then(|m| m.defense)
     }
 
-    /// The lobby host took the mods for everyone (outside Defense, which always has them).
-    /// The lobby plays freestyle: it stays on from one map to the next.
     pub(super) fn lobby_freestyle(&self) -> bool {
         self.mp
             .as_ref()
@@ -108,8 +98,6 @@ impl State {
             .is_some_and(|m| m.freestyle)
     }
 
-    /// Freestyle: the lobby set's difficulties sorted by star rating (known first), matching
-    /// what the lobby draws.
     pub(crate) fn lobby_freestyle_choices(&self) -> Vec<(usize, String, f32)> {
         let Some(s) = &self.mp else {
             return Vec::new();
@@ -132,7 +120,6 @@ impl State {
         difficulties
     }
 
-    /// Freestyle: open or close the scrollable difficulty picker popover.
     pub(super) fn toggle_lobby_difficulty_menu(&mut self) {
         let choices = self.lobby_freestyle_choices();
         let Some(s) = &mut self.mp else { return };
@@ -152,7 +139,6 @@ impl State {
         ));
     }
 
-    /// Freestyle: scroll the open difficulty picker popover by `delta` rows.
     pub(super) fn scroll_lobby_difficulty_menu(&mut self, delta: i32) {
         let total = self.lobby_freestyle_choices().len();
         let Some(s) = &mut self.mp else { return };
@@ -162,7 +148,6 @@ impl State {
         }
     }
 
-    /// Freestyle: play difficulty `i` of the lobby map's set (the host's own goes back to it).
     pub(crate) fn pick_lobby_difficulty(&mut self, i: usize) {
         let Some(s) = &mut self.mp else { return };
         s.difficulty_menu = None;
@@ -190,7 +175,6 @@ impl State {
             .is_some_and(|m| m.host_mods)
     }
 
-    /// In a lobby whose host picks every mod (Defense, or the host took them for everyone).
     pub(super) fn host_picks_lobby_mods(&self) -> bool {
         self.in_lobby()
             && self
@@ -200,14 +184,12 @@ impl State {
                 .is_some_and(multiplayer::host_picks_mods)
     }
 
-    /// T or a click on the chat line: the keys go to a message until Enter or Esc.
     pub(super) fn focus_lobby_chat(&mut self) {
         if let Some(s) = self.mp.as_mut().filter(|s| !s.mapguessr) {
             s.focus_chat();
         }
     }
 
-    /// A key while a lobby chat line is being typed.
     pub(super) fn lobby_chat_key(&mut self, code: KeyCode, text: Option<&str>) {
         let Some(s) = self.mp.as_mut() else {
             return;
@@ -219,10 +201,8 @@ impl State {
             KeyCode::Escape => s.chat_input = None,
             KeyCode::Enter | KeyCode::NumpadEnter => {
                 let mut line = typed.trim().to_string();
-                // A line sent leaves the box open for the next; Enter on an empty one puts it away.
                 s.chat_input = (!line.is_empty()).then(String::new);
                 s.chat_caret = 0;
-                // `/np`: the map on screen, with its osu! link.
                 if line.eq_ignore_ascii_case("/np") {
                     match self.now_playing() {
                         Some(np) => line = np,
@@ -254,7 +234,6 @@ impl State {
         self.scene = MpMenu::scene();
     }
 
-    /// A key in a mapguessr lobby.
     pub(super) fn guessr_key(&mut self, code: KeyCode) {
         let (Some(s), Some(g)) = (&self.mp, &mut self.guessr) else {
             return;
@@ -265,8 +244,6 @@ impl State {
             g.rounds_typed = false;
         }
         match code {
-            // The host types the rounds: 2 then 5 is 25. A digit that would go past the most
-            // starts a new number.
             _ if s.is_host() && !in_game && digit.is_some() => {
                 let d = digit.unwrap_or(0);
                 let longer = g.rounds * 10 + d;
@@ -300,7 +277,6 @@ impl State {
             }
             KeyCode::BracketLeft | KeyCode::BracketRight if s.is_host() && !in_game => {
                 let step = if self.modifiers_shift { 5 } else { 1 };
-                // Past either end it comes round again (the button only goes up).
                 g.rounds = match code {
                     KeyCode::BracketRight if g.rounds >= mapguessr::MAX_ROUNDS => 1,
                     KeyCode::BracketRight => (g.rounds + step).min(mapguessr::MAX_ROUNDS),
@@ -347,8 +323,6 @@ impl State {
                 self.mp_menu.cursor = self.mp_menu.cursor.min(rows - 1).saturating_sub(1)
             }
             KeyCode::ArrowDown => self.mp_menu.cursor = (self.mp_menu.cursor + 1).min(rows - 1),
-            // The new lobby's steppers step; elsewhere the arrows go between the lobbies
-            // (left) and the new lobby (right).
             KeyCode::ArrowLeft | KeyCode::ArrowRight if row == Row::NewMode => self
                 .mp_menu
                 .step_mode(if code == KeyCode::ArrowLeft { -1 } else { 1 }),
@@ -406,11 +380,9 @@ impl State {
                     Row::User | Row::Email | Row::Code => {
                         self.mp_menu.cursor = (self.mp_menu.cursor + 1).min(rows - 1)
                     }
-                    // Only on the login form does the password send.
                     Row::Password if menu.form != Form::Main => {
                         self.mp_menu.cursor = (self.mp_menu.cursor + 1).min(rows - 1)
                     }
-                    // The ways to the other forms.
                     Row::Register if menu.form == Form::Main => {
                         menu.open(Form::Register);
                         self.mp_status.clear();
@@ -438,7 +410,6 @@ impl State {
                     Row::LogIn | Row::Register | Row::Password | Row::Forgot | Row::LinkEmail
                         if busy => {}
                     Row::Forgot => {
-                        // Logged in, it's this account's password.
                         let who = match &menu.account {
                             Some(a) => a.clone(),
                             None => menu.user.trim().to_string(),
@@ -558,7 +529,6 @@ impl State {
                             .into();
                             self.mp_menu.select(Row::Email);
                         } else if self.cfg.terms_version < terms::VERSION {
-                            // Agreeing to the terms sends this on (`terms_answer`).
                             self.terms = Some(terms::View::new(terms::Purpose::Register));
                         } else {
                             let code = code.filter(|_| menu.code_for == Some(CodeFor::Register));
@@ -600,7 +570,6 @@ impl State {
                             .into();
                             self.mp_menu.select(Row::Password);
                         } else {
-                            // Logging in forgets the typed password.
                             let password = std::mem::take(&mut menu.password);
                             self.mp_status = tr!("logging in as {user}...", "{user} でログイン中...", "вхожу как {user}..."; [] [user]);
                             menu.account_call(
@@ -666,7 +635,6 @@ impl State {
                             )
                             .into();
                         } else if room.locked {
-                            // Its password first.
                             menu.joining = Some(room);
                             menu.join_password.clear();
                             menu.cursor = 0;
@@ -748,8 +716,6 @@ impl State {
         }
     }
 
-    /// A lobby map may have been announced before our library was ready, or the library may have
-    /// been refreshed/replaced while in the lobby (shifting or removing indices).
     pub(super) fn find_lobby_map(&mut self) {
         let prev_diff = self
             .mp
@@ -790,7 +756,6 @@ impl State {
         }
     }
 
-    /// Why a guest can't switch a mod: the host picks them all.
     pub(super) fn host_picks_mods_text(&self) -> &'static str {
         if self.lobby_defense().is_some() {
             tr!(
@@ -807,7 +772,6 @@ impl State {
         }
     }
 
-    /// Tells the room the mods we picked ourselves, if it doesn't have them.
     pub(super) fn send_my_mods(&self) {
         let Some(s) = &self.mp else { return };
         let mine = multiplayer::own_lobby_mods(self.cfg.mods, s.map.as_ref());
@@ -816,7 +780,6 @@ impl State {
         }
     }
 
-    /// As the lobby host: tells the room the match's rate, mods and mod settings as they are now.
     pub(super) fn update_lobby_map(&self) {
         let rate = self.play_speed().0;
         if let Some(s) = &self.mp
@@ -825,8 +788,6 @@ impl State {
             && let Some(mut m) = s.map.clone()
         {
             m.rate = rate;
-            // Only the speed's: everyone picks their other mods themselves. In Defense, or when
-            // the host took them, all of the host's.
             let mods = self.cfg.mods.lobby(m.defense, m.host_mods);
             m.mods = mods.list();
             (m.multiverse, m.shapeshift) = mod_settings(mods);
@@ -837,7 +798,6 @@ impl State {
         }
     }
 
-    /// Finishes pending connections and applies messages from the room.
     pub(super) fn poll_multiplayer(&mut self, now: Instant) {
         self.poll_online();
         self.poll_social();
@@ -897,7 +857,6 @@ impl State {
         let Some(s) = &mut self.mp else { return };
         s.contrib.clear();
         s.difficulty_menu = None;
-        // Not in a position to play (single-player song, calibration): sit this one out.
         if self.scene.is_play() || self.scene.loads_song() || self.scene.calibration().is_some() {
             screens::mp_wait::report_loaded(s, event.map(|(round, _)| round), false);
             return;
@@ -916,9 +875,6 @@ impl State {
                 }
                 self.picking_lobby_map = false;
                 self.preview.show_background_for(&self.library[i]);
-                // The host's speed mods, and our own others; in Defense, or when the
-                // host took them, the host's all.
-                // Not the mods taken out of the game, should a host's older game pick one.
                 let mods = if multiplayer::host_picks_mods(&map) {
                     Mods::from_list(&map.mods).playable()
                 } else {
@@ -964,8 +920,6 @@ impl State {
                 s.slots = slots;
                 let game_over = s.in_match && !in_match;
                 s.players = players;
-                // The host gave the mods back to everyone: the ones the host had picked become
-                // our own, instead of none.
                 let freed = s
                     .map
                     .as_ref()
@@ -980,7 +934,6 @@ impl State {
                     self.cfg.save();
                     self.select.mods_label = self.cfg.mods.label();
                 }
-                // The room learns our own mods (on joining, and if it has others).
                 let mine = multiplayer::own_lobby_mods(self.cfg.mods, map.as_ref());
                 if s.last_man.is_none() && !mapguessr && s.me().is_some_and(|p| p.mods != mine) {
                     s.client.send(net::ClientMsg::Mods(mine));
@@ -1018,7 +971,6 @@ impl State {
                 let call = s.lobby_call();
                 let call_now = call.is_some() && call != s.called;
                 s.called = call;
-                // Dropped from the match (e.g. load timeout) while waiting for it to start.
                 let dropped = s.me().is_some_and(|p| p.status == net::Status::Lobby);
                 if dropped
                     && s.last_man.is_none()
@@ -1031,7 +983,6 @@ impl State {
                     self.scene = Lobby::scene();
                     self.toast("the match started without you (map didn't load in time)".into());
                 }
-                // The old map's set is no use any more: the new one is asked for straight away.
                 if map_changed {
                     self.stop_host_transfer();
                 }
@@ -1082,8 +1033,6 @@ impl State {
             } => {
                 let Some(s) = &mut self.mp else { return };
                 s.contrib.clear();
-                // The players' presses only fit the notes of the difficulty they play: in
-                // freestyle, those on the host's.
                 if map.freestyle {
                     players.retain(|(id, _)| {
                         s.players
@@ -1201,7 +1150,6 @@ impl State {
                         self.stop_audio();
                         self.scene = MpResults::scene();
                     } else {
-                        // Watch the rest of it: the view is `SPECTATE_DELAY` behind.
                         v.ended.get_or_insert_with(Instant::now);
                     }
                 }
@@ -1249,7 +1197,6 @@ impl State {
                 if let Some(g) = &mut self.guessr {
                     g.reveal(&self.library, hash, got, last);
                 }
-                // Picking a guess: back to the lobby to see the answer.
                 if self.picking_lobby_map && self.scene.is_select() {
                     self.picking_lobby_map = false;
                     self.scene = Lobby::scene();
@@ -1270,7 +1217,6 @@ impl State {
                         && self.social.row(true) == social::Row::Lobby
                         && self.social.in_conversation(true));
                 if let Some(s) = &mut self.mp {
-                    // Our own lines come back from the room too: they were never unread.
                     let mine = s.me().is_some_and(|p| p.name.eq_ignore_ascii_case(&from));
                     if !mine && !viewing {
                         s.chat_unread += 1;
@@ -1285,7 +1231,6 @@ impl State {
         }
     }
 
-    /// Lobby: fetch the map we don't have (by its set ID, else by searching for it).
     pub(super) fn download_lobby_map(&mut self) {
         let Some(m) = self.mp.as_ref().and_then(|s| s.map.clone()) else {
             return;
@@ -1296,7 +1241,6 @@ impl State {
         self.fetch_map(m);
     }
 
-    /// Downloads the set a map someone else has comes from (mirrors: by set id, else a search).
     pub(super) fn fetch_map(&mut self, m: net::MapInfo) {
         if self.lobby_lookup.is_busy() {
             return;
@@ -1348,8 +1292,6 @@ impl State {
         }
     }
 
-    /// The local folder holding website custom set `id`, if installed (in `custom_folder`, or on
-    /// disk in `custom_dir` even before the server lookup finishes).
     pub(super) fn custom_folder_of(&self, id: u32) -> Option<PathBuf> {
         self.library
             .iter()
@@ -1366,12 +1308,6 @@ impl State {
             .or_else(|| custom::store::folder_of(&self.custom_dir, id))
     }
 
-    /// Starts downloading the set `lobby_lookup` found for a friend's play or a lobby.
-    ///
-    /// If the player already has that website custom set locally, it is only updated automatically
-    /// when it is an unmodified website install inside `custom_dir` (which keeps the previous
-    /// version in `CustomVersions`). Copies in osu!'s Songs folder or sets with local edits may be
-    /// unsent mapping work and are never overwritten behind the player's back.
     pub(super) fn finish_lobby_lookup(&mut self, set: download::SetInfo) {
         if set.custom.is_some()
             && let Some(folder) = self.custom_folder_of(set.id)
@@ -1390,9 +1326,6 @@ impl State {
         self.start_download(set);
     }
 
-    /// Where a lobby map's set folder must be for the host to send it: the Songs folders,
-    /// taiko.rs's own custom maps folder or an opened .osz's, never the folder a loose map happens
-    /// to be in (any player in the lobby can ask for it).
     pub(crate) fn lobby_send_roots(&self) -> Vec<PathBuf> {
         let mut roots = self.song_dirs.clone();
         roots.push(self.songs_dir.clone());
@@ -1401,21 +1334,17 @@ impl State {
         roots
     }
 
-    /// Host: packs the lobby map's set folder and sends it to player `to`, on a thread.
     pub(super) fn send_map_to(&mut self, to: u32) {
         let Some(s) = &self.mp else { return };
         let tx = s.client.bulk_sender();
         let entry = s.map_entry.and_then(|i| self.library.get(i));
         let folder = entry.and_then(|e| e.path.parent().map(|p| p.to_path_buf()));
-        // A TJA chart: its file, sent with what it names rather than its whole folder.
         let tja = entry
             .filter(|e| e.is_tja())
             .map(|e| crate::tja_maps::file_of(&e.path));
-        // The server says whether TJA charts (their music with them) may go through it.
         let tja_allowed = self.tja_lobby_files;
         let roots = self.lobby_send_roots();
         std::thread::spawn(move || {
-            // Stops by itself when the host picks another map.
             let send = |part: net::MapPart| tx.send(net::ClientMsg::MapFile { to, part });
             let error = |why: String| net::MapPart {
                 name: String::new(),
@@ -1466,13 +1395,11 @@ impl State {
         });
     }
 
-    /// Player: a piece of the lobby map from the host.
     pub(super) fn receive_map_part(&mut self, part: net::MapPart) {
         if !self.host_map_asked && self.host_transfer.is_none() {
             return;
         }
         if let Some(e) = part.error {
-            // A TJA chart the server won't pass on: no mirror has it either.
             if e == download::TJA_NOT_PASSED {
                 self.stop_host_transfer();
                 self.toast(
@@ -1485,7 +1412,6 @@ impl State {
                 );
                 return;
             }
-            // Fall back to the mirrors.
             self.stop_host_transfer();
             self.toast(format!(
                 "the host couldn't send it ({e}); trying the mirrors"
@@ -1518,7 +1444,6 @@ impl State {
                 language_id: None,
                 custom: None,
             };
-            // A transfer that's still going is given up before starting the new one.
             self.stop_host_transfer();
             let (job, feed) = download::receive(
                 set,
@@ -1550,8 +1475,6 @@ impl State {
         }
     }
 
-    /// Player: stops taking the lobby map from the host (the lobby moved on to another map, or
-    /// another transfer starts); its unfinished download leaves the list without a word.
     pub(super) fn stop_host_transfer(&mut self) {
         if let Some((feed, done)) = self.host_transfer.take() {
             drop(feed);
@@ -1561,8 +1484,6 @@ impl State {
         self.host_asked_at = None;
     }
 
-    /// A lobby map we don't have comes by itself: from the host, who has it whatever it is, and
-    /// from the mirrors if that fails.
     pub(super) fn auto_fetch_lobby_map(&mut self) {
         if let Some(s) = self.mp.as_ref()
             && let Some(event) = s.last_man.as_ref()
@@ -1585,7 +1506,6 @@ impl State {
             .filter(|s| !s.is_host() && !s.have_map)
             .and_then(|s| s.map.as_ref())
             .map(|m| m.hash);
-        // Nothing's still being waited for once it's here, or we've left.
         self.host_map_asked &= missing.is_some();
         let busy = self.host_transfer.is_some() || self.lobby_download_status().is_some();
         let waiting = self
@@ -1611,8 +1531,6 @@ impl State {
         }
     }
 
-    /// The lobby map's download progress for the lobby screen: what's going on, and how much of
-    /// it is done once that's known.
     pub(super) fn lobby_download_status(&self) -> Option<(String, Option<f32>)> {
         if self.lobby_lookup.is_busy() {
             return Some(("looking it up...".into(), None));

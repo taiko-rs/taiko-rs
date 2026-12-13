@@ -1,7 +1,3 @@
-//! Regression tests for Journey v1: entry, cold-start level picker, queue advancement,
-//! Pause -> Quit state cleanup, results Next/Save/Like-autosave, online protocol flow +
-//! pool_exhausted anti-spam, `from_journey` tagging, and default save-folder config persistence.
-
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
@@ -21,14 +17,12 @@ fn journey_cold_start_pick_level_and_skip() {
     let mut now = Instant::now();
     ready(&mut s, &mut now);
 
-    // Open Journey via the Song Select button hit target.
     s.click(hit::Hit::JourneyButton, None);
     now += Duration::from_millis(50);
     frame(&mut s, now);
     assert!(s.journey.active);
     assert_eq!(s.scene.name(), "Journey");
 
-    // Signed out, Journey asks first; on offline, it asks for a level.
     assert_eq!(s.journey.gate, Some(Gate::SignedOut));
     s.click(hit::Hit::JourneyOffline, None);
     now += Duration::from_millis(50);
@@ -37,7 +31,6 @@ fn journey_cold_start_pick_level_and_skip() {
     assert_eq!(s.journey.offline, Some(Gate::SignedOut));
     assert!(s.journey.needs_level);
 
-    // Pick comfort level (4 - 5*).
     s.click(hit::Hit::JourneyLevel(2), None);
     now += Duration::from_millis(50);
     frame(&mut s, now);
@@ -47,7 +40,6 @@ fn journey_cold_start_pick_level_and_skip() {
 
     let first_md5 = s.journey.current().unwrap().item.md5.clone();
 
-    // Skip advances to the next map and records PastOutcome::Skipped on the top lane.
     press(&mut s, KeyCode::Tab, now);
     now += Duration::from_millis(50);
     frame(&mut s, now);
@@ -58,7 +50,6 @@ fn journey_cold_start_pick_level_and_skip() {
         assert_ne!(cur.item.md5, first_md5);
     }
 
-    // Escape exits Journey cleanly back to Song Select.
     press(&mut s, KeyCode::Escape, now);
     now += Duration::from_millis(50);
     frame(&mut s, now);
@@ -75,20 +66,16 @@ fn pause_quit_during_journey_returns_to_journey_and_exit_clears_state() {
     ready(&mut s, &mut now);
 
     s.open_journey();
-    // Signed out: on offline, with the library.
     s.journey_go_offline();
     s.journey_pick_level(2);
     assert!(s.journey.active);
     s.journey.in_play = true;
 
-    // Leaving a play via Pause -> Quit calls show_select(); during Journey play it returns
-    // to the Journey screen instead of dropping the player to Song Select / Main Menu.
     s.show_select();
     assert!(s.journey.active, "Pause -> Quit returns to Journey");
     assert!(!s.journey.in_play, "show_select must clear in_play");
     assert_eq!(s.scene.name(), "Journey");
 
-    // Explicitly exiting Journey from the Journey screen clears all state.
     s.exit_journey();
     assert!(!s.journey.active, "exit_journey must stop Journey");
     assert!(!s.journey.in_play);
@@ -102,12 +89,10 @@ fn results_screen_next_and_save_on_like_in_journey() {
     ready(&mut s, &mut now);
 
     s.open_journey();
-    // Signed out: on offline, with the library.
     s.journey_go_offline();
     s.journey_pick_level(2);
     let step_before = s.journey.step;
 
-    // Simulate a cached map played from Journey, then hitting Like with save_on_like enabled.
     let base = std::env::temp_dir().join(format!("taiko-journey-res-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let cached_dir = base.join("999 Test Artist - Test Song");
@@ -140,13 +125,11 @@ fn results_screen_next_and_save_on_like_in_journey() {
     std::fs::create_dir_all(&osu_dest).unwrap();
     library::set_songs_folder(Some(osu_dest.clone()));
 
-    // Save from results moves the cached folder into osu-songs and clears playing_cached.
     s.journey_save_current();
     assert!(s.journey.playing_cached.is_none());
     assert!(osu_dest.join("999 Test Artist - Test Song").is_dir());
     assert!(!cached_dir.exists());
 
-    // Next map from results advances step and returns to the Journey screen.
     s.journey_next_from_results(false);
     assert_eq!(s.journey.step, step_before + 1);
     assert_eq!(s.scene.name(), "Journey");
@@ -191,7 +174,6 @@ fn online_journey_fetches_once_and_does_not_spam_when_pool_exhausted() {
     ready(&mut s, &mut now);
 
     s.open_journey();
-    // Poll until the mock server answers.
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline && !s.journey.pool_exhausted {
         now += Duration::from_millis(16);
@@ -203,7 +185,6 @@ fn online_journey_fetches_once_and_does_not_spam_when_pool_exhausted() {
         "empty server batch marks pool_exhausted"
     );
     let count_after = calls.load(Ordering::SeqCst);
-    // Drawing 10 more frames must NOT fire any more JourneyNext requests.
     for _ in 0..10 {
         now += Duration::from_millis(16);
         frame(&mut s, now);
@@ -358,7 +339,6 @@ fn played_attempt_from_journey_wire_compat() {
     assert!(json_j.contains("\"from_journey\":true"));
 }
 
-/// A Journey item for set `set` and difficulty `version`.
 fn item(title: &str, version: &str, set: u32) -> online::JourneyItem {
     online::JourneyItem {
         md5: format!("{set:032}"),
@@ -380,7 +360,6 @@ fn item(title: &str, version: &str, set: u32) -> online::JourneyItem {
     }
 }
 
-/// `src`'s chart, retitled and renamed as a difficulty.
 fn chart_as(src: &std::path::Path, title: &str, version: &str) -> String {
     std::fs::read_to_string(src)
         .unwrap()
@@ -398,8 +377,6 @@ fn chart_as(src: &std::path::Path, title: &str, version: &str) -> String {
         .join("\n")
 }
 
-/// A set unpacked in Journey's cache: its folder and the entry for `version` of its maps
-/// (`(file name, version)`).
 fn cached_set(
     folder_name: &str,
     src: &std::path::Path,
@@ -428,7 +405,6 @@ fn copy(e: &library::Entry) -> library::Entry {
     library::Entry::from_parts(e.path.clone(), e.meta.clone(), e.size, e.modified)
 }
 
-/// Journey up with `queue` as its whole queue, asking for nothing more.
 fn journey_with(s: &mut State, queue: Vec<QueuedMap>) {
     s.open_journey();
     s.journey.gate = None;
@@ -438,9 +414,6 @@ fn journey_with(s: &mut State, queue: Vec<QueuedMap>) {
     s.journey.queue = queue.into();
 }
 
-/// The preview plays Journey's map, not song select's: each cached map (always entry 0 of a
-/// list of its own) is told from the last by its path, a library map by its index, and a map
-/// still on its way plays nothing.
 #[test]
 fn the_journey_preview_follows_journey_maps_not_song_select() {
     let songs = Songs::new("journey-preview", &maps::all());
@@ -515,9 +488,6 @@ fn the_journey_preview_follows_journey_maps_not_song_select() {
     let _ = std::fs::remove_dir_all(&two.0);
 }
 
-/// A cached map played from Journey and saved from its results stays the same entry at the
-/// same index, now where it was saved: Ctrl+R plays it again, and so does playing it from the
-/// Journey screen after quitting, with the difficulty Journey asked for (not the set's first).
 #[test]
 fn a_cached_map_saved_from_its_results_keeps_its_place_and_plays_again() {
     let songs = Songs::new("journey-save-retry", &maps::all());
@@ -552,7 +522,6 @@ fn a_cached_map_saved_from_its_results_keeps_its_place_and_plays_again() {
     assert_eq!(s.library[idx].meta.version, "Oni Two");
     assert!(s.playing_journey());
 
-    // Saved from its results.
     s.cfg.journey_save_to = JourneySaveTo::Own;
     s.journey_save_current();
     let dest = config::own_songs_dir().join(name);
@@ -570,11 +539,9 @@ fn a_cached_map_saved_from_its_results_keeps_its_place_and_plays_again() {
     ));
     let saved_len = s.library.len();
 
-    // Ctrl+R: the same map again.
     s.retry_from(idx, None);
     assert_eq!(s.scene.name(), "Loading");
 
-    // Pause -> Quit, then Play on the Journey screen: the saved map, from the library.
     s.show_select();
     assert_eq!(s.scene.name(), "Journey");
     s.journey_play_current();
@@ -583,8 +550,6 @@ fn a_cached_map_saved_from_its_results_keeps_its_place_and_plays_again() {
     let _ = std::fs::remove_dir_all(&dest);
 }
 
-/// Song select reached any way but Journey's own exit (here its tab) ends the session, so a
-/// play started there isn't taken for Journey's.
 #[test]
 fn song_select_by_its_tab_ends_journey() {
     let songs = Songs::new("journey-songs-tab", &maps::all());
@@ -592,7 +557,6 @@ fn song_select_by_its_tab_ends_journey() {
     let mut now = Instant::now();
     ready(&mut s, &mut now);
     s.open_journey();
-    // Signed out: on offline, with the library.
     s.journey_go_offline();
     s.journey_pick_level(2);
     s.journey.in_play = true;
@@ -610,13 +574,11 @@ fn journey_mods_button_opens_the_mod_select_over_journey() {
     let mut now = Instant::now();
     ready(&mut s, &mut now);
     s.open_journey();
-    // Signed out: on offline, with the library.
     s.journey_go_offline();
     s.journey_pick_level(2);
     now += Duration::from_millis(16);
     frame(&mut s, now);
 
-    // Clicked where it is drawn, as a player does.
     let (x, y) = s
         .hits
         .clone()
@@ -643,7 +605,6 @@ fn journey_mods_button_opens_the_mod_select_over_journey() {
         "the mod select is drawn over Journey"
     );
 
-    // A mod clicked there is on for the next Journey play.
     let (x, y) = s
         .hits
         .clone()
@@ -661,7 +622,6 @@ fn journey_mods_button_opens_the_mod_select_over_journey() {
     assert!(s.mod_select.is_some());
     assert!(!s.cfg.mods.is_empty(), "the mod clicked is on");
 
-    // Escape puts the mod select away and stays in Journey.
     press(&mut s, KeyCode::Escape, now);
     now += Duration::from_millis(16);
     frame(&mut s, now);
@@ -677,7 +637,6 @@ fn escape_from_journey_results_goes_on_to_the_next_map() {
     let mut now = Instant::now();
     ready(&mut s, &mut now);
     s.open_journey();
-    // Signed out: on offline, with the library.
     s.journey_go_offline();
     s.journey_pick_level(2);
     now += Duration::from_millis(16);
@@ -685,7 +644,6 @@ fn escape_from_journey_results_goes_on_to_the_next_map() {
     let played = s.journey.current().unwrap().item.md5.clone();
     let step = s.journey.step;
 
-    // A map played from Journey, on its results.
     s.journey.in_play = true;
     let mut r = ui::Results::new(
         s.library[0].label(),
@@ -702,7 +660,6 @@ fn escape_from_journey_results_goes_on_to_the_next_map() {
     frame(&mut s, now);
     assert_eq!(scene_name(&s), "Journey");
     assert!(!s.journey.in_play);
-    // Counted as played, not skipped, and the next map is up.
     assert_eq!(s.journey.step, step + 1);
     assert_eq!(
         s.journey.history.last().unwrap().outcome,
@@ -713,8 +670,6 @@ fn escape_from_journey_results_goes_on_to_the_next_map() {
     }
 }
 
-/// Signed out, Journey asks to log in, make an account or go on offline, and says what offline
-/// leaves out; it fetches nothing meanwhile.
 #[test]
 fn signed_out_journey_offers_log_in_register_or_offline() {
     let songs = Songs::new("journey-signed-out", &maps::all());
@@ -736,20 +691,17 @@ fn signed_out_journey_offers_log_in_register_or_offline() {
     }
     assert!(!s.hits.iter().any(|h| h.hit == hit::Hit::ModsButton));
 
-    // Log in: the account form, Journey left.
     s.click(hit::Hit::JourneyLogin(false), None);
     frame(&mut s, now);
     assert!(!s.journey.active);
     assert_eq!(scene_name(&s), "MpMenu");
     assert_eq!(s.mp_menu.form, multiplayer::Form::Main);
 
-    // Make an account: the sign-up form.
     s.open_journey();
     press(&mut s, KeyCode::KeyR, now);
     assert!(!s.journey.active);
     assert_eq!(s.mp_menu.form, multiplayer::Form::Register);
 
-    // Offline: Journey picks from the library.
     s.open_journey();
     press(&mut s, KeyCode::KeyO, now);
     assert_eq!(s.journey.offline, Some(Gate::SignedOut));
@@ -760,8 +712,6 @@ fn signed_out_journey_offers_log_in_register_or_offline() {
     assert!(!s.journey.queue.is_empty());
 }
 
-/// A server answering the first `fail` Journey requests with a dropped connection, then with
-/// an empty Journey batch.
 fn flaky_server(fail: usize) -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -771,7 +721,6 @@ fn flaky_server(fail: usize) -> (String, Arc<AtomicUsize>) {
         for stream in listener.incoming().flatten() {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
-            // Only Journey's requests: the account check and the social connection go here too.
             if reader.read_line(&mut line).is_err() || !line.contains("ourney") {
                 continue;
             }
@@ -793,7 +742,6 @@ fn flaky_server(fail: usize) -> (String, Arc<AtomicUsize>) {
     (format!("127.0.0.1:{}", addr.port()), calls)
 }
 
-/// Frames until `done`, for at most 3 s.
 fn frames_until(s: &mut State, now: &mut Instant, done: impl Fn(&State) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline && !done(s) {
@@ -803,9 +751,6 @@ fn frames_until(s: &mut State, now: &mut Instant, done: impl Fn(&State) -> bool)
     }
 }
 
-/// The server dropping for a few seconds goes unnoticed; down for longer with nothing to play,
-/// Journey says so and offers to go on offline, keeps asking, and goes on by itself once the
-/// server answers.
 #[test]
 fn a_short_server_drop_is_retried_quietly_and_a_long_one_offers_offline() {
     let (server, calls) = flaky_server(1);
@@ -822,18 +767,15 @@ fn a_short_server_drop_is_retried_quietly_and_a_long_one_offers_offline() {
     assert_eq!(s.journey.gate, None, "signed in: no offer");
     frames_until(&mut s, &mut now, |s| s.journey.outage_since.is_some());
     assert!(s.journey.outage_since.is_some(), "the first request failed");
-    // Within the grace: still online, nothing asked.
     assert_eq!(s.journey.gate, None);
     assert!(!s.journey.local_mode);
 
-    // Down for longer than the grace, with nothing to play: Journey asks.
     s.journey.outage_since = Some(Instant::now() - OUTAGE_GRACE - Duration::from_secs(1));
     now += Duration::from_millis(16);
     frame(&mut s, now);
     assert_eq!(s.journey.gate, Some(Gate::ServerDown));
     assert!(s.hits.iter().any(|h| h.hit == hit::Hit::JourneyOffline));
 
-    // Retry: the server answers now, and Journey goes on online.
     s.click(hit::Hit::JourneyRetry, None);
     frames_until(&mut s, &mut now, |s| s.journey.gate.is_none());
     assert_eq!(s.journey.gate, None);
@@ -842,8 +784,6 @@ fn a_short_server_drop_is_retried_quietly_and_a_long_one_offers_offline() {
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
-/// Offline for an outage, Journey plays the library and asks the server again now and then:
-/// once it answers, Journey is back online.
 #[test]
 fn offline_for_an_outage_goes_back_online_when_the_server_answers() {
     let (server, _calls) = flaky_server(0);
@@ -865,7 +805,6 @@ fn offline_for_an_outage_goes_back_online_when_the_server_answers() {
     s.journey_pick_level(2);
     assert!(!s.journey.queue.is_empty(), "the library's maps");
 
-    // The next probe is due: the server answers.
     s.journey.next_probe = Some(Instant::now());
     frames_until(&mut s, &mut now, |s| s.journey.offline.is_none());
     assert_eq!(s.journey.offline, None);
@@ -876,8 +815,6 @@ fn offline_for_an_outage_goes_back_online_when_the_server_answers() {
     );
 }
 
-/// Back goes to the map before, by key or its button; moving on past it again sends no second
-/// skip and keeps how it ended.
 #[test]
 fn journey_goes_back_and_forward_through_its_maps() {
     let songs = Songs::new("journey-back", &maps::all());
@@ -907,7 +844,6 @@ fn journey_goes_back_and_forward_through_its_maps() {
     now += Duration::from_millis(16);
     frame(&mut s, now);
 
-    // The Back button, then the key.
     s.click(hit::Hit::Key(KeyCode::ArrowLeft), None);
     assert_eq!(title(&s), "Song 1");
     press(&mut s, KeyCode::ArrowLeft, now);
@@ -915,7 +851,6 @@ fn journey_goes_back_and_forward_through_its_maps() {
     assert_eq!(s.journey.step, 0);
     assert!(s.journey.history.is_empty());
 
-    // Forward again through the same maps.
     press(&mut s, KeyCode::ArrowRight, now);
     assert_eq!(title(&s), "Song 1");
     assert_eq!(s.journey.history.len(), 1);
@@ -929,7 +864,6 @@ fn journey_updates_stars_and_potential_pp_for_current_map_and_mods() {
     let mut now = Instant::now();
     ready(&mut s, &mut now);
 
-    // Seed stale pp as left behind by Song Select.
     s.preview.potential = Some([999.0, 950.0, 900.0]);
     let map_path = s.library[0].path.clone();
     let bytes = std::fs::read(&map_path).unwrap();
@@ -941,7 +875,6 @@ fn journey_updates_stars_and_potential_pp_for_current_map_and_mods() {
     assert!(dt_sr > nomod_sr + 0.05, "fixture must scale up with DT");
 
     let mut q_item = item("Star Test", "Oni", 8100);
-    // Deliberately different from the real chart so we prove live calculation takes over.
     q_item.stars = 1.23;
     journey_with(
         &mut s,
@@ -951,7 +884,6 @@ fn journey_updates_stars_and_potential_pp_for_current_map_and_mods() {
         }],
     );
 
-    // Wait for Potentials worker to populate real pp and stars for the Journey map.
     frames_until(&mut s, &mut now, |s| {
         s.preview
             .potential
@@ -973,7 +905,6 @@ fn journey_updates_stars_and_potential_pp_for_current_map_and_mods() {
         c.texts.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>()
     );
 
-    // Enable DT: both star rating and potential pp must update.
     s.cfg.mods = dt;
     frames_until(&mut s, &mut now, |s| {
         s.preview
@@ -993,7 +924,6 @@ fn journey_updates_stars_and_potential_pp_for_current_map_and_mods() {
         "star chip must show DT star rating {dt_label}"
     );
 
-    // A map still downloading/pending must clear potential pp rather than keep the previous one.
     s.journey.queue[0].source = MapSource::Pending;
     now += Duration::from_millis(16);
     frame(&mut s, now);
@@ -1007,7 +937,6 @@ fn journey_embedded_preview_stays_inside_card_and_scrubs_on_drag() {
     let mut now = Instant::now();
     ready(&mut s, &mut now);
 
-    // Simulate entering Journey straight from Main Menu (preview.bare still false).
     s.preview.bare = false;
     let map_path = s.library[0].path.clone();
     let mut q_item = item("Preview Bounds", "Oni", 8200);
@@ -1024,13 +953,10 @@ fn journey_embedded_preview_stays_inside_card_and_scrubs_on_drag() {
     now += Duration::from_millis(300);
     let c = frame(&mut s, now);
 
-    // Must never render the classic hint outside the Journey card.
     assert!(
         !c.texts.iter().any(|(_, t)| t.contains("wheel to scroll")),
         "embedded Journey timeline must not draw overflow scroll hint"
     );
-    // Card spans y = 76..424 at virtual height 480; bottom action bar starts at 432.
-    // No text may sit in the gap between the card bottom (424) and the action bar (432).
     for (range, text) in &c.texts {
         if range.is_empty() {
             continue;
@@ -1049,7 +975,6 @@ fn journey_embedded_preview_stays_inside_card_and_scrubs_on_drag() {
         );
     }
 
-    // The top bar's EXPLORE label must not be crossed by the horizontal track line (y = 48..50).
     let explore_range = c
         .texts
         .iter()
@@ -1072,7 +997,6 @@ fn journey_embedded_preview_stays_inside_card_and_scrubs_on_drag() {
         "top lane track line must stop before the EXPLORE label (left={explore_left:.1})"
     );
 
-    // Hovering and dragging over the Journey density graph must show Pointer and scrub.
     let rect = s
         .preview
         .graph_rect()
@@ -1095,7 +1019,6 @@ fn journey_embedded_preview_stays_inside_card_and_scrubs_on_drag() {
         "pressing on Journey timeline starts scrub"
     );
     let first_t = s.scrubbing.unwrap().1;
-    // Force throttle window elapsed so drag updates immediately.
     s.scrubbing = Some((Instant::now() - Duration::from_millis(100), first_t));
     let drag_cursor = s.mouse_moved(to_px(gx1, gy).0, to_px(gx1, gy).1);
     assert_eq!(drag_cursor, winit::window::CursorIcon::Pointer);
@@ -1114,7 +1037,6 @@ fn journey_match_profile_gauge_marker_matches_its_zone() {
     let mut now = Instant::now();
     ready(&mut s, &mut now);
 
-    // Comfort 7.76*, map 8.05* (+0.29*): stretch (red) marker must sit inside the red stretch zone.
     let mut q_item = item("Stretch Pick", "Oni", 8300);
     q_item.stars = 8.05;
     journey_with(
@@ -1182,7 +1104,6 @@ fn journey_level_picker_offers_auto_and_esc_returns_to_active_card() {
         for stream in listener.incoming().flatten() {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
-            // Only Journey's requests: the account check and social connection arrive here too.
             if reader.read_line(&mut line).is_err() || !line.contains("JourneyNext") {
                 continue;
             }
@@ -1214,7 +1135,6 @@ fn journey_level_picker_offers_auto_and_esc_returns_to_active_card() {
     assert_eq!(s.journey.auto_comfort_stars, Some(7.76));
     assert_eq!(s.journey.target_stars, None);
 
-    // Step manual level up to 8.00*, then open the level picker.
     s.click(hit::Hit::JourneyLevelStep(1), None);
     assert_eq!(s.journey.target_stars, Some(8.0));
     frames_until(&mut s, &mut now, |s| !s.journey.queue.is_empty());
@@ -1231,13 +1151,11 @@ fn journey_level_picker_offers_auto_and_esc_returns_to_active_card() {
         "Auto row must show server-estimated comfort stars"
     );
 
-    // Esc closes the picker back to the active Journey card instead of exiting Journey.
     press(&mut s, KeyCode::Escape, now);
     assert!(!s.journey.needs_level);
     assert!(s.journey.active);
     assert_eq!(s.scene.name(), "Journey");
 
-    // Reopen and choose Auto: clears target_stars and requests fresh auto picks from server.
     s.click(hit::Hit::JourneyLevelOpen, None);
     s.click(hit::Hit::JourneyLevelAuto, None);
     assert!(!s.journey.needs_level);
@@ -1263,7 +1181,6 @@ fn journey_card_displays_map_status_badge() {
     let mut now = Instant::now();
     ready(&mut s, &mut now);
 
-    // Graveyard osu! map shows GRAVEYARD rather than just "osu!".
     let mut gy_item = item("Graveyard Pick", "Oni", 9101);
     gy_item.stars = 6.5;
     s.set_status.insert(9101, Some("graveyard".into()));
@@ -1282,13 +1199,11 @@ fn journey_card_displays_map_status_badge() {
         c.texts.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>()
     );
 
-    // Ranked map shows RANKED.
     s.set_status.insert(9101, Some("ranked".into()));
     now += Duration::from_millis(16);
     let c = frame(&mut s, now);
     assert!(c.texts.iter().any(|(_, t)| t == "RANKED"));
 
-    // Custom approved vs unapproved custom map.
     let mut custom_item = item("Custom Pick", "Oni", 9102);
     custom_item.set_id = None;
     custom_item.custom_id = Some(42);
@@ -1302,7 +1217,6 @@ fn journey_card_displays_map_status_badge() {
     let c = frame(&mut s, now);
     assert!(c.texts.iter().any(|(_, t)| t == "CUSTOM APPROVED"));
 
-    // Unknown osu! set triggers on-demand status lookup wait on Journey.
     let unknown_item = item("Fresh Set", "Oni", 9199);
     s.journey.queue[0].item = unknown_item;
     s.status_wait = None;
@@ -1346,7 +1260,6 @@ fn journey_rate_keys_and_stepper_change_speed_without_resetting_queue() {
     now += Duration::from_millis(300);
     let c = frame(&mut s, now);
 
-    // Bottom bar shows the rate stepper with working [-] and [+] hit targets.
     assert!(
         c.texts.iter().any(|(_, t)| t == "1.00x"),
         "Journey bottom bar must show 1.00x rate stepper"
@@ -1361,7 +1274,6 @@ fn journey_rate_keys_and_stepper_change_speed_without_resetting_queue() {
         "Journey bottom bar must expose BracketLeft/BracketRight stepper buttons"
     );
 
-    // Pressing ] steps map speed up by 0.05x without switching Journey to manual level or wiping queue.
     press(&mut s, KeyCode::BracketRight, now);
     assert!((s.cfg.rate - 1.05).abs() < 1e-9, "rate was {}", s.cfg.rate);
     assert_eq!(
@@ -1371,7 +1283,6 @@ fn journey_rate_keys_and_stepper_change_speed_without_resetting_queue() {
     assert_eq!(s.journey.queue.len(), 2, "] must not clear Journey queue");
     assert_eq!(s.journey.current().unwrap().item.title, "Rate Song A");
 
-    // Clicking the stepper's - button twice steps down to 0.95x and updates the readout.
     s.click(hit::Hit::Key(KeyCode::BracketLeft), None);
     s.click(hit::Hit::Key(KeyCode::BracketLeft), None);
     assert!((s.cfg.rate - 0.95).abs() < 1e-9, "rate was {}", s.cfg.rate);
@@ -1383,7 +1294,6 @@ fn journey_rate_keys_and_stepper_change_speed_without_resetting_queue() {
         "stepper readout must update to 0.95x"
     );
 
-    // Shift + ] jumps by +0.25x (to 1.20x) and live star rating updates on the same map.
     s.modifiers_shift = true;
     press(&mut s, KeyCode::BracketRight, now);
     s.modifiers_shift = false;
@@ -1402,7 +1312,6 @@ fn journey_rate_keys_and_stepper_change_speed_without_resetting_queue() {
         "star chip must update to 1.25x rating {fast_label}"
     );
 
-    // Enabling DT hides the custom rate stepper (mod overrides speed) and shows the DT badge.
     s.cfg.mods = mods::Mods::parse("DT");
     now += Duration::from_millis(16);
     let c_dt = frame(&mut s, now);
@@ -1419,8 +1328,6 @@ fn journey_rate_keys_and_stepper_change_speed_without_resetting_queue() {
     );
 }
 
-/// The Discord status shows a Journey session: the Journey screen, and loading and the results
-/// of a map played from it, while a map played from song select stays as it was.
 #[test]
 fn discord_status_shows_journey_maps_as_journey() {
     let songs = Songs::new("journey-presence", &maps::all());
@@ -1437,7 +1344,6 @@ fn discord_status_shows_journey_maps_as_journey() {
     let cur = s.journey.current().unwrap();
     assert!(details.contains(&cur.item.title), "{details}");
 
-    // Loading a map from Journey.
     s.journey.in_play = true;
     s.start_loading_from(0, None);
     assert_eq!(scene_name(&s), "Loading");
@@ -1451,7 +1357,6 @@ fn discord_status_shows_journey_maps_as_journey() {
     assert_eq!(details, s.library[0].label());
     assert_eq!(state, "Journey: Loading...");
 
-    // Its results.
     let results = |s: &State| {
         let mut r = ui::Results::new(
             s.library[0].label(),
@@ -1467,13 +1372,11 @@ fn discord_status_shows_journey_maps_as_journey() {
         "Journey: Looking at the results"
     );
 
-    // The same results outside Journey say nothing of it.
     s.journey.in_play = false;
     s.scene = results(&s);
     assert_eq!(s.presence_text().unwrap().1, "Looking at the results");
 }
 
-/// The fields of the `JourneyNext` request somewhere in a message as sent.
 fn journey_next_of(val: &serde_json::Value) -> Option<&serde_json::Value> {
     match val {
         serde_json::Value::Object(m) => m
@@ -1483,8 +1386,6 @@ fn journey_next_of(val: &serde_json::Value) -> Option<&serde_json::Value> {
     }
 }
 
-/// Journey's gear opens its settings: a focus or a chill session is kept in the config and asks
-/// the server again with it, the queue filled anew; Esc closes the panel, not Journey.
 #[test]
 fn journey_settings_ask_the_server_for_a_focus_and_a_chill_session() {
     let songs = Songs::new("journey-settings", &maps::all());
@@ -1546,7 +1447,6 @@ fn journey_settings_ask_the_server_for_a_focus_and_a_chill_session() {
         "a plain Journey asks for no focus, no chill, and no length bounds"
     );
 
-    // The gear sits on the action bar and opens the modal panel.
     let c = frame(&mut s, now);
     assert!(s.hits.iter().any(|h| h.hit == hit::Hit::JourneySettings));
     drop(c);
@@ -1554,7 +1454,6 @@ fn journey_settings_ask_the_server_for_a_focus_and_a_chill_session() {
     assert_eq!(s.journey.settings, Some(0));
     let c = frame(&mut s, now);
     assert!(c.texts.iter().any(|(_, t)| t == "JOURNEY SETTINGS"));
-    // Modal blocks underlying Journey controls and hides marathon-only options in Manual mode.
     assert!(!s.hits.iter().any(|h| h.hit == hit::Hit::ModsButton));
     assert!(!shows(&c, "Hardcore"));
     assert!(!shows(&c, "Between maps"));
@@ -1566,7 +1465,6 @@ fn journey_settings_ask_the_server_for_a_focus_and_a_chill_session() {
             .any(|h| h.hit == hit::Hit::JourneyFocus(JourneyFocus::Streams))
     );
 
-    // Focus on streams: kept, and the queue is filled again with it.
     let asked = seen.lock().unwrap().len();
     s.click(hit::Hit::JourneyFocus(JourneyFocus::Streams), None);
     assert_eq!(s.cfg.journey_focus, JourneyFocus::Streams);
@@ -1578,7 +1476,6 @@ fn journey_settings_ask_the_server_for_a_focus_and_a_chill_session() {
         seen.lock().unwrap()
     );
 
-    // Arrow keys work the panel: down to Length -> Standard (1-4m), down to Chill -> On.
     let asked = seen.lock().unwrap().len();
     press(&mut s, KeyCode::ArrowDown, now);
     s.click(
@@ -1616,8 +1513,6 @@ fn journey_settings_ask_the_server_for_a_focus_and_a_chill_session() {
         seen.lock().unwrap()
     );
 
-    // Non-stop changes nothing asked of the server when length is explicit: the queue stays,
-    // and only Skip intros and the Up next card appear (not Hardcore / Between maps).
     let queued = s.journey.queue.front().map(|q| q.item.md5.clone());
     s.click(hit::Hit::JourneyFlow(JourneyFlow::Nonstop), None);
     assert_eq!(s.cfg.journey_flow, JourneyFlow::Nonstop);
@@ -1629,7 +1524,6 @@ fn journey_settings_ask_the_server_for_a_focus_and_a_chill_session() {
     assert!(!shows(&c, "Between maps"));
     assert!(!shows(&c, "Save maps"));
 
-    // Marathon reveals Hardcore, Between maps, and Save maps, and caps Length::Any at 5 minutes.
     s.click(
         hit::Hit::JourneyLength(crate::config::JourneyLength::Any),
         None,
@@ -1641,7 +1535,6 @@ fn journey_settings_ask_the_server_for_a_focus_and_a_chill_session() {
     assert!(shows(&c, "Between maps"));
     assert!(shows(&c, "Save maps"));
     assert!(shows(&c, "Up next card"));
-    // Rows: Focus, Length, Rates, Chill, Flow, Between maps, Skip intros, Up next card, Hardcore, Save.
     assert!(s.cfg.journey_up_next);
     s.click(hit::Hit::JourneySetting(7, 1), None);
     assert!(!s.cfg.journey_up_next);
@@ -1664,7 +1557,6 @@ fn journey_settings_ask_the_server_for_a_focus_and_a_chill_session() {
         seen.lock().unwrap()
     );
 
-    // Esc closes the panel; Journey stays, and opened again it keeps the settings.
     press(&mut s, KeyCode::Escape, now);
     assert_eq!(s.journey.settings, None);
     assert!(s.journey.active);
@@ -1675,7 +1567,6 @@ fn journey_settings_ask_the_server_for_a_focus_and_a_chill_session() {
     assert!(s.journey.marathon_cap);
 }
 
-/// Offline, a chill session goes without the stretch maps, and the level asked for stays.
 #[test]
 fn an_offline_chill_journey_has_no_stretch_maps() {
     let songs = Songs::new("journey-chill", &maps::all());
@@ -1715,8 +1606,6 @@ fn an_offline_chill_journey_has_no_stretch_maps() {
     assert!(!seen.iter().any(|r| r == "stretch"), "chill: {seen:?}");
 }
 
-/// Non-stop: a Journey play's results go on to the next map by themselves, which starts as
-/// soon as it's ready; Esc on the results stops there instead.
 #[test]
 fn nonstop_journey_goes_from_results_straight_into_the_next_map() {
     let songs = Songs::new("journey-nonstop", &maps::all());
@@ -1743,14 +1632,12 @@ fn nonstop_journey_goes_from_results_straight_into_the_next_map() {
         s.scene = crate::screens::results::ResultsScreen::scene(Box::new(r), 0, None);
     };
 
-    // Fresh results count down, and stay.
     results_up(&mut s, now, 1);
     now += Duration::from_millis(16);
     let c = frame(&mut s, now);
     assert_eq!(scene_name(&s), "Results");
     assert!(c.texts.iter().any(|(_, t)| t.starts_with("Next map in")));
 
-    // Past the countdown, on to the next map, which starts by itself.
     now += Duration::from_secs(5);
     frame(&mut s, now);
     assert_eq!(s.journey.step, step + 1);
@@ -1763,7 +1650,6 @@ fn nonstop_journey_goes_from_results_straight_into_the_next_map() {
     assert!(s.journey.in_play, "the next map starts without a key");
     assert_ne!(scene_name(&s), "Journey");
 
-    // Esc on the results: the next map is up, waiting.
     s.scene = crate::screens::journey::JourneyScreen::scene();
     results_up(&mut s, now, 1);
     press(&mut s, KeyCode::Escape, now);
@@ -1774,7 +1660,6 @@ fn nonstop_journey_goes_from_results_straight_into_the_next_map() {
     assert_eq!(scene_name(&s), "Journey");
     assert!(!s.journey.in_play);
 
-    // Reading the results (scrolling them) holds the countdown.
     results_up(&mut s, now, 1);
     press(&mut s, KeyCode::ArrowDown, now);
     now += Duration::from_secs(10);
@@ -1782,8 +1667,6 @@ fn nonstop_journey_goes_from_results_straight_into_the_next_map() {
     assert_eq!(scene_name(&s), "Results");
 }
 
-/// Non-stop: a medal earned on the results holds the countdown until it has gone, so the next
-/// map doesn't start under it.
 #[test]
 fn nonstop_waits_for_a_medal_on_the_results() {
     let songs = Songs::new("journey-nonstop-medal", &maps::all());
@@ -1812,13 +1695,11 @@ fn nonstop_waits_for_a_medal_on_the_results() {
     frame(&mut s, now);
     assert!(s.unlock.showing(), "the medal is up on the results");
 
-    // Long past the countdown: still the results while the medal is up.
     now += Duration::from_secs(10);
     frame(&mut s, now);
     assert_eq!(scene_name(&s), "Results");
     assert_eq!(s.journey.step, step);
 
-    // The medal gone, the countdown starts over from its whole length.
     s.unlock = Default::default();
     now += Duration::from_millis(16);
     let c = frame(&mut s, now);
@@ -1832,8 +1713,6 @@ fn nonstop_waits_for_a_medal_on_the_results() {
     assert_eq!(s.journey.step, step + 1);
 }
 
-/// Non-stop shows what's up next near a map's end and in its breaks, and N in a play says no
-/// to it: it leaves the queue and the server hears of it as a skip.
 #[test]
 fn nonstop_shows_up_next_in_breaks_and_n_says_no_to_it() {
     let songs = Songs::new("journey-up-next", &maps::all());
@@ -1845,7 +1724,6 @@ fn nonstop_shows_up_next_in_breaks_and_n_says_no_to_it() {
         n.end_time = t;
         n
     };
-    // Notes every 200 ms to 10 s, a 10 s break, then on to 60 s.
     let mut notes: Vec<_> = (0..=50).map(|i| note_at(i as f64 * 200.0)).collect();
     notes.extend((0..=200).map(|i| note_at(20_000.0 + i as f64 * 200.0)));
     use crate::screens::journey::up_next_due;
@@ -1891,14 +1769,12 @@ fn nonstop_shows_up_next_in_breaks_and_n_says_no_to_it() {
         .map(|q| q.item.title.as_str())
         .collect();
     assert_eq!(titles, ["Playing", "This One"]);
-    // The map played isn't touched: with nothing after it, N does nothing.
     s.journey_skip_upcoming();
     s.journey_skip_upcoming();
     assert_eq!(s.journey.queue.len(), 1);
     assert_eq!(s.journey.queue[0].item.title, "Playing");
 }
 
-/// A marathon Journey up on the wheel, its first map loading: offline, with the library.
 fn marathon(name: &str, cfg: Config) -> (State, Songs, Instant) {
     let songs = Songs::new(name, &maps::all());
     let mut cfg = cfg;
@@ -1921,7 +1797,6 @@ fn marathon(name: &str, cfg: Config) -> (State, Songs, Instant) {
     (s, songs, now)
 }
 
-/// The play up now ends with every note gone by unhit (a fail), its outro skipped.
 fn miss_the_rest(s: &mut State, now: &mut Instant) {
     let game = s.play.as_deref_mut().expect("a play");
     game.run_out_of_notes();
@@ -1929,8 +1804,6 @@ fn miss_the_rest(s: &mut State, now: &mut Instant) {
     assert!(wait_for(s, now, |s| scene_name(s) != "Play"));
 }
 
-/// A marathon goes from map to map with no results: the wheel turns to the next map, which
-/// starts by itself past its intro, and each map is counted as Journey counts a play.
 #[test]
 fn a_marathon_goes_from_map_to_map_with_no_results() {
     let (mut s, _songs, mut now) = marathon("journey-marathon", harness::config());
@@ -1941,7 +1814,6 @@ fn a_marathon_goes_from_map_to_map_with_no_results() {
     let game = harness::game(&s).unwrap();
     assert!(!game.can_skip(), "the intro is skipped");
 
-    // Played through: no results, on to the wheel and the next map.
     let map = game.map().clone();
     super::flows::play_out(
         &mut s,
@@ -1967,7 +1839,6 @@ fn a_marathon_goes_from_map_to_map_with_no_results() {
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
     assert_ne!(s.journey.current().unwrap().item.md5, first);
 
-    // A fail goes on too (not hardcore).
     miss_the_rest(&mut s, &mut now);
     assert_eq!(scene_name(&s), "Marathon");
     let m = s.journey.marathon.as_ref().unwrap();
@@ -1979,7 +1850,6 @@ fn a_marathon_goes_from_map_to_map_with_no_results() {
     );
 }
 
-/// Hardcore: the first failed map ends the marathon, on its summary; Enter goes back to Journey.
 #[test]
 fn a_hardcore_marathon_ends_on_its_first_fail() {
     let mut cfg = harness::config();
@@ -1995,7 +1865,6 @@ fn a_hardcore_marathon_ends_on_its_first_fail() {
     );
     let c = frame(&mut s, now);
     assert!(shows(&c, "HARDCORE: A FAIL ENDS IT"));
-    // It stays on the summary.
     for _ in 0..10 {
         now += Duration::from_millis(500);
         frame(&mut s, now);
@@ -2007,8 +1876,6 @@ fn a_hardcore_marathon_ends_on_its_first_fail() {
     assert!(s.journey.active);
 }
 
-/// A marathon's pause menu skips the map being played (no score, a skip for Journey) or ends
-/// the marathon, which shows what it came to.
 #[test]
 fn a_marathons_pause_menu_skips_the_map_or_ends_the_marathon() {
     let (mut s, _songs, mut now) = marathon("journey-marathon-pause", harness::config());
@@ -2036,7 +1903,6 @@ fn a_marathons_pause_menu_skips_the_map_or_ends_the_marathon() {
 
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
     assert_ne!(s.journey.current().unwrap().item.md5, first);
-    // Up from Continue is the last item: End the marathon.
     press(&mut s, KeyCode::Escape, now);
     press(&mut s, KeyCode::ArrowUp, now);
     press(&mut s, KeyCode::Enter, now);
@@ -2050,8 +1916,6 @@ fn a_marathons_pause_menu_skips_the_map_or_ends_the_marathon() {
     assert!(s.journey.marathon.is_none());
 }
 
-/// Between two maps, Space holds the marathon and Enter starts the next map at once; Esc
-/// ends it there.
 #[test]
 fn a_marathons_wheel_holds_goes_on_and_ends_by_key() {
     let (mut s, _songs, mut now) = marathon("journey-marathon-wheel", harness::config());
@@ -2066,7 +1930,6 @@ fn a_marathons_wheel_holds_goes_on_and_ends_by_key() {
     assert!(shows(&c, "Held: Space to go on"));
     press(&mut s, KeyCode::Space, now);
     press(&mut s, KeyCode::Enter, now);
-    // Enter doesn't wait out the wheel: it starts once loaded.
     let start = now;
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
     assert!(now.duration_since(start) < crate::screens::marathon::MARATHON_GAP);
@@ -2113,8 +1976,6 @@ fn quitting_the_marathon_wheel_stops_its_music() {
     assert_eq!(s.audio.as_ref().unwrap().position_ms(now), None);
 }
 
-/// A marathon's combo carries on from map to map until a miss, a play that isn't the player's
-/// own, or a map left partway; its best is kept.
 #[test]
 fn a_marathon_combo_carries_from_map_to_map_until_it_breaks() {
     use crate::journey::Marathon;
@@ -2123,26 +1984,21 @@ fn a_marathon_combo_carries_from_map_to_map_until_it_breaks() {
     assert_eq!(m.track_combo(120, 0, true), (0, 120));
     m.map_ended();
     assert_eq!(m.combo, 120);
-    // The next map adds to it.
     m.map_started();
     assert_eq!(m.combo_now, 120);
     assert_eq!(m.track_combo(80, 0, true), (120, 200));
-    // A miss breaks it: from there on only the map's own combo counts.
     assert_eq!(m.track_combo(0, 1, true).1, 0);
     assert_eq!(m.track_combo(30, 1, true).1, 30);
     m.map_ended();
     assert_eq!(m.combo, 30);
     assert_eq!(m.best_combo, 200);
-    // A retry starts the map over from the combo carried into it.
     m.map_started();
     assert_eq!(m.track_combo(10, 0, true).1, 40);
     m.map_started();
     assert_eq!(m.track_combo(5, 0, true).1, 35);
-    // Not the player's own play (Autoplay, unranked mods): nothing carries on.
     assert_eq!(m.track_combo(6, 0, false).1, 0);
     m.map_ended();
     assert_eq!(m.combo, 0);
-    // Left partway: broken.
     m.map_started();
     m.track_combo(50, 0, true);
     m.combo_broken();
@@ -2150,8 +2006,6 @@ fn a_marathon_combo_carries_from_map_to_map_until_it_breaks() {
     assert_eq!(m.best_combo, 200);
 }
 
-/// In a marathon the combo of a map played through carries onto the wheel and into the next
-/// map's corner; skipping a map breaks it. The wheel's buttons do what their keys do.
 #[test]
 fn a_marathon_shows_its_combo_on_the_wheel_and_in_the_next_map() {
     let (mut s, _songs, mut now) = marathon("journey-marathon-combo", harness::config());
@@ -2173,20 +2027,16 @@ fn a_marathon_shows_its_combo_on_the_wheel_and_in_the_next_map() {
         assert!(shows(&c, label), "{label}");
     }
 
-    // Start now: the next map doesn't wait out the wheel, and starts from the carried combo,
-    // shown in its corner.
     s.click(hit::Hit::Key(KeyCode::Enter), None);
     let start = now;
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
     assert!(now.duration_since(start) < crate::screens::marathon::MARATHON_GAP);
     assert_eq!(s.journey.marathon.as_ref().unwrap().combo_now, carried);
-    // The game's clock started on the real clock, far behind the test's by now.
     now = Instant::now();
     let c = frame(&mut s, now);
     assert_eq!(scene_name(&s), "Play");
     assert!(shows(&c, &format!("x{carried}")));
 
-    // Skipping it from the pause menu breaks the combo.
     press(&mut s, KeyCode::Escape, now);
     press(&mut s, KeyCode::ArrowDown, now);
     press(&mut s, KeyCode::Enter, now);
@@ -2194,7 +2044,6 @@ fn a_marathon_shows_its_combo_on_the_wheel_and_in_the_next_map() {
     let m = s.journey.marathon.as_ref().unwrap();
     assert_eq!((m.combo, m.best_combo), (0, carried));
 
-    // Hold keeps the wheel up past its time; its button then says Go on.
     s.click(hit::Hit::Key(KeyCode::Space), None);
     for _ in 0..12 {
         now += Duration::from_millis(250);
@@ -2208,9 +2057,6 @@ fn a_marathon_shows_its_combo_on_the_wheel_and_in_the_next_map() {
     assert!(s.journey.marathon.as_ref().unwrap().ended.is_some());
 }
 
-/// The wheel says at what speed the map up next plays (a recommended rate, or DT over it), with
-/// its BPM and length at that speed: the server's are already at the recommended rate, so they
-/// aren't scaled twice. The in-play "Up next" card says the same.
 #[test]
 fn a_marathon_shows_the_speed_of_the_map_up_next() {
     let songs = Songs::new("journey-marathon-rate", &maps::all());
@@ -2222,7 +2068,6 @@ fn a_marathon_shows_the_speed_of_the_map_up_next() {
     s.open_journey();
     s.journey_go_offline();
     s.journey_pick_level(2);
-    // Up next: 180 BPM and 2:00 at 1.0x, sent at 1.15x. After it: 2:30, at 1.0x.
     let mut it = item("Rate Wheel Song", "Oni", 5252);
     it.bpm = 207.0;
     it.length_ms = 104_348;
@@ -2248,7 +2093,6 @@ fn a_marathon_shows_the_speed_of_the_map_up_next() {
     assert!(shows(&c, "1:44"), "length at 1.15x");
     assert!(shows(&c, "Length 2:30") && !shows(&c, "2:30  ·"));
 
-    // DT over it: the map plays at 1.50x of its own 180 BPM, and so does the one after it.
     s.cfg.mods.toggle(crate::mods::Mod::DoubleTime);
     queue(&mut s);
     now += Duration::from_millis(16);
@@ -2277,9 +2121,6 @@ fn a_marathon_shows_the_speed_of_the_map_up_next() {
     assert!(shows(&c, "2:00"), "1.0x: the map's own length");
 }
 
-/// Plays the map up through (every note hit) until the marathon has counted it, the next map
-/// loading meanwhile (given the moment its thread needs). `before_end`: done once, 10 s before
-/// the last note.
 fn play_marathon_map(s: &mut State, now: &mut Instant, mut before_end: impl FnMut(&mut State)) {
     let map = harness::game(s).unwrap().map().clone();
     let last = map.notes.last().map_or(0.0, |n| n.end_time.max(n.time));
@@ -2314,8 +2155,6 @@ fn play_marathon_map(s: &mut State, now: &mut Instant, mut before_end: impl FnMu
     panic!("the map never ended");
 }
 
-/// Seamless: the next map loads during the last one and starts on its last note, with no wheel
-/// in between, past its intro.
 #[test]
 fn a_seamless_marathon_goes_from_the_last_note_straight_into_the_next_map() {
     let mut cfg = harness::config();
@@ -2339,8 +2178,6 @@ fn a_seamless_marathon_goes_from_the_last_note_straight_into_the_next_map() {
     assert!(!harness::game(&s).unwrap().can_skip(), "past its intro");
 }
 
-/// A map loaded ahead of time that is no longer up next (N said no to it) is dropped so the
-/// replacement map preloads and starts instead — never the vetoed map.
 #[test]
 fn a_seamless_marathon_never_starts_a_map_no_longer_up_next() {
     let mut cfg = harness::config();
@@ -2367,18 +2204,13 @@ fn a_seamless_marathon_never_starts_a_map_no_longer_up_next() {
     assert_eq!(s.journey.current().unwrap().item.md5, instead);
 }
 
-/// Hardcore marathon closes both bypasses: Pause menu hides Skip & Retry, Ctrl+R / Backquote do
-/// nothing, and calling `marathon_skip_map` ends Hardcore instead of continuing. In a normal
-/// marathon, retrying breaks the carried combo so misses cannot be undone.
 #[test]
 fn hardcore_blocks_skip_and_retry_and_normal_retry_breaks_marathon_combo() {
-    // 1. Hardcore marathon: pause menu has only Continue, Settings, End the marathon.
     let mut hc_cfg = harness::config();
     hc_cfg.journey_hardcore = true;
     let (mut s, _songs, mut now) = marathon("journey-hc-no-bypass", hc_cfg);
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
 
-    // Ctrl+R and Backquote are blocked in Hardcore play.
     s.modifiers_ctrl = true;
     press(&mut s, KeyCode::KeyR, now);
     s.modifiers_ctrl = false;
@@ -2386,7 +2218,6 @@ fn hardcore_blocks_skip_and_retry_and_normal_retry_breaks_marathon_combo() {
     press(&mut s, KeyCode::Backquote, now);
     assert_eq!(scene_name(&s), "Play");
 
-    // Pause menu hides Skip this map and Retry; only Continue, Settings, End the marathon show.
     press(&mut s, KeyCode::Escape, now);
     now += Duration::from_millis(400);
     let c = frame(&mut s, now);
@@ -2396,7 +2227,6 @@ fn hardcore_blocks_skip_and_retry_and_normal_retry_breaks_marathon_combo() {
     assert!(shows(&c, "Settings"));
     assert!(shows(&c, "End the marathon"));
 
-    // Safety belt: even if marathon_skip_map is invoked directly in Hardcore, it ends Hardcore.
     s.marathon_skip_map();
     assert_eq!(
         s.journey
@@ -2406,7 +2236,6 @@ fn hardcore_blocks_skip_and_retry_and_normal_retry_breaks_marathon_combo() {
         Some(crate::journey::MarathonEnd::Hardcore)
     );
 
-    // 2. Normal marathon: retrying breaks the carried marathon combo.
     let (mut s, _songs, mut now) = marathon("journey-retry-breaks-combo", harness::config());
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
     let map = harness::game(&s).unwrap().map().clone();
@@ -2421,7 +2250,6 @@ fn hardcore_blocks_skip_and_retry_and_normal_retry_breaks_marathon_combo() {
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
     assert_eq!(s.journey.marathon.as_ref().unwrap().combo, carried);
 
-    // Pause -> Retry breaks the carried combo instead of letting misses be save-scummed.
     press(&mut s, KeyCode::Escape, now);
     press(&mut s, KeyCode::ArrowDown, now);
     press(&mut s, KeyCode::ArrowDown, now);
@@ -2430,19 +2258,15 @@ fn hardcore_blocks_skip_and_retry_and_normal_retry_breaks_marathon_combo() {
     assert_eq!(s.journey.marathon.as_ref().unwrap().combo_now, 0);
 }
 
-/// Marathon combo chip stays anchored at `x0` after a miss (never flickers away), and pressing N
-/// blindly mid-map (when the up-next card is hidden) does not veto the next map.
 #[test]
 fn marathon_combo_chip_stays_visible_at_zero_and_blind_n_does_not_skip() {
     let (mut s, _songs, mut now) = marathon("journey-combo-stable", harness::config());
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
     now = Instant::now();
-    // At combo 0 on map 1, the chip is already steadily visible with x0.
     let c = frame(&mut s, now);
     assert!(shows(&c, "MARATHON"));
     assert!(shows(&c, "x0"));
 
-    // Mid-map with up_next hidden (time < last - 12s): build a map with >20s span check via queue.
     let upcoming = s.journey.queue[1].item.md5.clone();
     if let Some(g) = harness::game(&s)
         && !crate::screens::journey::up_next_due(&g.map().notes, g.time())
@@ -2455,8 +2279,6 @@ fn marathon_combo_chip_stays_visible_at_zero_and_blind_n_does_not_skip() {
     }
 }
 
-/// The "Up next" card is a setting of its own: off, a play near its end shows no card, and N
-/// there no longer says no to the map up next.
 #[test]
 fn the_up_next_card_can_be_turned_off() {
     for on in [true, false] {
@@ -2465,7 +2287,6 @@ fn the_up_next_card_can_be_turned_off() {
         let (mut s, _songs, mut now) = marathon(&format!("journey-up-next-{on}"), cfg);
         assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
         let upcoming = s.journey.queue[1].item.md5.clone();
-        // A second before the last note: the end is near.
         let g = s.play.as_deref_mut().unwrap();
         let to = g.map().notes.last().unwrap().time - 1000.0;
         g.seek(to, None, 0.0);
@@ -2487,8 +2308,6 @@ fn the_up_next_card_can_be_turned_off() {
     }
 }
 
-/// Clicking the mouse "Next map" button on a failed Journey results screen records Failed (not
-/// Passed) and enables Non-stop autostart just like pressing Enter.
 #[test]
 fn results_next_button_preserves_failed_outcome_and_nonstop_autostart() {
     let songs = Songs::new("journey-results-next-hit", &maps::all());
@@ -2518,7 +2337,6 @@ fn results_next_button_preserves_failed_outcome_and_nonstop_autostart() {
     assert!(s.journey.autostart);
 }
 
-/// Marathon summary renders Play again and clicking it starts a fresh marathon immediately.
 #[test]
 fn marathon_summary_play_again_starts_a_fresh_run() {
     let (mut s, _songs, now) = marathon("journey-summary-again", harness::config());
@@ -2534,7 +2352,6 @@ fn marathon_summary_play_again_starts_a_fresh_run() {
     assert_eq!(scene_name(&s), "Marathon");
 }
 
-/// The time between maps is a setting: Short turns the wheel for under a second.
 #[test]
 fn a_short_marathon_wheel_is_brief() {
     let mut cfg = harness::config();
@@ -2545,10 +2362,6 @@ fn a_short_marathon_wheel_is_brief() {
     assert!(now.duration_since(start) < Duration::from_millis(1500));
 }
 
-/// Marathon's "Save maps" option controls whether cached maps played to completion are moved into
-/// the player's library automatically (Off keeps them in cache with `S: save`; On moves them
-/// before score submission / replay recording and marks the wheel card `Saved`; Pause -> Skip
-/// never auto-saves).
 #[test]
 fn marathon_save_maps_option_controls_auto_saving_played_maps() {
     let pid = std::process::id();
@@ -2575,7 +2388,6 @@ fn marathon_save_maps_option_controls_auto_saving_played_maps() {
         (name, folder, q)
     };
 
-    // 1. Default (journey_marathon_save = false): played cached map stays in cache.
     let songs = Songs::new("journey-marathon-save-off", &maps::all());
     let mut cfg = harness::config();
     cfg.journey_flow = JourneyFlow::Marathon;
@@ -2616,7 +2428,6 @@ fn marathon_save_maps_option_controls_auto_saving_played_maps() {
     assert!(shows(&c, "S: save"));
     let _ = std::fs::remove_dir_all(&folder_off);
 
-    // 2. Enabled (journey_marathon_save = true): played cached map is auto-saved to library.
     let songs = Songs::new("journey-marathon-save-on", &maps::all());
     let mut cfg = harness::config();
     cfg.journey_flow = JourneyFlow::Marathon;
@@ -2664,7 +2475,6 @@ fn marathon_save_maps_option_controls_auto_saving_played_maps() {
     assert!(shows(&c, "Saved"));
     assert!(!shows(&c, "S: save"));
 
-    // 3. Pause -> Skip while Save maps is On must NOT auto-save the skipped map.
     s.click(hit::Hit::Key(KeyCode::Enter), None);
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
     press(&mut s, KeyCode::Escape, now);
@@ -2713,7 +2523,6 @@ fn a_journey_load_failure_clears_skip_intro_and_returns_to_journey() {
         "load failure must not leak skip_intro_next"
     );
 
-    // Exiting Journey also clears skip_intro_next if it was set.
     s.journey.skip_intro_next = true;
     s.journey.stop();
     assert!(!s.journey.skip_intro_next);
@@ -2729,7 +2538,6 @@ fn marathon_outage_continue_offline_keeps_server_probe_and_fills_queue_on_map_on
     let mut now = Instant::now();
     ready(&mut s, &mut now);
 
-    // Simulate an online Marathon whose first fetch failed past OUTAGE_GRACE (step == 0, Auto).
     s.journey.reset();
     s.journey.fetching = None;
     s.journey.outage_since = Some(now - crate::journey::OUTAGE_GRACE - Duration::from_secs(1));
@@ -2799,14 +2607,12 @@ fn background_journey_save_runs_real_copy_polls_globally_and_preserves_cache_sou
     });
     s.journey.marathon = Some(m);
 
-    // Exercise the real NeedsCopy background worker path.
     s.spawn_journey_copy(cache_dir.clone(), dest_root.clone(), dest_dir.clone(), true);
     assert!(
         s.journey.protected_cache_folders().contains(&cache_dir),
         "in-flight save folder must be protected from cache pruning"
     );
 
-    // Stay on Select (not Journey/Play) and poll via the global frame loop.
     assert_eq!(s.scene.name(), "Select");
     let deadline = Instant::now() + Duration::from_secs(5);
     while !s.journey.saving.is_empty() && Instant::now() < deadline {
@@ -2949,7 +2755,6 @@ fn journey_rates_setting_wires_to_server_and_applies_recommended_rate() {
     let mut now = Instant::now();
     ready(&mut s, &mut now);
 
-    // Opening Journey sends rates = "auto" by default and receives a 1.25x pick.
     s.open_journey();
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline && s.journey.queue.is_empty() {
@@ -2967,12 +2772,10 @@ fn journey_rates_setting_wires_to_server_and_applies_recommended_rate() {
         "recommended rate must not mutate cfg.rate"
     );
 
-    // Explicit player rate override wins over the Journey recommendation.
     s.cfg.rate = 1.4;
     assert!((s.journey_rate_for(0) - 1.4).abs() < 1e-6);
     s.cfg.rate = 1.0;
 
-    // Switching Journey rates to Off via hit target rebuilds and sends rates = "off".
     let asked = seen_rates.lock().unwrap().len();
     s.click(
         hit::Hit::JourneyRates(crate::config::JourneyRates::Off),
@@ -2991,7 +2794,6 @@ fn journey_rates_setting_wires_to_server_and_applies_recommended_rate() {
         seen_rates.lock().unwrap()
     );
 
-    // Config round-trips journey_rates cleanly.
     let parsed = Config::parse_text(&s.cfg.to_text());
     assert_eq!(parsed.journey_rates, crate::config::JourneyRates::Off);
 }
@@ -3007,7 +2809,6 @@ fn journey_card_hides_rate_badge_and_matches_preview_under_recommended_and_overr
     s.journey_go_offline();
     s.journey_pick_level(2);
     s.journey.queue.clear();
-    // Server sends already-scaled BPM (180 * 1.15 = 207) and length (120s / 1.15 ≈ 104348 ms).
     let mut it = item("Rate Card Song", "Oni", 5151);
     it.bpm = 207.0;
     it.length_ms = 104_348;
@@ -3017,8 +2818,6 @@ fn journey_card_hides_rate_badge_and_matches_preview_under_recommended_and_overr
         source: crate::journey::MapSource::Pending,
     });
 
-    // 1. Recommended 1.15x active: badge shown, BPM/length match 1.15x (not double-scaled),
-    //    and preview_rate() matches 1.15x so preview audio and Play cache share the same speed.
     now += Duration::from_millis(16);
     let c_rec = frame(&mut s, now);
     assert!(
@@ -3039,7 +2838,6 @@ fn journey_card_hides_rate_badge_and_matches_preview_under_recommended_and_overr
         s.preview_rate().0
     );
 
-    // 2. DT enabled: 1.15x badge hidden, BPM/length reflect 1.50x DT, preview_rate is 1.50x.
     s.cfg.mods.toggle(crate::mods::Mod::DoubleTime);
     now += Duration::from_millis(16);
     let c_dt = frame(&mut s, now);
@@ -3061,7 +2859,6 @@ fn journey_card_hides_rate_badge_and_matches_preview_under_recommended_and_overr
         s.preview_rate().0
     );
 
-    // 3. Manual cfg.rate = 1.25: 1.15x badge hidden, BPM/length reflect 1.25x, preview_rate is 1.25x.
     s.cfg.mods.toggle(crate::mods::Mod::DoubleTime);
     s.cfg.rate = 1.25;
     now += Duration::from_millis(16);
@@ -3107,7 +2904,6 @@ fn journey_rate_stepper_starts_from_a_recommended_rate_and_can_go_back_to_1x() {
     frame(&mut s, now);
     assert!((s.journey_rate_for(0) - 1.25).abs() < 1e-6);
 
-    // The - button steps from the 1.25x shown, not from the 1.00x underneath it.
     s.click(hit::Hit::Key(KeyCode::BracketLeft), None);
     assert!(
         (s.journey_rate_for(0) - 1.2).abs() < 1e-6,
@@ -3118,7 +2914,6 @@ fn journey_rate_stepper_starts_from_a_recommended_rate_and_can_go_back_to_1x() {
     let c = frame(&mut s, now);
     assert!(harness::shows(&c, "1.20x"), "stepper must read 1.20x");
 
-    // Down to 1.00x, which sticks instead of handing the map back to the 1.25x recommendation.
     for _ in 0..4 {
         s.click(hit::Hit::Key(KeyCode::BracketLeft), None);
     }
@@ -3141,7 +2936,6 @@ fn journey_rate_stepper_starts_from_a_recommended_rate_and_can_go_back_to_1x() {
         "BPM at 1.00x should be 180 (225 / 1.25)"
     );
 
-    // Picking a Rates mode again hands the speed back to the recommendations.
     s.click(
         hit::Hit::JourneyRates(crate::config::JourneyRates::Auto),
         None,
@@ -3152,7 +2946,6 @@ fn journey_rate_stepper_starts_from_a_recommended_rate_and_can_go_back_to_1x() {
         s.journey_rate_for(0)
     );
 
-    // A new Journey starts with recommendations on.
     s.journey_step_rate(true);
     s.journey_step_rate(false);
     assert_eq!(s.journey_applied_recommended_rate(0), None);
@@ -3175,7 +2968,6 @@ fn journey_settings_marathon_modal_fits_inside_viewport_across_aspect_ratios() {
     now += Duration::from_millis(16);
     frame(&mut s, now);
 
-    // Open the Journey Settings modal through the real settings button hit.
     s.click(hit::Hit::JourneySettings, None);
     assert_eq!(s.journey.settings, Some(0));
     now += Duration::from_millis(16);
@@ -3203,7 +2995,6 @@ fn journey_settings_marathon_modal_fits_inside_viewport_across_aspect_ratios() {
         (min_y, max_y)
     };
 
-    // 4:3, 16:10, 16:9, 21:9 ultrawide.
     let widths = [640.0_f32, 768.0, 853.3, 1120.0];
     let vh = crate::render::VIRTUAL_HEIGHT;
 
@@ -3237,8 +3028,6 @@ fn journey_settings_marathon_modal_fits_inside_viewport_across_aspect_ratios() {
                 my + mh
             );
 
-            // Every modal control hit (excluding the full-screen backdrop scrim) must stay inside
-            // the modal border.
             for h in &s.hits {
                 let is_backdrop = h.hit == hit::Hit::JourneySettings
                     && h.rect[0] == 0.0

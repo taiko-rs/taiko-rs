@@ -1,8 +1,3 @@
-//! Regression coverage for the New Year / Winter seasonal theme:
-//! date window activation, `seasonal_theme` (`Auto` / `On` / `Off`), menu note fairy-light
-//! garlands, Santa hat, falling pixel snow, New Year greeting, `animations = false` stability,
-//! and zero playfield interference during active gameplay.
-
 use std::time::{Duration, Instant};
 
 use winit::keyboard::KeyCode;
@@ -27,11 +22,9 @@ fn auto_activates_inside_dec15_to_jan15_and_off_matches_summer() {
 
     let at = now + Duration::from_millis(16);
 
-    // Dec 14 (outside window) -> no seasonal decorations.
     s.season_date = Some((12, 14));
     let dec14 = frame(&mut s, at);
 
-    // Dec 15 (start of window) -> Santa hat + snow + garland add shapes.
     s.season_date = Some((12, 15));
     let dec15 = frame(&mut s, at);
     assert!(
@@ -41,17 +34,14 @@ fn auto_activates_inside_dec15_to_jan15_and_off_matches_summer() {
         dec15.shapes.len()
     );
 
-    // Jan 15 (last day of window) -> still active.
     s.season_date = Some((1, 15));
     let jan15 = frame(&mut s, at);
     assert_eq!(jan15.shapes.len(), dec15.shapes.len());
 
-    // Jan 16 (after window) -> back to normal.
     s.season_date = Some((1, 16));
     let jan16 = frame(&mut s, at);
     assert_eq!(jan16.shapes.len(), dec14.shapes.len());
 
-    // Explicit Off on Dec 31 matches Dec 14 exactly.
     s.cfg.seasonal_theme = SeasonalTheme::Off;
     s.season_date = Some((12, 31));
     let dec31_off = frame(&mut s, at);
@@ -67,7 +57,6 @@ fn greeting_only_shows_on_dec31_to_jan2() {
     cfg.main_menu = true;
     let mut s = state_with(cfg, songs.entries());
     ready(&mut s, &mut now);
-    // Open the main menu (Esc from song select).
     press(&mut s, KeyCode::Escape, now);
     settle(&mut s, &mut now);
     assert!(s.on_menu(), "expected main menu to be open");
@@ -133,8 +122,6 @@ fn gameplay_playfield_is_untouched_by_seasonal_theme() {
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
     s.toast = None;
 
-    // Off, On and Off again at the same time: the play screen still finishes loading on its own
-    // threads (slow runners), so a comparison counts only when both Off frames agree.
     let at = now + Duration::from_millis(16);
     let until = Instant::now() + Duration::from_secs(10);
     loop {
@@ -211,9 +198,7 @@ fn menu_notes_turn_into_garland_and_preserve_stray_gold_note() {
     menu_notes::draw(&mut garland, &view, 1200.0, 0.5, 0.2, 0, &mut gold_garland);
     render::set_frame_theme(None);
 
-    // Garland draws wire segments + bulb halo/socket/body/specular (distinct from plain dots/notes).
     assert_ne!(garland.shapes.len(), plain.shapes.len());
-    // Stray gold note easter egg stays tracked in the same position.
     assert!(gold_plain.at.is_some());
     assert_eq!(gold_garland.at, gold_plain.at);
 }
@@ -246,13 +231,11 @@ fn pressing_play_detaches_santa_hat_and_drops_it_downward() {
         away: None,
     };
 
-    // Draw one frame so the hat sits on the Play note and records its starting anchor.
     let mut c0 = Canvas::default();
     c0.clear(853.3);
     c0.dt_ms = 16.0;
     menu.draw(&mut c0, &f, &mut eggs);
 
-    // Hit Play with FRAME_THEME cleared (as on the real input thread): must still detach the hat.
     render::set_frame_theme(None);
     menu.hit();
 
@@ -280,8 +263,6 @@ fn pressing_play_detaches_santa_hat_and_drops_it_downward() {
 
     render::set_frame_theme(None);
 
-    // Both frames render the falling hat (in screen space via draw_hat_fall); the later frame has
-    // rotated shapes further down.
     let max_y_early = c_early
         .shapes
         .iter()
@@ -334,15 +315,12 @@ fn menu_santa_hat_draws_over_kiai_panel_frame() {
     menu.draw(&mut c, &f, &mut eggs);
     render::set_frame_theme(None);
 
-    // Kiai draws a full-width gold-bordered panel frame (`params[1] == 2.0`, half-width > 300).
     let kiai_frame_idx = c
         .shapes
         .iter()
         .rposition(|s| s.half[0] > 300.0 && (s.params[1] - 2.0).abs() < 0.01 && s.border[0] > 0.9)
         .expect("expected kiai gold panel frame to be drawn");
 
-    // The selected menu note's Santa hat sits around `lane_top()` (y > 100), well below the brand
-    // logo hat (y < 60). Every rotated pixel of it must appear after the kiai frame.
     let first_menu_hat_idx = c
         .shapes
         .iter()

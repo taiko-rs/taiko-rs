@@ -1,6 +1,3 @@
-//! Medals in the game: the screen listing them, and the moment one is earned. The list and the
-//! pictures come from the server, which decides who has what.
-
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Instant;
@@ -14,28 +11,21 @@ use crate::online::{
 use crate::render::{VIRTUAL_HEIGHT, rgba};
 use crate::splash::hash;
 
-/// Rows of medals on a page, and how tall each is.
 fn row_h() -> f32 {
     crate::mobile::pick(44.0, 62.0)
 }
-/// What the mod collection takes above the medals of its tab.
 const TILES_H: f32 = 118.0;
 const TILE_W: f32 = 20.0;
 const TILE_H: f32 = 12.0;
-/// Goals on the overview.
 const NEXT_UP: usize = 6;
-/// The medals shown one by one when several come at once; the rest get a line.
 pub const SHOWN_AT_ONCE: usize = 3;
 
-/// How long the medal takes to land (its sound hits then) and how long it takes to switch off (ms).
 const LAND_MS: f32 = crate::medal_sound::LAND * 1000.0;
 const LEAVE_MS: f32 = 320.0;
-/// The logo's glitch colours, for tears, and the brighter ones the splash splits the picture into.
 pub(crate) const TEAR_RED: u32 = 0x9f2137;
 pub(crate) const TEAR_CYAN: u32 = 0x2a9fb5;
 pub(crate) const SPLIT_RED: u32 = 0xff2a4a;
 pub(crate) const SPLIT_CYAN: u32 = 0x2ad4ff;
-/// Before this it can't be skipped: a key still held from the play shouldn't throw it away.
 const SKIP_AFTER_MS: f32 = 450.0;
 
 pub enum State {
@@ -52,11 +42,9 @@ pub struct View {
     pub tab: usize,
     /// How far the page is scrolled, in rows.
     pub scroll: usize,
-    /// The unknown medals' question marks, poked (`eggs::Curiosity`).
     pub egg: crate::eggs::Curiosity,
 }
 
-/// The tabs after the overview, in the server's order of sections.
 fn section_name(section: usize) -> &'static str {
     match section {
         0 => tr!("PATH", "道", "ПУТЬ"),
@@ -91,7 +79,6 @@ fn tier_name(tier: u8, secret: bool) -> &'static str {
     }
 }
 
-/// A medal's looks: its picture, tier, whether it's secret and whether it's in colour.
 struct Look<'a> {
     art: &'a [String],
     tier: u8,
@@ -99,7 +86,6 @@ struct Look<'a> {
     lit: bool,
 }
 
-/// Draws a badge around (`cx`, `cy`): `scale` is screen pixels per badge pixel, across and down.
 fn badge(c: &mut Canvas, [cx, cy]: [f32; 2], [sx, sy]: [f32; 2], look: Look, alpha: f32) {
     let half = BADGE as f32 / 2.0;
     for (y, row) in medal_badge(look.art, look.tier, look.secret, look.lit)
@@ -127,7 +113,6 @@ fn badge(c: &mut Canvas, [cx, cy]: [f32; 2], [sx, sy]: [f32; 2], look: Look, alp
     }
 }
 
-/// A medal small enough for a row of them.
 pub fn small_badge(c: &mut Canvas, cx: f32, cy: f32, m: &MedalNote) {
     badge(
         c,
@@ -143,7 +128,6 @@ pub fn small_badge(c: &mut Canvas, cx: f32, cy: f32, m: &MedalNote) {
     );
 }
 
-/// A medal nobody has found: an empty ring and a question mark.
 pub(crate) fn mystery_badge(c: &mut Canvas, cx: f32, cy: f32, scale: f32) {
     badge(
         c,
@@ -166,7 +150,6 @@ pub(crate) fn mystery_badge(c: &mut Canvas, cx: f32, cy: f32, scale: f32) {
     );
 }
 
-/// How far along a goal is, 0 to 1.
 fn progress(m: &MedalRow) -> f32 {
     if m.need == 0 {
         0.0
@@ -175,7 +158,6 @@ fn progress(m: &MedalRow) -> f32 {
     }
 }
 
-/// What's closest to being earned: the goals to show first.
 fn next_up(view: &MedalsView) -> Vec<&MedalRow> {
     let mut goals: Vec<&MedalRow> = view
         .medals
@@ -191,7 +173,6 @@ fn next_up(view: &MedalsView) -> Vec<&MedalRow> {
     goals
 }
 
-/// The medals of a section, earned first.
 fn of_section(view: &MedalsView, section: usize) -> Vec<&MedalRow> {
     let mut rows: Vec<&MedalRow> = view
         .medals
@@ -203,7 +184,6 @@ fn of_section(view: &MedalsView, section: usize) -> Vec<&MedalRow> {
 }
 
 impl View {
-    /// Asks the server for the medals (on a background thread).
     pub fn open(server: String, name: Option<String>) -> View {
         let (tx, rx) = mpsc::channel();
         let who = name.clone().unwrap_or_default();
@@ -233,7 +213,6 @@ impl View {
         }
     }
 
-    /// A poke at the question mark of row `i` of this tab; true when it hatches.
     pub fn poke(&mut self, i: usize) -> bool {
         let State::Loaded(v) = &self.state else {
             return false;
@@ -285,7 +264,6 @@ impl View {
             .min(self.rows().saturating_sub(1));
     }
 
-    /// The rows on this tab that can scroll.
     fn rows(&self) -> usize {
         let State::Loaded(v) = &self.state else {
             return 0;
@@ -305,7 +283,6 @@ impl View {
         } else {
             (16.0, 20.0, w - 32.0, 444.0)
         };
-        // The tabs under the title.
         let (tab_y, tab_h) = if phone {
             (py + 46.0, 36.0)
         } else {
@@ -380,7 +357,6 @@ impl View {
                 &stats,
             ),
         );
-        // The tabs.
         let tab_w = (pw - 24.0) / TABS as f32;
         for tab in 0..TABS {
             let x = px + 12.0 + tab as f32 * tab_w;
@@ -397,7 +373,6 @@ impl View {
                 1.0,
             );
             if on {
-                // The tab open: a gold pill, the selector sliding to it.
                 crate::style::pill(c, x + 1.0, tab_y, tab_w - 2.0, tab_h, 0xC89A2A);
                 crate::style::selector(
                     c,
@@ -480,10 +455,8 @@ impl View {
     }
 }
 
-/// How big a row's badge is (screen pixels per badge pixel).
 const MYSTERY_SCALE: f32 = 1.3;
 
-/// One medal: its badge, its name, what it takes and how it's going.
 fn medal_row(
     c: &mut Canvas,
     m: &MedalRow,
@@ -582,7 +555,6 @@ fn medal_row(
     }
 }
 
-/// The overview: how many, what's next, and the latest ones.
 fn overview(c: &mut Canvas, v: &MedalsView, x: f32, top: f32, w: f32, bottom: f32) {
     let col_w = (w - 8.0) / 2.0;
     c.text(
@@ -655,9 +627,6 @@ fn overview(c: &mut Canvas, v: &MedalsView, x: f32, top: f32, w: f32, bottom: f3
     }
 }
 
-/// Whether a mod has a tile in the collection: the server's list (`medal_list::GROUPS`), which
-/// leaves out the ones that play for you, Maze, Tact (newer than its medals) and OD Override
-/// (its plays aren't saved).
 fn in_collection(m: &crate::mods::Mod) -> bool {
     !matches!(
         m,
@@ -669,7 +638,6 @@ fn in_collection(m: &crate::mods::Mod) -> bool {
     )
 }
 
-/// The mod collection: a tile per mod, by mod select column, lit once it's in.
 fn tiles(c: &mut Canvas, v: &MedalsView, x: f32, top: f32, w: f32) {
     let have = v.collection.len();
     let size = v.collection_size;
@@ -689,7 +657,6 @@ fn tiles(c: &mut Canvas, v: &MedalsView, x: f32, top: f32, w: f32) {
             ),
         ),
     );
-    // Autoplay and Relax never count; Tact isn't in the server's collection (yet).
     for (row, (_, colour, mods)) in crate::mods::GROUPS.iter().enumerate() {
         for (col, m) in mods.iter().filter(|m| in_collection(m)).enumerate() {
             let (tx, ty) = (
@@ -709,7 +676,6 @@ fn tiles(c: &mut Canvas, v: &MedalsView, x: f32, top: f32, w: f32) {
     }
 }
 
-/// The medals waiting to be shown, and the one on screen.
 #[derive(Default)]
 pub struct Unlock {
     queue: VecDeque<MedalNote>,
@@ -719,12 +685,10 @@ pub struct Unlock {
 struct Showing {
     medal: MedalNote,
     since: Instant,
-    /// When it was told to go.
     leaving: Option<Instant>,
 }
 
 impl Unlock {
-    /// Medals to show, the rarest kinds first. Returns how many more there are than get shown.
     pub fn add(&mut self, mut medals: Vec<MedalNote>) -> usize {
         medals.sort_by_key(|m| std::cmp::Reverse((m.secret, m.tier)));
         let extra = medals.len().saturating_sub(SHOWN_AT_ONCE);
@@ -733,7 +697,6 @@ impl Unlock {
         extra
     }
 
-    /// Something is on screen.
     pub fn showing(&self) -> bool {
         self.current.is_some()
     }
@@ -744,7 +707,6 @@ impl Unlock {
         self.current.is_some() || !self.queue.is_empty()
     }
 
-    /// All of `medals`, in this order: for looking at them with `TAIKO_UNLOCK`.
     pub fn preview(&mut self, medals: Vec<MedalNote>) {
         self.queue.extend(medals);
     }
@@ -786,7 +748,6 @@ impl Unlock {
         None
     }
 
-    /// A key or a click: on to the next one, once it's had its moment.
     pub fn skip(&mut self) {
         if let Some(s) = &mut self.current
             && s.leaving.is_none()
@@ -806,12 +767,9 @@ impl Unlock {
     }
 }
 
-/// How hard a medal's scene goes off: the rarer, the more of it falls apart.
 #[derive(Clone, Copy)]
 struct Force {
-    /// How much glitch, 0 to 1.
     glitch: f32,
-    /// A secret: it doesn't arrive, it comes through.
     ura: bool,
 }
 
@@ -828,7 +786,6 @@ impl Force {
         }
     }
 
-    /// How long the medal stays up, in ms.
     fn stay(self) -> f32 {
         if self.ura {
             5000.0
@@ -837,8 +794,6 @@ impl Force {
         }
     }
 
-    /// A short burst of the glitch coming back while the medal sits there: 1 during one. Never
-    /// for the commonest medals.
     fn aftershock(self, ms: f32) -> f32 {
         const EVERY: f32 = 640.0;
         if ms < LAND_MS + 500.0 || self.glitch < 0.3 {
@@ -855,13 +810,10 @@ impl Force {
     }
 }
 
-/// `t` eased out.
 fn ease(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
-/// A badge torn apart: `row` says how far each row is thrown (`None`: not there at all),
-/// `split` throws red and cyan copies out from under it, and `ink` draws it all in one colour.
 struct Torn<'a> {
     at: [f32; 2],
     scale: f32,
@@ -883,7 +835,6 @@ fn torn_badge(c: &mut Canvas, t: Torn) {
         }
         x
     };
-    // The split copies go underneath, so they only show around the edges.
     if t.split > 0.5 {
         for (ink, by) in [(SPLIT_RED, -t.split), (SPLIT_CYAN, t.split)] {
             for (y, row) in rows.iter().enumerate() {
@@ -930,7 +881,6 @@ fn torn_badge(c: &mut Canvas, t: Torn) {
     }
 }
 
-/// `text` still coming through: past the part that's arrived, junk that changes every 40 ms.
 fn decoding(text: &str, arrived: f32, bucket: u32) -> String {
     const JUNK: &[u8] = b"#%&*@$!?/<>[]{}01";
     let chars: Vec<char> = text.chars().collect();
@@ -948,15 +898,12 @@ fn decoding(text: &str, arrived: f32, bucket: u32) -> String {
         .collect()
 }
 
-/// How a line stamps in: how far along it is, and how far its colours slip and it shakes.
 struct Stamp {
     slam: f32,
     slip: f32,
     jitter: [f32; 2],
 }
 
-/// A line stamping in, the way the splash's title does: slammed down from huge, then shaking,
-/// with its colours slipping apart while the glitch is on.
 fn stamp(c: &mut Canvas, [cx, y]: [f32; 2], size: f32, colour: u32, text: &str, how: Stamp) {
     let Stamp { slam, slip, jitter } = how;
     let k = 1.0 + (1.0 - ease(slam)) * 2.2;
@@ -972,13 +919,6 @@ fn stamp(c: &mut Canvas, [cx, y]: [f32; 2], size: f32, colour: u32, text: &str, 
     c.text_centered(x, y, size, rgba(colour, a), text);
 }
 
-/// The moment itself, in the game's own language: time moves in 40 ms steps, a lane opens like a
-/// CRT and the medal rides it in like a note; it hits with an impact frame, tears run across the
-/// screen in the logo's colours, the name stamps in, and it all switches off to a line. How much
-/// of that happens goes with the medal's rarity. A secret doesn't ride in: the screen loses the
-/// signal and the medal comes through the static. `ms`: since it began; `leave`: 0, then to 1
-/// as it switches off. A pure function of the time, so it can be tested and looked at frame by
-/// frame.
 pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
     const LANE_H: f32 = 124.0;
     const CY: f32 = 170.0;
@@ -991,7 +931,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
     let bucket = (ms / 40.0) as u32;
     let since = ms - LAND_MS;
     let landed = since >= 0.0;
-    // What drives everything after the hit: it dies away, and comes back in bursts.
     let shock = if landed {
         (-since / (150.0 + 320.0 * g)).exp()
     } else {
@@ -1014,7 +953,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
         rgba(0x000000, ((bucket + 1) as f32 * 0.25).min(1.0) * dark),
     );
 
-    // No signal: a secret's way in.
     if force.ura {
         let thin = if landed { 0.1 + 0.4 * heat } else { 1.0 };
         for i in 0..(420.0 * thin) as u32 {
@@ -1030,7 +968,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
         }
     }
 
-    // The lane opens like a CRT coming on, and the hit circle is waiting on it.
     let opened = ease(ms / 150.0);
     let lane_h = 2.0 + (LANE_H - 2.0) * opened;
     let lane_y = CY - lane_h / 2.0;
@@ -1039,7 +976,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
     c.rect(-24.0, lane_y + lane_h, w + 48.0, 2.0, rgba(colour, 0.9));
     if opened >= 1.0 && !landed {
         c.ring(cx, CY, 54.0, rgba(0xffffff, 0.55), 2.0);
-        // Speed lines: more and faster the rarer it is.
         for i in 0..(6.0 + 26.0 * g) as u32 {
             let speed = 1.1 + hash(i, 0, 33) * 1.6;
             let x = w - (ms * speed + hash(i, 0, 34) * w) % (w + 80.0);
@@ -1054,10 +990,8 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
         }
     }
 
-    // Where the medal is.
     let flight = (ms / LAND_MS).min(1.0);
     let throw = |y: usize| -> Option<f32> {
-        // Rows thrown sideways in bands, a new pattern every step, the way the logo slips.
         let band = y as u32 / 2;
         let thrown = hash(band, bucket, 5) > 0.72 - 0.34 * g;
         Some(if heat > 0.04 && thrown {
@@ -1067,7 +1001,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
         })
     };
     let coming_through = |y: usize| -> Option<f32> {
-        // A secret arrives a row at a time, flickering.
         let there = hash(y as u32, 0, 3) < flight * 1.15
             && hash(y as u32, bucket, 4) < 0.35 + 0.65 * flight;
         there.then(|| (hash(y as u32, bucket, 6) - 0.5) * 60.0 * (1.0 - flight))
@@ -1083,7 +1016,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
         cx + (w / 2.0 + 90.0) * (1.0 - flight).powf(1.6)
     };
 
-    // The trail behind it, in the logo's colours.
     if !landed && !force.ura {
         let split = |ink: u32, back: f32, alpha: f32, c: &mut Canvas| {
             torn_badge(
@@ -1104,7 +1036,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
         split(TEAR_CYAN, speed, 0.5, c);
     }
 
-    // The hit: frames of white with the medal cut out of it, one more of them the rarer it is.
     let frames = 1 + (g * 2.5) as u32;
     let impact = landed
         && (0..frames)
@@ -1120,7 +1051,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
         );
     }
 
-    // Rings going out in steps.
     if landed {
         let step = (since / 40.0).floor() * 40.0;
         let ring = (step / (340.0 + 260.0 * g)).min(1.0);
@@ -1140,7 +1070,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
                 2.0,
             );
         }
-        // Pixels flying off the hit.
         for i in 0..(12.0 + 60.0 * g) as u32 {
             let angle = i as f32 * 2.399_963;
             let life = (step / (420.0 + 400.0 * hash(i, 0, 51))).min(1.0);
@@ -1159,7 +1088,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
         }
     }
 
-    // The medal, and on the hit a shove towards you.
     let scale = SIZE * (1.0 + 0.3 * shock);
     let ink = impact.then_some(0x000000);
     let split = heat * (1.5 + 11.0 * g);
@@ -1176,7 +1104,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
         },
     );
 
-    // Noise over it.
     if landed && g > 0.25 {
         for i in 0..(260.0 * g * heat) as u32 {
             let (nx, ny) = (hash(i, bucket, 7), hash(i, bucket, 8));
@@ -1191,7 +1118,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
         }
     }
 
-    // Text.
     if since > 40.0 {
         let split = 1.0 + heat * (1.0 + 7.0 * g);
         let shake = |salt: u32| (hash(salt, bucket, 13) - 0.5) * 2.0 * heat * (1.0 + 7.0 * g);
@@ -1256,7 +1182,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
         }
     }
 
-    // Tears across the whole screen, a new set every step.
     let tears = (heat * (3.0 + 44.0 * g)) as u32;
     for i in 0..tears {
         let (y, from) = (
@@ -1273,7 +1198,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
             rgba(if i % 2 == 0 { TEAR_RED } else { TEAR_CYAN }, 0.9),
         );
     }
-    // Blocks of the picture gone wrong, for the rarest.
     if g >= 0.6 {
         for i in 0..(heat * 26.0 * g) as u32 {
             let (bx, by) = (
@@ -1288,7 +1212,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
             c.rect(bx, by, bw, bh, rgba(ink, 0.5 + 0.4 * hash(i, bucket, 75)));
         }
     }
-    // The whole screen flickers.
     if heat > 0.2 && g >= 0.3 && hash(bucket, 0, 12) > 0.55 {
         c.rect(
             -24.0,
@@ -1299,7 +1222,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
         );
     }
 
-    // And shakes, in steps too.
     let shake = heat * (0.5 + 16.0 * g);
     if shake > 0.1 {
         c.transform_since(
@@ -1311,7 +1233,6 @@ pub fn draw_unlock(c: &mut Canvas, m: &MedalNote, ms: f32, leave: f32) {
         );
     }
 
-    // Switching off, like the splash: squashed to a line, the line to a dot.
     if leave > 0.0 {
         let ky = (1.0 - ease(leave / 0.55)).max(0.004);
         let kx = 1.0 - ease((leave - 0.55) / 0.35);
@@ -1429,7 +1350,6 @@ mod tests {
         assert!(rows[0].at.is_some());
     }
 
-    /// A song starting under a medal puts it back, whole, for after the song.
     #[test]
     fn a_medal_up_when_a_song_starts_waits_for_its_end() {
         let mut u = Unlock::default();
@@ -1438,7 +1358,6 @@ mod tests {
         assert_eq!(u.tick(false), None, "nothing starts in a song");
         assert_eq!(u.tick(true), Some((2, false)));
         assert!(u.showing());
-        // The song starts: off the screen, back in the queue in front of the other one.
         assert_eq!(u.tick(false), None);
         assert!(!u.showing() && u.busy());
         assert_eq!(u.tick(true), Some((2, false)), "shown again from its start");
@@ -1530,7 +1449,6 @@ mod tests {
             .iter()
             .map(|g| g.2.iter().filter(|m| in_collection(m)).count())
             .sum();
-        // The server's 75 (including Active Health) minus the six taken out (`mods::REMOVED`).
         assert_eq!(n, 69);
     }
 }

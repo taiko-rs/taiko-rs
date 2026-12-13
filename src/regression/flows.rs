@@ -1,6 +1,3 @@
-//! Whole journeys through the client, as a player makes them with the keyboard: song select,
-//! loading, playing with the drum keys, pausing, retrying, the results, the settings and back.
-
 use super::harness::{self, *};
 use super::maps::{self, Player};
 use super::snapshot::assert_snapshot;
@@ -9,7 +6,6 @@ use std::fmt::Write as _;
 
 const FRAME: Duration = Duration::from_millis(4);
 
-/// A client whose library is `charts`, on song select with the first one selected.
 fn client(tag: &str, charts: Vec<maps::Chart>) -> (State, Songs, Instant) {
     let songs = Songs::new(tag, &charts);
     let mut s = state_with(harness::config(), songs.entries());
@@ -20,7 +16,6 @@ fn client(tag: &str, charts: Vec<maps::Chart>) -> (State, Songs, Instant) {
     (s, songs, now)
 }
 
-/// From song select: Enter, then waits for the map to load.
 pub(super) fn start_selected(s: &mut State, now: &mut Instant) {
     press(s, KeyCode::Enter, *now);
     assert!(
@@ -34,8 +29,6 @@ pub(super) fn start_selected(s: &mut State, now: &mut Instant) {
     );
 }
 
-/// Plays the rest of the map in `Play` with `presses` (map time, drum key 0-3) on the keyboard,
-/// frame by frame, until the scene changes.
 pub(super) fn play_out(s: &mut State, now: &mut Instant, presses: &[(f64, u8)]) {
     let keys = s.cfg.keys;
     let mut next = 0;
@@ -44,7 +37,6 @@ pub(super) fn play_out(s: &mut State, now: &mut Instant, presses: &[(f64, u8)]) 
             return;
         }
         let horizon = *now + FRAME;
-        // Presses due before the next frame, each at its own instant.
         while let Some(&(t, k)) = presses.get(next) {
             let at = instant_of(s, *now, t);
             if at > horizon {
@@ -109,8 +101,6 @@ fn tapping_intro_skip_jumps_without_hitting_the_drum() {
     );
 }
 
-/// Space holds a replay or autoplay instead of skipping its intro, so neither says it skips;
-/// a live play of the same map does.
 #[test]
 fn a_replay_or_autoplay_never_says_space_skips_its_intro() {
     let mut chart = maps::basics();
@@ -146,8 +136,6 @@ fn a_replay_or_autoplay_never_says_space_skips_its_intro() {
     assert!(!shows(&c, PROMPT), "autoplay doesn't offer it");
 }
 
-/// The main menu keeps Exit as a note on its lane (asking first, as Esc does), while Medals
-/// and how long the game has been running live on the player's own profile only.
 #[test]
 fn the_main_menu_keeps_exit_on_the_lane_and_the_session_in_the_profile() {
     let (mut s, _songs, mut now) = client("main-menu-exit-note", vec![maps::basics()]);
@@ -203,10 +191,6 @@ fn the_main_menu_keeps_exit_on_the_lane_and_the_session_in_the_profile() {
     assert!(!shows(&frame(&mut s, now), "Running"), "not someone else's");
 }
 
-/// Settings in seven sections, each row under the heading it belongs to (Instant restart not
-/// under Autoplay, the effects not under Background, Discord and crash reports not under
-/// Notifications), the rarely needed rows in a section's Advanced group, closed at first and
-/// opened by its row, and every row still found by the search, a found row's group opening.
 #[test]
 fn settings_have_seven_sections_with_their_rows_under_the_right_headings() {
     use settings::{ITEMS, Item, Listed, SECTIONS};
@@ -245,7 +229,6 @@ fn settings_have_seven_sections_with_their_rows_under_the_right_headings() {
     for item in [Item::DiscordPresence, Item::CrashReports] {
         assert_eq!(heading_of(&s, item), Some("Privacy"), "{item:?}");
     }
-    // A hidden row shown doesn't move the headings around it.
     let headings = |s: &State| {
         s.settings_ui
             .listed(SECTIONS.len() - 1)
@@ -262,7 +245,6 @@ fn settings_have_seven_sections_with_their_rows_under_the_right_headings() {
     assert_eq!(heading_of(&s, Item::KrokodilKoban), Some("Online"));
     s.settings_ui.krokodil = false;
 
-    // Advanced: closed at first, its row opens it.
     let audio = SECTIONS.iter().position(|(n, _)| *n == "AUDIO").unwrap();
     let row = |item: Item| ITEMS.iter().position(|(_, it)| *it == item).unwrap();
     let listed = |s: &State, item: Item| {
@@ -290,8 +272,6 @@ fn settings_have_seven_sections_with_their_rows_under_the_right_headings() {
         "never saved: closed on every start"
     );
 
-    // Every row is found by its name, closed groups or not; the one found shows once the
-    // search is left, and its group stays open when the cursor moves out of it.
     for (i, (_, item)) in ITEMS.iter().enumerate() {
         if !s.settings_ui.shows(*item) {
             continue;
@@ -317,8 +297,6 @@ fn settings_have_seven_sections_with_their_rows_under_the_right_headings() {
 
 #[test]
 fn picture_copies_made_ahead_wait_while_a_map_is_played() {
-    // Song select's cards make copies of every set's picture in the background, and its hasher
-    // hashes maps; decoding/hashing takes cores, which a low-end CPU can't spare mid-song.
     let (mut s, _songs, mut now) = client("prewarm-hold", vec![maps::rolls_and_swells()]);
     let held = |s: &State| (s.pictures.held(), s.card_pictures.held(), s.hasher.held());
     assert_eq!(held(&s), (false, false, false), "song select: they go on");
@@ -332,7 +310,6 @@ fn picture_copies_made_ahead_wait_while_a_map_is_played() {
         wait_for(&mut s, &mut now, |s| scene_name(s) == "Results"),
         "the results come after the map"
     );
-    // The hold follows the scene a frame behind (set as a frame starts).
     now += FRAME;
     frame(&mut s, now);
     assert_eq!(held(&s), (false, false, false), "the song over: they go on");
@@ -358,7 +335,6 @@ fn a_map_is_played_with_the_keyboard_from_song_select_to_the_results_and_back() 
             .count()
     );
     assert_snapshot("flows-keyboard-play-perfect", &line(&st));
-    // Back to song select.
     press(&mut s, KeyCode::Escape, now);
     run_until(&mut s, &mut now, FRAME, 50, |s| scene_name(s) == "Select");
     assert_eq!(scene_name(&s), "Select");
@@ -366,8 +342,6 @@ fn a_map_is_played_with_the_keyboard_from_song_select_to_the_results_and_back() 
 
 #[test]
 fn a_play_on_a_downloaded_custom_map_reports_nothing_of_its_own() {
-    // A set from the site keeps its number in its folder, uploaded by this player or not: only
-    // the server can tell whose it is, from the play it's sent.
     let (mut s, songs, mut now) = client("custom-not-own", vec![maps::basics()]);
     std::fs::write(
         songs.paths[0]
@@ -383,13 +357,11 @@ fn a_play_on_a_downloaded_custom_map_reports_nothing_of_its_own() {
     let map = harness::game(&s).unwrap().map().clone();
     play_out(&mut s, &mut now, &maps::presses(&map, Player::Perfect));
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Results"));
-    // Tests play muted, which is all the game itself has to tell.
     assert_eq!(crate::ura::take_reported(), vec![crate::ura::Event::Deaf]);
 }
 
 #[test]
 fn the_pp_of_a_play_comes_from_the_map_read_while_it_was_played() {
-    // Saving the play is where its pp shows; tests have no data folder of their own.
     let data = std::env::temp_dir().join(format!("taiko-rs-pp-prepared-{}", std::process::id()));
     std::fs::create_dir_all(&data).unwrap();
     config::set_data_folder(Some(data.clone()));
@@ -431,7 +403,6 @@ fn a_play_that_gets_no_pp_reads_no_map_for_it() {
 
 #[test]
 fn keyboard_play_judges_like_the_replay_of_it() {
-    // The same presses, live on the keyboard and played back as a replay: the same results.
     for (chart, player) in [
         (maps::basics(), Player::Jitter(50.0)),
         (maps::big_notes(), Player::WrongColour(3)),
@@ -809,7 +780,6 @@ fn pausing_resuming_retrying_and_quitting() {
     let mut log = String::new();
     start_selected(&mut s, &mut now);
     run_until(&mut s, &mut now, FRAME, 300, |_| false);
-    // Escape pauses: the menu shows and the clock stops.
     press(&mut s, KeyCode::Escape, now);
     let c = frame(&mut s, now);
     let paused = harness::game(&s).unwrap().paused();
@@ -823,7 +793,6 @@ fn pausing_resuming_retrying_and_quitting() {
         "paused, the map time stands still"
     );
     let _ = writeln!(log, "pause menu says: {:?}", pause_menu(&c));
-    // Escape again resumes (after a countdown).
     press(&mut s, KeyCode::Escape, now);
     run_until(&mut s, &mut now, FRAME, 2000, |s| {
         harness::game(s).is_some_and(|g| g.paused().is_none() && g.resuming().is_none())
@@ -837,7 +806,6 @@ fn pausing_resuming_retrying_and_quitting() {
     );
     run_until(&mut s, &mut now, FRAME, 100, |_| false);
     assert!(harness::game(&s).unwrap().time() > t, "playing again");
-    // Retry from the pause menu: the map starts over.
     press(&mut s, KeyCode::Escape, now);
     press(&mut s, KeyCode::ArrowDown, now);
     press(&mut s, KeyCode::Enter, now);
@@ -849,7 +817,6 @@ fn pausing_resuming_retrying_and_quitting() {
         0,
         "a fresh play"
     );
-    // Quit to song select from the pause menu (its last item).
     press(&mut s, KeyCode::Escape, now);
     for _ in 1..game::PAUSE_ITEMS {
         press(&mut s, KeyCode::ArrowDown, now);
@@ -861,7 +828,6 @@ fn pausing_resuming_retrying_and_quitting() {
     assert_snapshot("flows-pause-retry-quit", &log);
 }
 
-/// The pause menu's items as drawn.
 fn pause_menu(c: &crate::hit::Canvas) -> Vec<&'static str> {
     let mut v = vec![
         "Continue",
@@ -906,7 +872,6 @@ fn a_failed_play_ends_on_the_results_as_failed() {
 #[test]
 fn a_toast_lasts_by_the_frames_clock_not_the_wall_clocks() {
     let (mut s, _songs, mut now) = client("toast-clock", vec![maps::basics()]);
-    // Frames far ahead of the wall clock, as a slow machine's catching-up test frames are.
     now += Duration::from_secs(10);
     frame(&mut s, now);
     s.toast("saved".into());
@@ -1129,7 +1094,6 @@ fn settings_open_change_and_close_with_the_keyboard() {
         scene_name(&s),
         s.settings_ui.cursor
     );
-    // Walking down the list moves through the sections.
     let mut sections = Vec::new();
     for _ in 0..settings::ITEMS.len() + 2 {
         let sec = s.settings_ui.section();
@@ -1150,7 +1114,6 @@ fn settings_open_change_and_close_with_the_keyboard() {
         settings::SECTIONS.len(),
         "every section is reachable"
     );
-    // Escape closes the settings and goes back where they were opened from.
     press(&mut s, KeyCode::Escape, now);
     frame(&mut s, now);
     let _ = writeln!(log, "after Escape: {}", scene_name(&s));
@@ -1180,7 +1143,6 @@ fn song_select_searches_sorts_and_moves_through_the_list() {
     press(&mut s, KeyCode::ArrowUp, now);
     frame(&mut s, now);
     let _ = writeln!(log, "up: {}", selected(&s));
-    // Typing searches.
     s.select.searching = true;
     type_text(&mut s, "stream", now);
     now += Duration::from_millis(16);
@@ -1255,17 +1217,10 @@ fn selecting_simplified_chinese_localizes_settings_and_formatted_text() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------
-// The terms.
-
-/// An account server that passes on each request it gets: a sign-up's first step is answered
-/// with a mailed code, a saved login with the account, and the rest are hung up on.
 fn terms_server() -> (String, std::sync::mpsc::Receiver<online::Request>) {
     terms_server_keeping(None)
 }
 
-/// `terms_server`, keeping the agreement to the terms when `kept` is the version it starts
-/// with: it lists `online::TERMS_FEATURE` and answers `AcceptTerms` with the account.
 fn terms_server_keeping(kept: Option<u32>) -> (String, std::sync::mpsc::Receiver<online::Request>) {
     use crate::online::{Envelope, Reply, Request};
     let kept = std::sync::Arc::new(std::sync::Mutex::new(kept));
@@ -1314,7 +1269,6 @@ fn terms_server_keeping(kept: Option<u32>) -> (String, std::sync::mpsc::Receiver
     (addr, rx)
 }
 
-/// The next request of `kind` the server got, within a few seconds.
 fn next_request(
     rx: &std::sync::mpsc::Receiver<online::Request>,
     want: impl Fn(&online::Request) -> bool,
@@ -1347,7 +1301,6 @@ fn signing_up_shows_the_terms_and_goes_on_once_they_are_agreed_to() {
     s.mp_menu.email = "new@example.com".into();
     s.mp_menu.select(Row::Register);
 
-    // SEND CODE: the terms come first, and nothing goes to the server.
     press(&mut s, KeyCode::Enter, now);
     assert_eq!(
         s.terms.as_ref().map(|t| t.purpose),
@@ -1362,11 +1315,9 @@ fn signing_up_shows_the_terms_and_goes_on_once_they_are_agreed_to() {
     );
     assert!(shows(&c, "I agree") && shows(&c, "Not now"));
 
-    // Enter still held from the form doesn't agree.
     s.key(KeyCode::Enter, true, None, now, None);
     assert!(s.terms.is_some(), "a held Enter doesn't answer");
 
-    // Not now: still no sign-up, and the way back is said.
     press(&mut s, KeyCode::Escape, now);
     assert!(s.terms.is_none());
     assert_eq!(s.mp_menu.form, Form::Register, "the form stays");
@@ -1374,7 +1325,6 @@ fn signing_up_shows_the_terms_and_goes_on_once_they_are_agreed_to() {
     assert_eq!(s.cfg.terms_version, 0);
     assert!(s.mp_menu.account_request.is_none());
 
-    // Again, and agreed: remembered, and the code is asked for at once.
     press(&mut s, KeyCode::Enter, now);
     assert!(s.terms.is_some(), "SEND CODE shows them again");
     press(&mut s, KeyCode::Enter, now);
@@ -1391,7 +1341,6 @@ fn signing_up_shows_the_terms_and_goes_on_once_they_are_agreed_to() {
         "the code was sent"
     );
 
-    // Making the account with the code doesn't ask again.
     s.mp_menu.code = "123456".into();
     s.mp_menu.select(Row::Register);
     press(&mut s, KeyCode::Enter, now);
@@ -1419,7 +1368,6 @@ fn an_account_from_before_the_terms_agrees_once_or_is_logged_out() {
         (s, now)
     };
 
-    // Not agreed: logged out, the reason said.
     let (mut s, now) = start(0);
     assert_eq!(
         s.terms.as_ref().map(|t| t.purpose),
@@ -1434,7 +1382,6 @@ fn an_account_from_before_the_terms_agrees_once_or_is_logged_out() {
     assert!(s.mp_status.contains("playing online needs the terms"));
     assert_eq!(s.cfg.terms_version, 0);
 
-    // Agreed: stays logged in, and it's remembered.
     let (mut s, _) = start(0);
     assert!(s.terms.is_some());
     press(&mut s, KeyCode::Enter, Instant::now());
@@ -1443,7 +1390,6 @@ fn an_account_from_before_the_terms_agrees_once_or_is_logged_out() {
     assert_eq!(s.mp_menu.account.as_deref(), Some("me"));
     assert_eq!(s.cfg.online_token, "t");
 
-    // This version agreed to already: not asked again.
     let (s, _) = start(terms::VERSION);
     assert_eq!(s.mp_menu.account.as_deref(), Some("me"));
     assert!(s.terms.is_none(), "asked once per version");
@@ -1532,7 +1478,6 @@ fn a_server_that_keeps_the_terms_hears_of_the_agreement_and_it_counts_on_every_i
         (s, rx)
     };
 
-    // Agreed in the game: the server is told which version.
     let (mut s, rx) = start(Some(0), 0);
     assert!(
         s.terms.is_some(),
@@ -1548,18 +1493,15 @@ fn a_server_that_keeps_the_terms_hears_of_the_agreement_and_it_counts_on_every_i
         Some(online::Request::AcceptTerms { ref token, version }) if token == "t" && version == terms::VERSION
     ));
 
-    // Agreed on another install: not asked again here, and remembered.
     let (s, rx) = start(Some(terms::VERSION), 0);
     assert!(s.terms.is_none(), "the server's agreement counts");
     assert_eq!(s.cfg.terms_version, terms::VERSION);
     assert!(next_request(&rx, is_accept).is_none(), "nothing to tell it");
 
-    // Agreed here before the server kept it: told at the next login, without asking.
     let (s, rx) = start(Some(0), terms::VERSION);
     assert!(s.terms.is_none());
     assert!(next_request(&rx, is_accept).is_some());
 
-    // A server that doesn't keep it (the legacy one) never gets the request.
     let (mut s, rx) = start(None, 0);
     press(&mut s, KeyCode::Enter, Instant::now());
     assert_eq!(s.cfg.terms_version, terms::VERSION);
@@ -1582,7 +1524,6 @@ fn the_terms_hold_up_in_every_language() {
             english,
             "every translation has the same headings and points:\n{text}"
         );
-        // Line by line, as drawn: a Windows checkout ends them with \r\n.
         let undrawable: String = text
             .lines()
             .flat_map(str::chars)
@@ -1639,7 +1580,6 @@ fn the_terms_break_lines_between_words_and_anywhere_in_japanese() {
     );
 }
 
-/// A close request as Alt+F4 sends it, with the key's modifier held.
 fn alt_f4(s: &mut State, alt: bool) {
     s.modifiers_alt = alt;
     s.close_requested();
@@ -1648,13 +1588,11 @@ fn alt_f4(s: &mut State, alt: bool) {
 
 #[test]
 fn alt_f4_leaves_the_map_only_when_asked_to() {
-    // On: Alt+F4 in a map quits it to song select and the game keeps running.
     let (mut s, _songs, mut now) = client("altf4-on", vec![maps::basics()]);
     s.cfg.alt_f4_leaves_map = true;
     start_selected(&mut s, &mut now);
     run_until(&mut s, &mut now, FRAME, 300, |_| false);
     assert_eq!(scene_name(&s), "Play");
-    // The window's X button, no Alt: asks to close as ever.
     alt_f4(&mut s, false);
     assert!(s.quit_asked && !s.quit, "X still asks to close");
     s.quit_asked = false;
@@ -1663,11 +1601,9 @@ fn alt_f4_leaves_the_map_only_when_asked_to() {
     run_until(&mut s, &mut now, FRAME, 50, |s| scene_name(s) == "Select");
     assert_eq!(scene_name(&s), "Select");
     assert!(!s.quit && !s.quit_asked, "the game keeps running");
-    // Outside a map the same request closes the game as before.
     alt_f4(&mut s, true);
     assert!(s.quit_asked, "song select: asks to close");
 
-    // Off: Alt+F4 in a map asks to close as before.
     let (mut s, _songs, mut now) = client("altf4-off", vec![maps::basics()]);
     start_selected(&mut s, &mut now);
     run_until(&mut s, &mut now, FRAME, 300, |_| false);
@@ -1676,52 +1612,34 @@ fn alt_f4_leaves_the_map_only_when_asked_to() {
     assert_eq!(scene_name(&s), "Play");
 }
 
-/// What `updating_server` saw: the key of every play sent to it, the plays it stored (once per
-/// key) and how many social links it took.
 #[derive(Default)]
 pub(super) struct Updating {
     pub(super) sent: Vec<Option<String>>,
-    /// The pp each play was sent with.
     pub(super) pps: Vec<Option<f64>>,
     pub(super) stored: std::collections::HashSet<String>,
     pub(super) links: usize,
-    /// The pp total its profile of the player says, and how many times it was asked for it.
     pub(super) profile_pp: f64,
     pub(super) profiles: usize,
-    /// The total its answer to a play says (100 when not set).
     pub(super) answer_pp: Option<f64>,
-    /// The (map, rate) of each `Request::PlayMark`, answered `mark-<n>`.
     pub(super) marks_given: Vec<(u64, f64)>,
-    /// The mark each play was sent with.
     pub(super) play_marks: Vec<Option<String>>,
-    /// Full submitted score payloads kept in arrival order.
     pub(super) submits: Vec<online::ScoreSubmit>,
-    /// `Request::Played` events recorded as `(map_hash, attempt_end)`.
     pub(super) played: Vec<(Option<u64>, Option<online::AttemptEnd>)>,
     release_first_answer: bool,
 }
 
-/// What `score_server` does with the first play sent to it.
 #[derive(Clone, Copy)]
 pub(super) enum FirstPlay {
-    /// Stores it and closes the connection without an answer, then moves the social link
-    /// (`Down::Moving`): the server is being updated.
     Vanishes,
-    /// Answers `Reply::Error` with this text and stores nothing.
     Refused(&'static str),
-    /// Stores it and answers, like every later play.
     Kept,
-    /// Stores the first play and waits for the test to release its reply.
     Held,
 }
 
-/// A server being updated as a play ends (`FirstPlay::Vanishes`).
 fn updating_server() -> (String, std::sync::Arc<std::sync::Mutex<Updating>>) {
     score_server(FirstPlay::Vanishes)
 }
 
-/// A server that lists `SUBMIT_KEY_FEATURE`, `MOVING_FEATURE` and `PLAY_MARK_FEATURE` and does
-/// `first_play` with the first play sent. Every later play is stored once per key and answered.
 pub(super) fn score_server(
     first_play: FirstPlay,
 ) -> (String, std::sync::Arc<std::sync::Mutex<Updating>>) {
@@ -1778,7 +1696,6 @@ pub(super) fn score_server(
                         if first {
                             *first_link.lock().unwrap() = out.try_clone().ok();
                         }
-                        // Held until the game or the server closes it.
                         while online::read_line(&mut reader).is_ok() {}
                     }
                     Request::WhoAmI { .. } => {
@@ -1809,8 +1726,6 @@ pub(super) fn score_server(
                         let key = play.operation_key.clone();
                         let (number, answer_pp) = {
                             let mut seen = seen.lock().unwrap();
-                            // Answered with 100 pp, settled at 140 once its replay is played
-                            // back (the real server does that just after answering).
                             seen.profile_pp = 140.0;
                             seen.sent.push(key.clone());
                             seen.pps.push(play.pp);
@@ -1825,8 +1740,6 @@ pub(super) fn score_server(
                             (number, seen.answer_pp.unwrap_or(100.0))
                         };
                         match first_play {
-                            // Stored, then gone before answering: the old copy stops and
-                            // moves the game to the new one.
                             FirstPlay::Vanishes if number == 1 => {
                                 let _ = out.shutdown(std::net::Shutdown::Both);
                                 if let Some(mut link) = first_link.lock().unwrap().take() {
@@ -1871,9 +1784,6 @@ pub(super) fn score_server(
     (addr, seen)
 }
 
-/// The server is updated as a play ends and never answers it: the game keeps the play and,
-/// once its social link is on the updated server, sends it again with the same key. The
-/// server stores it once, the player hears it counted, and nothing is left to send.
 #[test]
 fn a_score_the_server_never_answered_goes_again_once_it_is_back_and_counts_once() {
     let (server, seen) = updating_server();
@@ -1894,8 +1804,6 @@ fn a_score_the_server_never_answered_goes_again_once_it_is_back_and_counts_once(
     let map = harness::game(&s).unwrap().map().clone();
     play_out(&mut s, &mut now, &maps::presses(&map, Player::Perfect));
 
-    // Takes in the social link and the scores' answers until `done`, keeping what they toast
-    // (a frame on the made-up clock, ahead of the real one, would drop a toast as it draws).
     let mut toasts: Vec<String> = Vec::new();
     let mut noting = |s: &mut State, done: &dyn Fn(&State) -> bool| {
         let until = Instant::now() + Duration::from_secs(30);
@@ -1919,7 +1827,6 @@ fn a_score_the_server_never_answered_goes_again_once_it_is_back_and_counts_once(
         "the play goes again: {:?}",
         seen.lock().unwrap().sent
     );
-    // A while longer: it doesn't go a third time.
     let started = Instant::now();
     noting(&mut s, &|_| started.elapsed() > Duration::from_secs(1));
     let seen = seen.lock().unwrap();
@@ -1946,12 +1853,10 @@ fn a_score_the_server_never_answered_goes_again_once_it_is_back_and_counts_once(
     );
 }
 
-/// Logs in to `server`, plays the map out without a miss and waits for the results.
 fn play_to_server(server: String, songs: &Songs) -> State {
     play_to_server_with(server, songs, crate::mods::Mods::NONE)
 }
 
-/// `play_to_server` with `mods` on.
 fn play_to_server_with(server: String, songs: &Songs, mods: crate::mods::Mods) -> State {
     let (mut s, mut now) = score_client(server, songs, mods);
     finish_selected(&mut s, &mut now);
@@ -1982,9 +1887,6 @@ fn finish_selected(s: &mut State, now: &mut Instant) {
     assert_eq!(scene_name(s), "Results");
 }
 
-/// Takes in the social link and the scores' answers until `done` (30 s at most), keeping what
-/// they toast (a frame on the made-up clock, ahead of the real one, would drop a toast as it
-/// draws).
 fn note_answers(s: &mut State, toasts: &mut Vec<String>, done: &dyn Fn(&State) -> bool) -> bool {
     let until = Instant::now() + Duration::from_secs(30);
     while !done(s) && Instant::now() < until {
@@ -2058,7 +1960,6 @@ fn a_late_score_answer_leaves_the_next_plays_results_alone() {
     start_selected(&mut s, &mut now);
     play_out(&mut s, &mut now, &[]);
     assert!(s.scene.screen_as::<ResultsScreen>().unwrap().results.failed);
-    // Tests keep no replay files: the results of a play just made have one.
     s.scene
         .screen_mut::<ResultsScreen>()
         .unwrap()
@@ -2080,9 +1981,6 @@ fn a_late_score_answer_leaves_the_next_plays_results_alone() {
     );
 }
 
-/// The server's database is briefly out of reach as a play ends (as during a deploy), and it
-/// answers "temporarily unavailable": the game keeps the play and sends it again with the same
-/// key. The server stores it once, the player hears it counted, and nothing is left to send.
 #[test]
 fn a_score_the_server_could_not_take_just_now_goes_again_and_counts_once() {
     let (server, seen) = score_server(FirstPlay::Refused("progression is temporarily unavailable"));
@@ -2099,7 +1997,6 @@ fn a_score_the_server_could_not_take_just_now_goes_again_and_counts_once() {
         "the play goes again: {:?}",
         seen.lock().unwrap().sent
     );
-    // A while longer: it doesn't go a third time.
     let started = Instant::now();
     note_answers(&mut s, &mut toasts, &|_| {
         started.elapsed() > Duration::from_secs(1)
@@ -2124,8 +2021,6 @@ fn a_score_the_server_could_not_take_just_now_goes_again_and_counts_once() {
     );
 }
 
-/// Polls what keeps the player's own pp (the social link, the scores' answers and the profile
-/// fetches) until `done`, `secs` at most.
 fn poll_own_pp(s: &mut State, secs: u64, done: &dyn Fn(&State) -> bool) -> bool {
     let until = Instant::now() + Duration::from_secs(secs);
     while !done(s) && Instant::now() < until {
@@ -2137,9 +2032,6 @@ fn poll_own_pp(s: &mut State, secs: u64, done: &dyn Fn(&State) -> bool) -> bool 
     done(s)
 }
 
-/// The server answers a play with the player's pp total at once and settles the play's pp a
-/// moment later (its replay is played back): the game asks again shortly after, so the total
-/// it shows is the website's without logging in again.
 #[test]
 fn the_own_pp_total_follows_the_server_after_a_play_settles() {
     let (server, seen) = score_server(FirstPlay::Kept);
@@ -2151,7 +2043,6 @@ fn the_own_pp_total_follows_the_server_after_a_play_settles() {
         poll_own_pp(&mut s, 30, &answered),
         "the play is sent and answered"
     );
-    // Without asking again it would stay at the answer's 100 until the next login.
     assert!(
         poll_own_pp(&mut s, 10, &|s| s.me == Some((140.0, Some(7)))),
         "the settled total comes in after the play: {:?}",
@@ -2163,8 +2054,6 @@ fn the_own_pp_total_follows_the_server_after_a_play_settles() {
     );
 }
 
-/// A server that lists `PLAY_MARK_FEATURE` is asked for a mark as a solo play starts, and gets
-/// it back with the play.
 #[test]
 fn a_play_goes_to_the_server_with_the_mark_its_start_got() {
     let (server, seen) = score_server(FirstPlay::Kept);
@@ -2180,10 +2069,6 @@ fn a_play_goes_to_the_server_with_the_mark_its_start_got() {
     assert_eq!(seen.play_marks, [Some("mark-1".to_owned())]);
 }
 
-/// The server answers a play before its pp counts (the replay is checked just after), so the
-/// answer's total is the one from before the play. The results show "..." for the change, and
-/// the gain once the settled total comes in, instead of "none" (Discord: "PP Change not
-/// showing the increase").
 #[test]
 fn the_results_show_the_pp_gain_once_the_server_settles_the_play() {
     let (server, seen) = score_server(FirstPlay::Kept);
@@ -2194,7 +2079,6 @@ fn the_results_show_the_pp_gain_once_the_server_settles_the_play() {
     }
     let songs = Songs::new("results-pp-settles", &[maps::basics()]);
     let mut s = play_to_server(server, &songs);
-    // Tests keep no replay files: the results of a play just made have one.
     s.scene
         .screen_mut::<ResultsScreen>()
         .expect("the results come after the map")
@@ -2228,8 +2112,6 @@ fn the_results_show_the_pp_gain_once_the_server_settles_the_play() {
     );
 }
 
-/// The total changes on the server with no play from this game (a recalculation, an admin, a
-/// play on another device): the game asks again every `ME_REFRESH`.
 #[test]
 fn the_own_pp_total_is_fetched_again_every_minute() {
     let (server, seen) = score_server(FirstPlay::Kept);
@@ -2255,10 +2137,8 @@ fn the_own_pp_total_is_fetched_again_every_minute() {
         "in about a minute: {wait:?}"
     );
     seen.lock().unwrap().profile_pp = 75.0;
-    // Not before then.
     poll_own_pp(&mut s, 1, &|_| false);
     assert_eq!(s.me, Some((50.0, Some(7))), "kept until it is due");
-    // A minute on.
     s.me_due = Some(Instant::now());
     assert!(
         poll_own_pp(&mut s, 10, &|s| s.me == Some((75.0, Some(7)))),
@@ -2267,7 +2147,6 @@ fn the_own_pp_total_is_fetched_again_every_minute() {
     );
 }
 
-/// A server that refuses the play itself: the game tells the player and doesn't send it again.
 #[test]
 fn a_score_the_server_refuses_is_not_sent_again() {
     let (server, seen) = score_server(FirstPlay::Refused("that play doesn't add up"));
@@ -2293,8 +2172,6 @@ fn a_score_the_server_refuses_is_not_sent_again() {
     );
 }
 
-/// A play with a mod being reworked is sent like any other, without pp, and the results tell
-/// the player why it has none.
 #[test]
 fn a_play_with_a_mod_being_reworked_is_sent_without_pp() {
     let (server, seen) = score_server(FirstPlay::Kept);
@@ -2321,8 +2198,6 @@ fn a_play_with_a_mod_being_reworked_is_sent_without_pp() {
     );
 }
 
-/// Play (and clicking the selected difficulty) starts the song even with a control on Enter, as
-/// an older build let a preset key go: it used to change the playfield's size instead.
 #[test]
 fn play_starts_the_song_whatever_is_on_enter() {
     let (mut s, _songs, mut now) = client("play-over-enter", vec![maps::basics()]);
@@ -2337,16 +2212,12 @@ fn play_starts_the_song_whatever_is_on_enter() {
     );
 }
 
-/// Song select's pp row (the full-combo chips, the simulator's pp) is of its own map: the
-/// download tab's panel, showing a set to download, doesn't carry it over (Discord: "Maps in
-/// the Download tab show PP info of the previously selected map in the Play tab").
 #[test]
 fn the_download_tab_shows_no_pp_of_song_selects_map() {
     let songs = Songs::new("download-no-pp", &[maps::basics()]);
     let mut s = state_with(harness::config(), songs.entries());
     let mut now = Instant::now();
     ready(&mut s, &mut now);
-    // What song select's map gave, the simulator open.
     s.preview.potential = Some([321.0, 300.0, 280.0]);
     s.preview.sim = Some(preview::PpSim {
         accuracy: 0.98,
@@ -2367,8 +2238,6 @@ fn the_download_tab_shows_no_pp_of_song_selects_map() {
     );
 }
 
-/// Discord idea: the download tab can leave out the maps already installed. The switch is kept
-/// in the config; a map downloaded from the list stays in it until the next search.
 #[test]
 fn the_download_tab_can_hide_the_installed_maps() {
     let mut s = state_with(harness::config(), Vec::new());
@@ -2410,7 +2279,6 @@ fn the_download_tab_can_hide_the_installed_maps() {
     let ids = |s: &State| s.browse.results.iter().map(|r| r.id).collect::<Vec<_>>();
     assert_eq!(ids(&s), [1, 3], "the installed set is left out");
     assert_eq!(s.browse.cursor, 1, "the selection stays on set 3");
-    // Set 3 downloaded from the list: it briefly shows "installed", slides out, and collapses away.
     s.library_indices
         .record_install(&s.library, &s.select.gone, 3);
     now += Duration::from_millis(16);
@@ -2422,21 +2290,16 @@ fn the_download_tab_can_hide_the_installed_maps() {
     }
     assert_eq!(ids(&s), [1], "set 3 leaves the list once its exit finishes");
     assert_eq!(s.browse.cursor, 0);
-    // The config keeps the switch.
     let text = s.cfg.to_text();
     assert!(text.contains("download_hide_installed = true"), "{text}");
 }
 
-/// Discord ideas: the speed can be changed with the mouse in song select (a - / + beside it, as
-/// etterna has), and in the fullscreen preview, which plays at it, with [ and ] or the same
-/// buttons.
 #[test]
 fn the_speed_steps_from_song_select_and_the_preview() {
     let songs = Songs::new("rate-buttons", &[maps::basics()]);
     let mut s = state_with(harness::config(), songs.entries());
     let mut now = Instant::now();
     ready(&mut s, &mut now);
-    // The main menu's look (the default), where the actions lane has room for the speed.
     s.cfg.main_menu = true;
     now += Duration::from_millis(16);
     frame(&mut s, now);
@@ -2463,7 +2326,6 @@ fn the_speed_steps_from_song_select_and_the_preview() {
         "+ steps it up: {}",
         s.cfg.rate
     );
-    // The fullscreen preview: [ steps it down, its + up again, and it shows what it is.
     s.open_preview();
     now += Duration::from_millis(16);
     frame(&mut s, now);
@@ -2523,7 +2385,6 @@ fn video_editor_target_size_and_quality_stay_clickable() {
             .ed
     }
 
-    // Start on default quality ("high"), cycle by clicking Quality (Q) to "target size".
     now += Duration::from_millis(16);
     frame(&mut s, now);
     click_key(&mut s, KeyCode::KeyQ);
@@ -2535,7 +2396,6 @@ fn video_editor_target_size_and_quality_stay_clickable() {
         "cycled to target size quality"
     );
 
-    // In target size mode, both Quality (Q) and the MB value (T) have their own clickable buttons.
     now += Duration::from_millis(16);
     let c = frame(&mut s, now);
     assert!(shows(&c, "Quality: target size  (Q)"));
@@ -2549,7 +2409,6 @@ fn video_editor_target_size_and_quality_stay_clickable() {
         "Target MB button is clickable in target size mode"
     );
 
-    // Click the target MB button, type a new size, and confirm by clicking its Enter button.
     click_key(&mut s, KeyCode::KeyT);
     assert_eq!(editor(&s).typing.as_deref(), Some(""));
     press(&mut s, KeyCode::Digit2, now);
@@ -2568,7 +2427,6 @@ fn video_editor_target_size_and_quality_stay_clickable() {
     assert!(editor(&s).typing.is_none());
     assert!((editor(&s).settings.target_mb - 25.0).abs() < 1e-9);
 
-    // Click Quality (Q) to leave target size mode with the mouse.
     now += Duration::from_millis(16);
     let c = frame(&mut s, now);
     assert!(shows(&c, "25 MB  (T)"));
@@ -2585,7 +2443,6 @@ fn video_editor_target_size_and_quality_stay_clickable() {
         "Target MB button hides on CRF presets"
     );
 
-    // Even while typing a target size, clicking Quality (Q) exits typing and switches preset.
     press(&mut s, KeyCode::KeyT, now);
     assert!(editor(&s).typing.is_some());
     now += Duration::from_millis(16);
@@ -2610,7 +2467,6 @@ fn autoplay_shows_seek_bar_seeks_pauses_and_keeps_normal_play_untouched() {
         .collect();
     let (mut s, _songs, mut now) = client("autoplay-seek-bar", vec![chart]);
 
-    // Normal gameplay (no Autoplay, no replay): no seek bar, Space/arrows do not hold/seek/change speed.
     start_selected(&mut s, &mut now);
     now += FRAME;
     frame(&mut s, now);
@@ -2635,13 +2491,11 @@ fn autoplay_shows_seek_bar_seeks_pauses_and_keeps_normal_play_untouched() {
         s.replay_speed_wanted, 1.0,
         "ArrowUp does not change speed in normal gameplay"
     );
-    // Quit normal play via pause menu (Esc, Up -> Quit, Enter).
     press(&mut s, KeyCode::Escape, now);
     press(&mut s, KeyCode::ArrowUp, now);
     press(&mut s, KeyCode::Enter, now);
     assert_eq!(scene_name(&s), "Select");
 
-    // Autoplay: seek bar is shown, Space and Pause button hold/resume, arrows and bar seek cleanly.
     s.cfg.mods.toggle(mods::Mod::Autoplay);
     start_selected(&mut s, &mut now);
     now += FRAME;
@@ -2662,7 +2516,6 @@ fn autoplay_shows_seek_bar_seeks_pauses_and_keeps_normal_play_untouched() {
         "offset hint is hidden over the autoplay seek bar"
     );
 
-    // Space pauses (holds) in place; advancing frames does not move time.
     press(&mut s, KeyCode::Space, now);
     assert!(harness::game(&s).unwrap().held(), "Space pauses autoplay");
     let held_t = harness::game(&s).unwrap().time();
@@ -2675,7 +2528,6 @@ fn autoplay_shows_seek_bar_seeks_pauses_and_keeps_normal_play_untouched() {
         "time stays frozen while autoplay is held"
     );
 
-    // Space again resumes; advancing frames moves time forward.
     press(&mut s, KeyCode::Space, now);
     assert!(!harness::game(&s).unwrap().held(), "Space resumes autoplay");
     for _ in 0..10 {
@@ -2687,7 +2539,6 @@ fn autoplay_shows_seek_bar_seeks_pauses_and_keeps_normal_play_untouched() {
         "time advances again after resuming autoplay"
     );
 
-    // Clicking the Pause button on the bar holds autoplay too.
     let click_rect = |s: &mut State, r: [f32; 4], frac_x: f32| {
         let k = s.window_h / crate::render::VIRTUAL_HEIGHT;
         s.mouse = (
@@ -2709,7 +2560,6 @@ fn autoplay_shows_seek_bar_seeks_pauses_and_keeps_normal_play_untouched() {
         "clicking the Pause button holds autoplay"
     );
 
-    // ArrowRight seeks forward 5s with zero misses and autoplayed greats.
     let before_right = harness::game(&s).unwrap().time();
     press(&mut s, KeyCode::ArrowRight, now);
     let after_right = harness::game(&s).unwrap().time();
@@ -2727,7 +2577,6 @@ fn autoplay_shows_seek_bar_seeks_pauses_and_keeps_normal_play_untouched() {
         "seeking forward in autoplay scores skipped notes"
     );
 
-    // ArrowLeft seeks backward 5s cleanly.
     press(&mut s, KeyCode::ArrowLeft, now);
     let after_left = harness::game(&s).unwrap().time();
     assert!(
@@ -2736,7 +2585,6 @@ fn autoplay_shows_seek_bar_seeks_pauses_and_keeps_normal_play_untouched() {
     );
     assert_eq!(harness::game(&s).unwrap().stats().miss, 0);
 
-    // Clicking 75% along the scrub bar jumps there with zero misses.
     let (start, end) = harness::game(&s).unwrap().span();
     let expected = start + 0.75 * (end - start);
     click_rect(&mut s, bar, 0.75);
@@ -2748,7 +2596,6 @@ fn autoplay_shows_seek_bar_seeks_pauses_and_keeps_normal_play_untouched() {
     assert_eq!(harness::game(&s).unwrap().stats().miss, 0);
     assert!(harness::game(&s).unwrap().stats().great > 0);
 
-    // ArrowUp / ArrowDown step playback speed in autoplay.
     press(&mut s, KeyCode::ArrowUp, now);
     assert!(
         s.replay_speed_wanted > 1.0,
@@ -2862,7 +2709,6 @@ fn a_failed_plays_replay_is_kept_only_when_the_player_saves_it() {
     assert!(!shows(&c, "Save replay"));
     assert!(!s.hits.iter().any(|h| h.hit == hit::Hit::Key(KeyCode::KeyK)));
 
-    // Watched, it fails where the play did.
     press(&mut s, KeyCode::KeyR, now);
     assert!(wait_for(&mut s, &mut now, |s| {
         harness::game(s).is_some_and(|g| g.replay().is_some())
@@ -2939,7 +2785,6 @@ fn offset_calibration_keeps_the_loop_and_applies_only_on_save() {
     harness::frame(&mut state, at(4300));
     assert_eq!(state.play.as_deref().unwrap().offset(), 0.0);
 
-    // Start at beat 9: the first beat already passed while testing controls.
     for beat in 9..38 {
         let press_time = at(beat * 500 + 12);
         harness::press(&mut state, drum, press_time);
@@ -3100,14 +2945,12 @@ fn offset_calibration_drum_keys_take_precedence_over_hotkeys_but_clicks_work() {
     let start = now - Duration::from_secs_f64(game.raw_time().max(0.0) / 1000.0);
     let at = |ms| start + Duration::from_millis(ms);
 
-    // Physical KeyM bound as a drum key hits the drum instead of toggling hitsounds.
     harness::frame(&mut state, at(4000));
     harness::press(&mut state, KeyCode::KeyM, at(4012));
     harness::frame(&mut state, at(4100));
     assert!(state.play.as_deref().unwrap().mute_hits());
     assert_eq!(state.play.as_deref().unwrap().stats().errors.len(), 1);
 
-    // Clicking the Hitsounds (M) UI button still toggles hitsounds.
     let [x, y, w, h] = state
         .hits
         .iter()
@@ -3123,7 +2966,6 @@ fn offset_calibration_drum_keys_take_precedence_over_hotkeys_but_clicks_work() {
     state.mouse_button(false, None);
     assert!(!state.play.as_deref().unwrap().mute_hits());
 
-    // Measure 28 beats using drum keys (M, R, Space, ArrowRight).
     for beat in 10..38 {
         let key = state.cfg.keys[(beat as usize) % 4];
         let press_time = at(beat * 500 + 12);
@@ -3135,7 +2977,6 @@ fn offset_calibration_drum_keys_take_precedence_over_hotkeys_but_clicks_work() {
     assert!(verify.texts.iter().any(|(_, text)| text == "VERIFY OFFSET"));
     let expected_offset = state.play.as_deref().unwrap().offset();
 
-    // Physical R, Space, ArrowRight bound as drums must not trigger Retry, A/B, or Offset nudge.
     harness::press(&mut state, KeyCode::KeyR, at(20512));
     harness::press(&mut state, KeyCode::Space, at(21012));
     harness::press(&mut state, KeyCode::ArrowRight, at(21512));
@@ -3148,7 +2989,6 @@ fn offset_calibration_drum_keys_take_precedence_over_hotkeys_but_clicks_work() {
     );
     assert!((state.play.as_deref().unwrap().offset() - expected_offset).abs() < 0.001);
 
-    // Clicking the Retry (R) UI button still resets to Measure.
     let [rx, ry, rw, rh] = state
         .hits
         .iter()
@@ -3218,7 +3058,6 @@ fn offset_calibration_verify_has_a_lead_in_and_renewal_keeps_judgements_at_240_b
     harness::frame(&mut state, at(9380));
     assert_eq!(state.play.as_deref().unwrap().stats().miss, 0);
 
-    // Stay close to the beat on each frame so the chart waits for its final renewal threshold.
     for beat in 38..97 {
         let jitter = if beat % 2 == 0 { 3 } else { -3 };
         let press_ms = (beat * 250 - 12 + jitter) as u64;
@@ -3234,7 +3073,6 @@ fn offset_calibration_verify_has_a_lead_in_and_renewal_keeps_judgements_at_240_b
     assert!(before_recent >= 4);
     assert_eq!(game.stats().miss, 0);
 
-    // Renew just inside the half-beat cutoff, where the old chart resurrected beat 97.
     harness::frame(&mut state, at(97 * 250 - 12 + 124));
     let game = state.play.as_deref().unwrap();
     assert!(

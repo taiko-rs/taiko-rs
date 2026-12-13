@@ -1,15 +1,9 @@
-//! Website custom sets in taiko.rs's own custom maps folder, installed and updated whole: the
-//! new version takes the old one's place (no chart of an older version left listed beside it),
-//! a mapper's own difficulty goes along, the folder keeps its name (favourites stay), a failed
-//! download changes nothing, and the version replaced can be put back from the song menu.
-
 use super::harness::*;
 use super::maps;
 use crate::*;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-/// A scratch `Custom` folder for a test.
 struct Custom {
     root: PathBuf,
     dir: PathBuf,
@@ -34,7 +28,6 @@ impl Drop for Custom {
     }
 }
 
-/// A regression chart as difficulty `version`.
 fn chart(version: &str) -> String {
     let c = &maps::all()[1];
     c.text().replace(
@@ -43,7 +36,6 @@ fn chart(version: &str) -> String {
     )
 }
 
-/// Website set `id` at upload `version`, as the download tab lists it.
 fn website_set(id: u32, version: u32) -> download::SetInfo {
     download::SetInfo {
         id,
@@ -58,7 +50,6 @@ fn website_set(id: u32, version: u32) -> download::SetInfo {
     }
 }
 
-/// Writes the website's archive of set `id` with these difficulties (and its marker) to `path`.
 fn archive_at(path: &Path, id: u32, diffs: &[&str]) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
@@ -76,7 +67,6 @@ fn archive_at(path: &Path, id: u32, diffs: &[&str]) {
     zip.finish().unwrap();
 }
 
-/// What the download tab's preview of `set` fetched already: the download takes it from there.
 fn previewed(set: &download::SetInfo, diffs: &[&str]) {
     archive_at(&custom::preview_archive(set), set.id, diffs);
 }
@@ -96,7 +86,6 @@ fn finish(s: &mut State, now: &mut Instant) {
     );
 }
 
-/// The difficulties listed from `folder`, by name.
 fn listed(s: &State, folder: &Path) -> Vec<String> {
     let mut v: Vec<String> = s
         .library
@@ -140,14 +129,12 @@ fn a_website_set_is_downloaded_into_the_custom_folder_and_updated_whole() {
     s.select.server_epic.custom.insert(9101);
     assert!(s.select.is_epic(&s.library[i]));
     assert_eq!(custom::Manifest::read(&folder).unwrap().version, Some(1));
-    // Liked, and a difficulty of the mapper's own put into the folder.
     s.select.toggle_like(&s.library[i]);
     std::fs::write(folder.join("Regression - Swap [Mine].osu"), chart("Mine")).unwrap();
     s.refresh_library(false);
     assert!(wait_for(&mut s, &mut now, |s| !s.scan.is_running()));
     assert_eq!(listed(&s, &folder), ["Mine", "Oni"]);
 
-    // The website's next version renamed [Oni] to [Inner Oni].
     let v2 = website_set(9101, 2);
     previewed(&v2, &["Inner Oni"]);
     s.select
@@ -157,7 +144,6 @@ fn a_website_set_is_downloaded_into_the_custom_folder_and_updated_whole() {
     assert!(s.downloads.last().is_some_and(|j| j.update));
     finish(&mut s, &mut now);
     assert_eq!(toast(&s), "updated Regression - Swap");
-    // The old version's chart is gone, not listed beside the new one; the mapper's stays.
     assert_eq!(listed(&s, &folder), ["Inner Oni", "Mine"]);
     assert!(!folder.join("Regression - Swap [Oni].osu").exists());
     assert_eq!(
@@ -167,11 +153,9 @@ fn a_website_set_is_downloaded_into_the_custom_folder_and_updated_whole() {
     let i = entry(&s, &folder, "Inner Oni");
     assert_eq!(s.map_status(i).map(|x| x.0), Some("CUSTOM APPROVED"));
     assert!(s.select.is_epic(&s.library[i]));
-    // Same folder, same name: still liked.
     assert!(s.select.is_liked(&s.library[i]));
     assert_eq!(custom::Manifest::read(&folder).unwrap().version, Some(2));
 
-    // The song menu can put the version before back, and that can be undone the same way.
     let row = s
         .select
         .rows()
@@ -223,7 +207,6 @@ fn a_failed_update_leaves_the_installed_version_as_it_was() {
         .unwrap()
         .map(|e| e.unwrap().file_name())
         .collect();
-    // Version 3 isn't previewed, and tests can't reach the website.
     s.select
         .custom_updates
         .insert(9102, ui::SetUpdate::Available);
@@ -279,7 +262,6 @@ fn lobby_lookup_never_overwrites_a_custom_set_in_osus_songs_folder() {
     s.library.push(Entry::new(local_chart.clone(), meta));
     s.select.custom_folder.insert(folder.clone(), 9104);
 
-    // Spectating a friend playing the published v1 resolves to custom set 9104.
     let v1 = website_set(9104, 1);
     previewed(&v1, &["Oni"]);
     s.lobby_lookup = Job::spawn(move || Ok(v1));
@@ -306,7 +288,6 @@ fn lobby_lookup_protects_locally_edited_custom_sets_but_updates_clean_site_insta
     let c = Custom::new("watch-custom");
     let (mut s, mut now) = client(&c);
 
-    // 1. A website install in Custom whose chart the mapper edited locally must not be overwritten.
     let v1 = website_set(9105, 1);
     previewed(&v1, &["Oni"]);
     s.start_download(v1);
@@ -331,7 +312,6 @@ fn lobby_lookup_protects_locally_edited_custom_sets_but_updates_clean_site_insta
         toast(&s)
     );
 
-    // 2. An unmodified website install in Custom still updates cleanly when a friend plays v2.
     let clean_v1 = website_set(9106, 1);
     previewed(&clean_v1, &["Oni"]);
     s.start_download(clean_v1);

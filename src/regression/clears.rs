@@ -349,7 +349,6 @@ fn practice_end_marker_stops_early_restarts_slice_and_keeps_ranked_play_unaffect
     let to = map.notes[31].time + 10.0;
     assert!(to + 2000.0 < full_end, "end marker is well before map end");
 
-    // Prime preview with start + end markers, draw, and verify clearing via End button works.
     state
         .preview
         .prime_with_markers(&state.library, entry, Some(from), Some(to));
@@ -371,8 +370,6 @@ fn practice_end_marker_stops_early_restarts_slice_and_keeps_ranked_play_unaffect
         "clicking clear-end button clears the end marker"
     );
 
-    // Right-clicking past start on the timeline sets an end marker; right-clicking at/before
-    // start clears it.
     let [gx, gy, gw, gh] = state
         .preview
         .graph_rect_virtual()
@@ -399,7 +396,6 @@ fn practice_end_marker_stops_early_restarts_slice_and_keeps_ranked_play_unaffect
         "right-clicking timeline at/before start clears end marker"
     );
 
-    // Re-set end marker and start practice play via the preview's Play button.
     state
         .preview
         .set_end_marker(&state.library[entry], to)
@@ -423,7 +419,6 @@ fn practice_end_marker_stops_early_restarts_slice_and_keeps_ranked_play_unaffect
         assert!(g.end_time() <= to, "game stops at the end marker");
     }
 
-    // Quick-retry (Ctrl+R) restarts the exact same [start, end] slice.
     state.modifiers_ctrl = true;
     press(&mut state, KeyCode::KeyR, now);
     state.modifiers_ctrl = false;
@@ -431,7 +426,6 @@ fn practice_end_marker_stops_early_restarts_slice_and_keeps_ranked_play_unaffect
     assert_eq!(state.scene.song_play(), Some((entry, Some(from))));
     assert_eq!(state.scene.song_play_end(), Some(to));
 
-    // Play through the slice: finishes at `to`, records no clear lamp, and no pp.
     flows::play_out(&mut state, &mut now, &maps::presses(&map, Player::Perfect));
     assert_eq!(scene_name(&state), "Results");
     assert_eq!(
@@ -447,19 +441,15 @@ fn practice_end_marker_stops_early_restarts_slice_and_keeps_ranked_play_unaffect
     assert_eq!(r.to, Some(to));
     assert!(r.results.no_pp.is_some(), "practice slice gives no pp");
 
-    // Retrying from results (Enter) also preserves the [start, end] slice.
     press(&mut state, KeyCode::Enter, now);
     assert!(wait_for(&mut state, &mut now, |s| scene_name(s) == "Play"));
     assert_eq!(state.scene.song_play(), Some((entry, Some(from))));
     assert_eq!(state.scene.song_play_end(), Some(to));
 
-    // Exiting to song select via Pause -> Quit and starting normally runs a full ranked play
-    // unaffected by markers.
     press(&mut state, KeyCode::Escape, now);
     press(&mut state, KeyCode::ArrowUp, now);
     press(&mut state, KeyCode::Enter, now);
     assert_eq!(scene_name(&state), "Select");
-    // Reset test clock to wall time before starting a fresh game so GameClock starts at 0.
     let mut now = Instant::now();
     flows::start_selected(&mut state, &mut now);
     assert_eq!(state.scene.song_play(), Some((entry, None)));

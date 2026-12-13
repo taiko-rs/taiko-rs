@@ -1,8 +1,3 @@
-//! The phone's interface (`mobile.rs`): its main screens as drawn on a phone-shaped window, the
-//! texts on them, where they are and what can be clicked, kept golden like `screens`. A phone
-//! build draws these on Android only; the tests switch them on for their own thread.
-//!
-//! Linux only, as `screens`: other systems name keys, folders and renderers differently.
 #![cfg(target_os = "linux")]
 
 use super::harness::{self, *};
@@ -11,15 +6,12 @@ use super::screens::VOLATILE;
 use super::snapshot::assert_snapshot;
 use crate::*;
 
-/// A 20:9 phone held sideways: the game's 480 units tall, this wide.
 const PHONE_W: f32 = 480.0 * 20.0 / 9.0;
 
-/// One frame at `now` on the phone-shaped window.
 fn phone_frame(s: &mut State, now: Instant) -> Canvas {
     frame_on(s, now, PHONE_W)
 }
 
-/// The screen `s` is on, drawn until fades settle, as text.
 fn shot(s: &mut State, now: &mut Instant) -> String {
     phone_frame(s, *now);
     s.scene_since = *now - Duration::from_secs(5);
@@ -29,7 +21,6 @@ fn shot(s: &mut State, now: &mut Instant) -> String {
     screen(&phone_frame(s, *now), VOLATILE)
 }
 
-/// A phone client with the test charts, its song select ready.
 fn client(tag: &str) -> (State, Songs, Instant) {
     mobile::phone_for_tests::set(true);
     let songs = Songs::new(tag, &maps::all());
@@ -124,7 +115,6 @@ fn phone_results() {
     r.pp = Some(123.4);
     s.scene = crate::screens::results::ResultsScreen::scene(Box::new(r), 0, None);
     assert_snapshot("phone-results", &shot(&mut s, &mut now));
-    // Logged in, liked: the vote is a tab of the right column, its rows ones a thumb can hit.
     let mut r = ui::Results::new(s.library[0].label(), stats, game::Windows::new(5.0));
     r.shown = now - Duration::from_secs(10);
     r.tab = Some(ui::Tab::Rate);
@@ -138,8 +128,6 @@ fn phone_results() {
     assert_snapshot("phone-results-vote", &shot(&mut s, &mut now));
 }
 
-/// During a song every finger hits the drum the moment it lands, the first one included: the
-/// menus' tap handling doesn't take it as the start of a gesture, and lifting it clicks nothing.
 #[test]
 fn phone_every_finger_hits_the_drum_during_a_song() {
     let (mut s, _songs, mut now) = client("phone-drums");

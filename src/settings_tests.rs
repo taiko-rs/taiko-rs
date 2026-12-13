@@ -1,10 +1,6 @@
-//! Typed setting values and the Songs folder setting.
-
 use super::*;
 use crate::screens::results::map_gives_pp;
 
-/// The Songs folder and the game data folder are the whole program's: tests that change them
-/// take turns.
 static FOLDERS: Mutex<()> = Mutex::new(());
 
 #[test]
@@ -43,14 +39,12 @@ fn ctrl_o_opens_settings_from_anywhere_and_closes_them() {
         press(&mut s);
         assert!(!s.in_settings());
     }
-    // Over the main menu too, and back to it.
     s.scene = SongSelect::scene();
     s.main_menu = Some(menu::Menu::new());
     press(&mut s);
     assert!(!s.on_menu() && s.in_settings());
     press(&mut s);
     assert!(s.on_menu());
-    // Typing a value, it's only a key.
     s.main_menu = None;
     press(&mut s);
     s.settings_ui.editing = Some(settings::Edit::new(Item::Offset, "12".into()));
@@ -76,7 +70,6 @@ fn the_main_menu_sits_over_song_select_and_esc_comes_back_to_it() {
     s.quit_asked = false;
     s.cfg.main_menu = true;
 
-    // Download opens and comes back to it; the SONGS tab leaves it for the songs.
     s.main_menu = Some(menu::Menu::new());
     s.menu_open(menu::Item::Download);
     assert!(s.scene.screen_is::<crate::screens::download::Download>());
@@ -86,7 +79,6 @@ fn the_main_menu_sits_over_song_select_and_esc_comes_back_to_it() {
     s.goto_tab(0);
     assert!(s.scene.is_select() && !s.on_menu());
 
-    // Picking a lobby map shows the songs, not the menu.
     s.main_menu = Some(menu::Menu::new());
     s.picking_lobby_map = true;
     assert!(!s.on_menu());
@@ -119,8 +111,6 @@ fn the_player_opens_from_the_menu_and_closes_with_it() {
     );
     assert!(!s.quit_asked);
 
-    // Leaving the menu for another screen closes the player but keeps paused music paused;
-    // only entering song select resumes it.
     s.music_control(player::Control::Open);
     s.set_music_paused(true);
     s.scene = crate::screens::download::Download::scene();
@@ -155,7 +145,6 @@ fn the_menus_song_gives_way_to_the_next_when_it_ends() {
         "a song picked by hand plays from its preview point"
     );
     let second = s.select.selected();
-    // In song select, it just goes round as it always has.
     s.main_menu = None;
     s.preview.song_ended();
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
@@ -190,7 +179,6 @@ fn one_end_of_the_menus_song_moves_on_once() {
     }
 }
 
-/// A watched friend's play, as the server announces it.
 fn watched_play() -> online::SoloPlay {
     online::SoloPlay {
         map: net::MapInfo {
@@ -214,7 +202,6 @@ fn watched_play() -> online::SoloPlay {
     }
 }
 
-/// A state with the list up from the cache and a scan checking it.
 fn checking_library() -> (State, Vec<std::path::PathBuf>) {
     let mut s = layout_tests::state();
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
@@ -277,13 +264,11 @@ fn a_map_gone_from_disk_leaves_the_list_only_where_nothing_holds_an_index() {
     let keep = paths[2].clone();
     s.select.select_path(&s.library, &keep);
     let selected = s.select.selected();
-    // Somewhere that may hold an index: it waits for the next launch.
     s.scene = crate::screens::mp_menu::MpMenu::scene();
     let checked = rest(&s);
     s.check_library(checked, None);
     assert_eq!(s.library.len(), paths.len());
     assert_eq!(s.select.selected(), selected);
-    // On song select: it goes, and the selection stays on its map.
     s.scene = SongSelect::scene();
     let checked = rest(&s);
     s.check_library(checked, None);
@@ -339,8 +324,6 @@ fn watching_a_play_of_a_map_being_downloaded_shows_how_far_along_it_is() {
     );
 }
 
-/// What song select says once an update of set 7 ends with the set unpacked in its folder, the
-/// mirrors having had only an older version (`old`) or not.
 fn after_an_update(old: bool) -> (Option<ui::SetUpdate>, String) {
     let dir = std::env::temp_dir().join(format!(
         "taiko-rs-update-status-{old}-{}",
@@ -391,7 +374,6 @@ fn after_an_update(old: bool) -> (Option<ui::SetUpdate>, String) {
 
 #[test]
 fn an_update_that_could_only_get_an_older_version_isnt_called_done() {
-    // Song select would offer it again on the next launch: it stays on offer and says why.
     let (state, toast) = after_an_update(true);
     assert_eq!(state, Some(ui::SetUpdate::Available));
     assert_eq!(
@@ -409,7 +391,6 @@ fn the_account_button_opens_your_profile_in_the_game() {
     s.mp_menu.account = Some("Player".into());
     s.click(crate::hit::Hit::Account, None);
     assert_eq!(s.profile.as_ref().map(|p| p.name.as_str()), Some("Player"));
-    // And the profile offers the website.
     let mut c = Canvas::default();
     s.build_frame(&mut c, Instant::now(), 853.3);
     assert!(
@@ -439,8 +420,6 @@ fn a_song_liked_on_song_select_is_a_favourite_for_the_player_too() {
     assert!(!s.select.is_liked(&s.library[i]));
 }
 
-/// A state on song select whose selected map's folder carries a skin image, with the song menu
-/// open on it as a right click would. Returns the folder.
 fn on_a_map_with_a_skin(s: &mut State) -> std::path::PathBuf {
     s.play_when_scanned = false;
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
@@ -515,7 +494,6 @@ fn beatmap_skins_off_in_settings_covers_every_map_and_its_menu() {
     s.cfg.map_skins = false;
     s.follow_map_skin();
     assert_eq!(s.skin_map, None);
-    // Nothing for one map's switch to do while they're all off.
     assert!(!s.menu_has_skin(s.select.cursor()));
 
     s.cfg.map_skins = true;
@@ -574,7 +552,6 @@ fn the_screen_glitches_between_menus_only_and_only_with_the_setting_on() {
     assert!(glitch(&mut s, 100).is_some(), "the same change carries on");
     assert_eq!(glitch(&mut s, 2000), None, "and it's over");
 
-    // In and out of a song is no change between menus.
     s.scene = std::mem::replace(&mut in_a_song(false).scene, SongSelect::scene());
     assert_eq!(glitch(&mut s, 3000), None);
     s.scene = SongSelect::scene();
@@ -613,7 +590,6 @@ fn the_exit_question_slides_in_from_above_and_stops() {
 fn escape_after_the_last_note_goes_straight_to_the_results() {
     let mut s = in_a_song(false);
     let mut at = Instant::now();
-    // With notes to come it's the pause menu, as ever.
     s.key(KeyCode::Escape, false, None, at, None);
     let (true, Some(game)) = (s.scene.is_play(), s.play.as_deref_mut()) else {
         panic!("still playing");
@@ -725,7 +701,6 @@ fn a_watched_play_is_watched_to_its_end_before_the_view_waits_for_the_next() {
     v.clock = (30_000.0, Instant::now(), false);
     s.scene = crate::screens::watch::Watch::scene(Box::new(v));
 
-    // They stop: we're seconds behind them, so the view plays on rather than going blank.
     s.social_down(online::Down::WatchEnd {
         player: "bob".into(),
     });
@@ -740,7 +715,6 @@ fn a_watched_play_is_watched_to_its_end_before_the_view_waits_for_the_next() {
         v.game.is_some() && v.ending.is_some(),
         "the end is still to be watched"
     );
-    // Their next play starts meanwhile: it waits its turn.
     s.social_down(online::Down::WatchStart {
         player: "bob".into(),
         play: watched_play(),
@@ -756,7 +730,6 @@ fn a_watched_play_is_watched_to_its_end_before_the_view_waits_for_the_next() {
         panic!("still watching")
     };
     assert!(v.game.is_some() && v.next.is_some());
-    // Once the view has got to where they stopped it moves on to that play.
     v.game.as_mut().unwrap().put_at(30_000.0);
     s.watch_tick();
     let Some(v) = s
@@ -769,8 +742,6 @@ fn a_watched_play_is_watched_to_its_end_before_the_view_waits_for_the_next() {
     assert!(v.game.is_none() && v.play.is_some() && v.next.is_none() && v.ending.is_none());
 }
 
-/// The visual offset makes up for the viewer's own screen, so it moves the notes of a friend
-/// being watched or a player spectated just as it does those of their own play.
 #[test]
 fn a_watched_or_spectated_play_is_drawn_with_the_viewers_visual_offset() {
     let mut s = layout_tests::state();
@@ -865,11 +836,9 @@ fn a_spectator_sees_the_last_seconds_before_the_results() {
         Box::new(Play::new(Game::new(map, track, None)))
     };
     s.mp = Some(layout_tests::session(false));
-    // Joined late, nothing on screen yet: straight to the results.
     s.scene = view(Vec::new());
     s.handle_server_msg(net::ServerMsg::Results(Vec::new()));
     assert!(s.scene.screen_is::<crate::screens::mp_results::MpResults>());
-    // Watching: the room is over, but the view is `SPECTATE_DELAY` behind.
     s.scene = view(vec![(1, game())]);
     s.handle_server_msg(net::ServerMsg::Results(Vec::new()));
     let Some(v) = s.scene.screen_mut::<screens::spectate::Spectate>() else {
@@ -907,7 +876,6 @@ fn applying_the_offset_suggestion_has_no_key_until_given_one() {
         !b.config_lines().contains("apply_offset"),
         "nothing to write down"
     );
-    // Given a key, it comes back through the config, O or any other.
     b.set(Hotkey::ApplyOffset, Some(o));
     assert_eq!(b.resolve(o, Place::Play), Resolved::Same);
     assert!(b.config_lines().contains("hotkey.apply_offset = O"));
@@ -915,7 +883,6 @@ fn applying_the_offset_suggestion_has_no_key_until_given_one() {
     again.parse_line("apply_offset", "O");
     assert_eq!(again.get(Hotkey::ApplyOffset), Some(o));
 
-    // Without a key, nothing reaches it: not Shift+O or a match, which skip the hotkey.
     let mut s = layout_tests::state();
     let before = (s.cfg.offset_ms, s.map_offsets.len());
     s.modifiers_shift = true;
@@ -939,17 +906,14 @@ fn a_maps_offset_goes_by_with_its_song_and_the_global_one_doesnt() {
     s.cfg.set_osu_offset(25.0);
     assert_eq!(s.cfg.offset_ms, -25.0);
     let entry = s.select.selected().expect("a map");
-    // The osu! way: -30 takes this map's notes 30 ms later.
     s.set_map_offset(entry, -30.0);
 
     s.cfg.rate = 1.0;
     s.refresh_play_offset();
     assert_eq!(s.play_offset, 5.0);
-    // At 1.5x the song's 30 ms pass in 20: the machine's 25 stay 25.
     s.cfg.rate = 1.5;
     s.refresh_play_offset();
     assert_eq!(s.play_offset, -5.0);
-    // Double Time goes by its own rate.
     s.cfg.rate = 1.0;
     s.cfg.mods = Mods::parse("DT");
     s.refresh_play_offset();
@@ -1041,8 +1005,6 @@ fn the_guide_counts_as_seen_once_closed_and_old_configs_havent_seen_it() {
     assert!(s.cfg.guide_seen);
 }
 
-/// A first start's guide is short: the drum, the offset and finding a song, and nothing holds a
-/// new player on a page. Skipping from the first page still shows the offset's once.
 #[test]
 fn a_new_players_guide_is_short_and_never_holds_them() {
     let key = |s: &mut State, code| s.key_inner(code, false, None, Instant::now(), None);
@@ -1079,7 +1041,6 @@ fn a_new_players_guide_is_short_and_never_holds_them() {
     assert_eq!(s.guide.page, None, "and then it goes, at once");
     assert!(s.cfg.guide_seen);
 
-    // The dots are the short guide's.
     let mut s = layout_tests::state();
     s.guide.page = Some(0);
     s.guide_action(guide::Action::Page(2));
@@ -1132,11 +1093,9 @@ fn the_guide_rebinds_the_drum_like_settings_do() {
     key(&mut s, KeyCode::KeyG);
     assert_eq!(s.cfg.keys[1], KeyCode::KeyG);
     assert_eq!(s.guide.page, Some(0), "still on its page");
-    // A key that's another drum's swaps with it.
     key(&mut s, KeyCode::Digit1);
     key(&mut s, KeyCode::KeyG);
     assert_eq!((s.cfg.keys[0], s.cfg.keys[1]), (KeyCode::KeyG, d[0]));
-    // What Settings refuses, this does too.
     s.guide_action(guide::Action::Bind(2));
     let preset = s.cfg.preset_keys[0];
     key(&mut s, preset.key);
@@ -1225,7 +1184,6 @@ fn typing_replaces_the_old_value_then_adds_to_it() {
 fn the_caret_moves_through_a_typed_value_to_fix_one_digit() {
     use winit::keyboard::KeyCode::*;
     let mut e = settings::Edit::new(Item::Offset, "1388".into());
-    // Moving keeps the opened value to edit instead of typing over it.
     assert!(e.nav(Home));
     assert!(!e.fresh && e.caret == 0);
     e.nav(ArrowRight);
@@ -1240,7 +1198,6 @@ fn the_caret_moves_through_a_typed_value_to_fix_one_digit() {
     e.type_text("9", 12);
     assert_eq!(e.text, "1889");
     assert!(!e.nav(KeyA));
-    // Other characters than ASCII too, even if the caret starts past the character count.
     let (mut t, mut c) = ("ёж".to_string(), "ёж".len());
     settings::caret_backspace(&mut t, &mut c);
     assert_eq!((t.as_str(), c), ("ё", 1));
@@ -1256,7 +1213,6 @@ fn songs_folder_is_saved_scanned_and_found_inside_an_install() {
     std::fs::create_dir_all(install.join("Songs")).unwrap();
     std::fs::write(install.join("osu!.db"), b"").unwrap();
     let mut s = layout_tests::state();
-    // Picking osu!'s own folder means its Songs folder.
     s.set_songs_folder(Some(install.clone())).unwrap();
     assert_eq!(s.cfg.songs_folder, Some(install.join("Songs")));
     assert_eq!(s.songs_dir, install.join("Songs"));
@@ -1270,7 +1226,6 @@ fn songs_folder_is_saved_scanned_and_found_inside_an_install() {
         )
         .is_ok()
     );
-    // Back to looking for osu! where it usually is.
     s.set_songs_folder(None).unwrap();
     assert_eq!(s.cfg.songs_folder, None);
     let _ = std::fs::remove_dir_all(&install);
@@ -1311,7 +1266,6 @@ fn typed_note_colours_become_your_own_keeping_the_other() {
         ..multiverse::Colours::CLASSIC
     };
     s.apply_typed(Item::KatColour, "#a0b0c0").unwrap();
-    // Neon's don stays; the kat is the typed one.
     assert_eq!(
         s.cfg.note_colours,
         multiverse::Colours::own(multiverse::PALETTES[1].1, 0xa0b0c0)
@@ -1334,7 +1288,6 @@ fn vsync_draws_notes_ahead_by_the_frames_on_their_way_plus_the_fine_tune() {
     assert!((s.vsync_lead() - (2000.0 / 60.0 - 5.0)).abs() < 1e-9);
     s.refresh_hz = 144.0;
     assert!((s.vsync_lead() - (2000.0 / 144.0 - 5.0)).abs() < 1e-9);
-    // Without vsync frames show at once; and it can be switched off.
     s.present = PresentChoice::Mailbox;
     assert_eq!(s.vsync_lead(), 0.0);
     s.present = PresentChoice::Fifo;
@@ -1344,8 +1297,6 @@ fn vsync_draws_notes_ahead_by_the_frames_on_their_way_plus_the_fine_tune() {
 
 #[test]
 fn vsync_lead_goes_by_the_refresh_the_frames_came_at() {
-    // Told 60 Hz (no screen read yet, on Wayland), frames seen coming at 180 Hz: two of its
-    // refreshes ahead (11 ms), not two of 60 Hz's (33 ms).
     let mut s = layout_tests::state();
     s.refresh_hz = 60.0;
     s.present = PresentChoice::Fifo;
@@ -1385,7 +1336,6 @@ fn vsync_calibration_is_by_sight_in_vsync_and_sets_the_fine_tune() {
         unreachable!()
     };
     assert_eq!(game.view.visual_offset, expected_visual_offset);
-    // Hit 8 ms late by sight on average: the frames show 8 ms later than the fine tune assumes.
     game.stats_mut().errors = vec![8.0; 20];
     s.finish_calibration();
     s.leave_calibration(true);
@@ -1423,8 +1373,6 @@ fn calibrating_takes_any_drum_key() {
     let (true, Some(game)) = (s.calibration_run().is_some(), s.play.as_deref()) else {
         unreachable!()
     };
-    // No audio here: the clock runs on from where it started, so a press this far ahead lands on
-    // the first note.
     let ahead = (game.map().notes[0].time - game.time()) / 1000.0;
     let rim = s.cfg.keys[0];
     s.screen_key(crate::screens::screen::Key {
@@ -1453,7 +1401,6 @@ fn moving_the_game_data_runs_in_the_background_then_switches_folders() {
     std::fs::create_dir_all(root.join("drive")).unwrap();
     let mut s = layout_tests::state();
     s.cfg.data_folder = Some(old.clone());
-    // A drive or any folder: the data gets a taiko-rs folder of its own there.
     s.move_data_to(Some(root.join("drive"))).unwrap();
     assert!(
         s.move_data_to(Some(root.join("elsewhere"))).is_err(),
@@ -1471,7 +1418,6 @@ fn moving_the_game_data_runs_in_the_background_then_switches_folders() {
         "replay"
     );
     assert!(!old.join("replays").exists());
-    // taiko.rs's own custom maps go along, and are looked for there from now on.
     assert_eq!(
         std::fs::read_to_string(new.join("Custom/c12 a - b/b.tko")).unwrap(),
         "custom"
@@ -1487,7 +1433,6 @@ fn window_sizes_fit_the_screen_and_step_within_the_aspect_ratio() {
     s.monitor_size = (1920, 1080);
     s.monitor_modes = vec![(1920, 1080), (1680, 1050), (1280, 1024)];
     let sizes = s.window_sizes();
-    // The screen's aspect ratio first, largest first in each, all with room for a title bar.
     assert_eq!(layout::aspect_name(sizes[0].0, sizes[0].1), "16:9");
     let groups = layout::group_presets(&sizes, (1920, 1080));
     assert!(
@@ -1496,13 +1441,11 @@ fn window_sizes_fit_the_screen_and_step_within_the_aspect_ratio() {
             .all(|(_, l)| l.windows(2).all(|w| w[0].0 * w[0].1 >= w[1].0 * w[1].1))
     );
     assert!(sizes.iter().all(|&(w, h)| w <= 1920 && h <= 1020));
-    // 1280x720 steps to 16:9 sizes.
     (s.window_w, s.window_h) = (1280.0, 720.0);
     s.adjust_setting(Item::WindowSize, 1, None);
     assert_eq!(s.window_request, Some((1366, 768)));
     s.adjust_setting(Item::WindowSize, -1, None);
     assert_eq!(s.window_request, Some((1024, 576)));
-    // Typed: what fits the screen, nothing bigger.
     s.apply_typed(Item::WindowSize, "1600x900").unwrap();
     assert_eq!(s.window_request, Some((1600, 900)));
     assert!(s.apply_typed(Item::WindowSize, "3840x2160").is_err());
@@ -1511,7 +1454,6 @@ fn window_sizes_fit_the_screen_and_step_within_the_aspect_ratio() {
 #[test]
 fn shift_tab_hides_the_interface_in_a_song_and_tab_stays_the_map_info() {
     let mut s = layout_tests::state();
-    // The first frame takes in the library (and with it whatever it starts).
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
     s.play_when_scanned = false;
     let map = beatmap::calibration_map(500.0, 4, 64);
@@ -1533,7 +1475,6 @@ fn shift_tab_hides_the_interface_in_a_song_and_tab_stays_the_map_info() {
     s.key(KeyCode::Tab, false, None, Instant::now(), None);
     assert!(s.cfg.interface_hidden, "plain Tab isn't the interface key");
     assert_ne!(s.cfg.show_map_info, info);
-    // What's hidden reaches the game drawn.
     let mut c = Canvas {
         width: 853.3,
         ..Default::default()
@@ -1557,10 +1498,8 @@ fn ctrl_c_copies_what_is_typed_or_picked_and_paste_goes_only_where_text_does() {
     s.open_settings();
     s.start_edit(Item::ScrollSpeed);
     assert_eq!(s.copy_text().as_deref(), Some("1.00"));
-    // A pasted line arrives as typed text (Ctrl let go of).
     s.key(KeyCode::KeyV, false, Some("1.5x"), Instant::now(), None);
     assert_eq!(s.settings_ui.editing.as_ref().unwrap().text, "1.5x");
-    // Not into a song (V could be a drum).
     s.settings_ui.editing = None;
     let map = beatmap::calibration_map(500.0, 4, 64);
     s.play = Some(Box::new(Play::new(Game::new(
@@ -1630,7 +1569,6 @@ fn star_ratings_arriving_dont_change_the_song_thats_playing() {
 fn an_old_map_without_ids_in_its_file_goes_by_its_folders_set() {
     let mut s = layout_tests::state();
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
-    // Ranked, with no IDs in the .osu: nothing in old formats, -1 and 0 in guest difficulties.
     s.library[0].meta.set_id = None;
     s.library[0].meta.beatmap_id = None;
     assert_eq!(s.map_status(0).map(|x| x.0), Some("NOT SUBMITTED"));
@@ -1680,7 +1618,6 @@ fn a_map_rewritten_in_place_into_another_set_takes_that_sets_status() {
     s.rebuild_library_indices();
     assert!(s.library_indices.is_current(&s.library));
 
-    // The folder watch reads the edited file again in place: same index, another set.
     s.folder_changed(folder_watch::Changes {
         changed: vec![path.clone()],
         gone: Vec::new(),
@@ -1693,7 +1630,6 @@ fn a_map_rewritten_in_place_into_another_set_takes_that_sets_status() {
         "an entry replaced in place leaves no stale set index behind"
     );
 
-    // The mirrors' word on the new set reaches the map, not on the old one.
     s.select.status.remove(&path);
     s.set_status_tx
         .send((9010, Some("graveyard".into())))
@@ -1709,13 +1645,11 @@ fn a_map_rewritten_in_place_into_another_set_takes_that_sets_status() {
 fn a_maps_status_comes_from_the_mirror_else_osu_db() {
     let mut s = layout_tests::state();
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
-    // No set id: never submitted.
     assert_eq!(s.map_status(0).map(|x| x.0), Some("NOT SUBMITTED"));
     s.library[0].meta.set_id = Some(2400428);
     assert_eq!(s.map_status(0), None, "nothing known yet");
     s.db_status.insert(s.library[0].path.clone(), 2);
     assert_eq!(s.map_status(0).map(|x| x.0), Some("PENDING"));
-    // The mirror can tell pending from graveyard.
     s.set_status.insert(2400428, Some("graveyard".into()));
     assert_eq!(s.map_status(0).map(|x| x.0), Some("GRAVEYARD"));
 }
@@ -1724,14 +1658,12 @@ fn a_maps_status_comes_from_the_mirror_else_osu_db() {
 fn a_custom_maps_status_is_the_websites() {
     let mut s = layout_tests::state();
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
-    // A .tko set has no osu! number: before, the panel called it not submitted.
     s.library[0].meta.set_id = None;
     let folder = s.library[0].path.parent().unwrap().to_path_buf();
     s.select.custom_folder.insert(folder, 2);
     assert_eq!(s.map_status(0).map(|x| x.0), Some("CUSTOM"));
     s.select.custom_approved.insert(2);
     assert_eq!(s.map_status(0).map(|x| x.0), Some("CUSTOM APPROVED"));
-    // An edited copy of it is nobody's, as in the song list.
     s.select.edited.insert(s.library[0].path.clone());
     assert_eq!(s.map_status(0).map(|x| x.0), Some("NOT SUBMITTED"));
 }
@@ -1740,11 +1672,9 @@ fn a_custom_maps_status_is_the_websites() {
 fn a_custom_map_is_not_checked_against_the_osu_set_it_was_made_from() {
     let mut s = layout_tests::state();
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
-    // CI builds (GITHUB_SHA set) can open on another screen first.
     s.scene = SongSelect::scene();
     s.cfg.check_updates = true;
     let i = s.select.selected().unwrap();
-    // A custom map made from an osu! set keeps its BeatmapSetID (website custom set 12).
     s.library[i].meta.set_id = Some(622136);
     let now = Instant::now();
     s.poll_set_check(now);
@@ -1759,7 +1689,6 @@ fn a_custom_map_is_not_checked_against_the_osu_set_it_was_made_from() {
     s.select.custom_approved.insert(12);
     s.poll_set_check(now);
     s.poll_set_check(now + Duration::from_secs(2));
-    // osu! doesn't have its difficulties: asking would mark them edited (not submitted).
     assert!(s.set_check_due.is_none() && s.set_check.is_none());
     assert!(!s.select.updates.contains_key(&622136));
     assert_eq!(s.map_status(i).map(|x| x.0), Some("CUSTOM APPROVED"));
@@ -1774,7 +1703,6 @@ fn scroll_speed_changes_between_songs_only() {
     s.key(KeyCode::F4, false, None, now, None);
     let faster = s.cfg.scroll_speed;
     assert!(faster > start, "song select changes it");
-    // In a song (and its pause menu's settings) it stays, and the play keeps its own.
     let map = beatmap::calibration_map(500.0, 4, 64);
     let mut game = Play::new(Game::new(
         map,
@@ -1815,15 +1743,12 @@ fn the_servers_pp_verdict_goes_before_the_status() {
         )
     };
     assert_eq!(gives(&s), Some(false), "qualified gives none");
-    // The server has seen it ranked since.
     s.pp_verdict_tx.send((2649444, Some(true))).unwrap();
     s.poll_set_status(Instant::now());
     assert_eq!(gives(&s), Some(true));
-    // Checking again: back to the status.
     s.pp_verdict_tx.send((2649444, None)).unwrap();
     s.poll_set_status(Instant::now());
     assert_eq!(gives(&s), Some(false));
-    // And a set the server says gives none doesn't, whatever osu!.db thinks.
     s.set_status.remove(&2649444);
     s.db_status.insert(s.library[0].path.clone(), 4);
     assert_eq!(gives(&s), Some(true));
@@ -1849,11 +1774,9 @@ fn sets_loved_on_the_server_count_as_loved() {
         ),
         Some(true)
     );
-    // The search's status=l finds it.
     s.select.filter = "status=l".into();
     s.select.refilter(&s.library);
     assert_eq!(s.select.selected(), Some(0));
-    // Only nominators get the menu item, and it says which way.
     s.select.filter.clear();
     s.select.refilter(&s.library);
     s.select.menu = Some(ui::SongMenu {
@@ -1873,7 +1796,6 @@ fn sets_loved_on_the_server_count_as_loved() {
     );
     s.select.nominator = true;
     let items = |s: &State| s.select.menu_items(&s.library);
-    // Loved whole: its set's button is lit and takes it back, and no difficulty's is offered.
     let love = |s: &State| -> Vec<(Option<ui::MenuScope>, bool, ui::MenuAction)> {
         items(s)
             .into_iter()
@@ -1889,7 +1811,6 @@ fn sets_loved_on_the_server_count_as_loved() {
             ui::MenuAction::Love(2275915, false, false)
         )]
     );
-    // Just some difficulties loved: the others give no pp, and each can be loved alone.
     let version = s.library[0].meta.version.clone();
     let other = |s: &State| {
         (0..s.library.len()).find(|&i| {
@@ -1920,7 +1841,6 @@ fn sets_loved_on_the_server_count_as_loved() {
     );
     assert_eq!(s.map_status(0).map(|x| x.0), Some("LOVED HERE"));
     assert_ne!(s.map_status(j).map(|x| x.0), Some("LOVED HERE"));
-    // This difficulty loved: its button is lit and takes it back; the set's loves the rest.
     assert_eq!(
         love(&s),
         [
@@ -1959,7 +1879,6 @@ fn hotkeys_can_be_moved_and_removed() {
     let mut s = layout_tests::state();
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
     let now = Instant::now();
-    // Pause on P: Esc no longer pauses, P does.
     s.cfg
         .hotkeys
         .set(keys::Hotkey::Pause, Some(keys::Chord::plain(KeyCode::KeyP)));
@@ -1983,15 +1902,12 @@ fn hotkeys_can_be_moved_and_removed() {
         matches!((s.scene.is_play(), s.play.as_deref()), (true, Some(game)) if game.paused().is_some())
     );
 
-    // Scroll speed up taken away: F4 does nothing.
     s.scene = SongSelect::scene();
     let speed = s.cfg.scroll_speed;
     s.cfg.hotkeys.set(keys::Hotkey::ScrollFaster, None);
     s.key(KeyCode::F4, false, None, now, None);
     assert_eq!(s.cfg.scroll_speed, speed);
 
-    // Bound in settings: Enter on its row, then Ctrl+K; Delete takes it away, Backspace brings
-    // the default back.
     s.open_settings();
     let h = keys::Hotkey::ScrollSlower;
     let i = keys::Hotkey::ALL.iter().position(|&k| k == h).unwrap();
@@ -2020,7 +1936,6 @@ fn hotkeys_can_be_moved_and_removed() {
     s.key(KeyCode::Backspace, false, None, now, None);
     assert_eq!(s.cfg.hotkeys.get(h), Some(h.default()));
 
-    // A drum key can be taken away too.
     s.settings_ui.cursor = settings::ITEMS
         .iter()
         .position(|(_, it)| *it == Item::Key(0))
@@ -2064,17 +1979,14 @@ fn the_friends_overlay_closes_on_a_click_outside_it_and_slides_away() {
     s.mp_menu.account = Some("me".into());
     s.open_social();
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
-    // On the song list, far left (the window is 1920x1080: 2.25 px per virtual unit).
     let cursor = s.select.cursor();
     s.mouse = (60.0, 700.0);
     s.mouse_button(true, None);
     s.mouse_button(false, None);
     assert!(!s.social.open);
-    // It slides away (at once here: the tests turn UI animations off).
     assert!(s.social.closed_at.is_some());
     assert_eq!(s.select.cursor(), cursor, "the click only closed it");
     assert!(s.scene.is_select());
-    // Drawn while closing, but takes no clicks.
     let mut c = Canvas::default();
     s.build_frame(&mut c, Instant::now(), 853.3);
     assert!(
@@ -2084,14 +1996,11 @@ fn the_friends_overlay_closes_on_a_click_outside_it_and_slides_away() {
     );
 }
 
-/// Song select with 40 scores on the selected map (the window is 1920x1080: 2.25 px per unit).
 fn select_with_scores() -> State {
     let mut s = layout_tests::state();
     s.play_when_scanned = false;
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
     s.scene = SongSelect::scene();
-    // A short title, so the panel's height is up to its preview (a long one wraps, and its
-    // details alone fill the panel).
     let short = s
         .library
         .iter()
@@ -2124,18 +2033,14 @@ fn point(s: &mut State, x: f32, y: f32) {
     s.mouse_moved(x as f64 * 2.25, y as f64 * 2.25);
 }
 
-/// Where song select's point `x`, `y` (its own units: its space may be taller than the
-/// screen's 480, and narrower, in the middle) is on the screen.
 fn on_screen(s: &State, x: f32, y: f32) -> (f32, f32) {
     ((x + s.select_left) * s.select_scale, y * s.select_scale)
 }
 
-/// How wide song select's space is (its units), on the 853.3 wide screen these tests draw.
 fn select_width(s: &State) -> f32 {
     853.3 / s.select_scale - 2.0 * s.select_left
 }
 
-/// How tall song select's space is (its units).
 fn select_height(s: &State) -> f32 {
     crate::render::VIRTUAL_HEIGHT / s.select_scale
 }
@@ -2145,15 +2050,10 @@ fn song_select_dividers_drag_within_limits_and_reset() {
     let mut s = select_with_scores();
     let frame = |s: &mut State| s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
     frame(&mut s);
-    // Song select is laid out in a space of its own (taller than the screen's 480): where its
-    // units are on the screen.
     let w = select_width(&s);
     let at = |s: &State, x: f32, y: f32| on_screen(s, x, y);
     let mid_y = select_height(&s) / 2.0;
-    // The song list's edge, dragged right, then far past its limit.
     let lw = s.select.list_w(w);
-    // Its grip sits in the middle of the gap between the list's cards (to 24 + lw) and the
-    // panel (from 36 + lw).
     let (gx, gy) = at(&s, 24.0 + lw + 6.0, mid_y);
     point(&mut s, gx, gy);
     assert_eq!(s.hit_at(gx, gy), Some(crate::hit::Hit::SplitList));
@@ -2163,7 +2063,6 @@ fn song_select_dividers_drag_within_limits_and_reset() {
         Some(crate::hit::Hit::SplitList),
         "not on the list's box"
     );
-    // Only its grip in the middle, not the whole edge.
     let (tx, ty) = at(&s, 24.0 + lw + 6.0, mid_y / 2.0);
     assert_ne!(s.hit_at(tx, ty), Some(crate::hit::Hit::SplitList));
     s.mouse_button(true, None);
@@ -2183,7 +2082,6 @@ fn song_select_dividers_drag_within_limits_and_reset() {
         s.cfg.song_list_share <= ui::LIST_SHARE.1 && w - 24.0 - widest - 12.0 - 24.0 >= 419.9,
         "the panel keeps its room: {widest}"
     );
-    // And far left: the list keeps its room too.
     let (gx, gy) = at(&s, 24.0 + widest + 6.0, mid_y);
     point(&mut s, gx, gy);
     s.mouse_button(true, None);
@@ -2196,7 +2094,6 @@ fn song_select_dividers_drag_within_limits_and_reset() {
         "{narrowest}"
     );
 
-    // A double click on it puts it back.
     let (gx, gy) = at(&s, 24.0 + narrowest + 6.0, mid_y);
     point(&mut s, gx, gy);
     for _ in 0..2 {
@@ -2205,8 +2102,6 @@ fn song_select_dividers_drag_within_limits_and_reset() {
     }
     assert_eq!(s.cfg.song_list_share, ui::LIST_SHARE.2);
 
-    // The panel's bottom edge isn't dragged any more: nothing to grab there, and the preview is
-    // at full size whatever an older config says.
     s.cfg.song_preview_size = preview::PREVIEW_SIZE.0;
     frame(&mut s);
     let left = 24.0 + s.select.list_w(w) + 12.0;
@@ -2214,7 +2109,6 @@ fn song_select_dividers_drag_within_limits_and_reset() {
     assert_eq!(s.hit_at(ex, ey), None);
     assert_eq!(s.preview.size, preview::PREVIEW_SIZE.1);
 
-    // Settings > Library puts the whole layout back.
     s.cfg.song_list_share = ui::LIST_SHARE.1;
     s.open_settings();
     s.settings_ui.cursor = settings::ITEMS
@@ -2236,7 +2130,6 @@ fn song_select_dividers_drag_within_limits_and_reset() {
 #[test]
 fn the_leaderboard_scrolls_with_the_wheel() {
     let mut s = select_with_scores();
-    // The leaderboard is the right column's body on its tab, under the map's details.
     s.click(crate::hit::Hit::BoardTab(false), None);
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
     let [bx, by, bw, bh] = s.board_rect.expect("a leaderboard");
@@ -2248,24 +2141,18 @@ fn the_leaderboard_scrolls_with_the_wheel() {
     assert_eq!(s.board_scroll, 2);
     assert_eq!(s.select.cursor(), cursor, "the song list stays");
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
-    // The rows shown start at the 3rd best: a click opens the one clicked.
     assert_eq!(s.leaderboard[0], PathBuf::from("/nonexistent/2.json"));
-    // No further than the last score: the rows shown (the player's best pinned under them
-    // aside) end at the 40th.
     s.wheel(-1000);
     assert!(s.board_max > 0 && s.board_max < 40);
     assert_eq!(s.board_scroll, s.board_max);
     s.wheel(1000);
     assert_eq!(s.board_scroll, 0);
-    // The other tab starts at the top.
     s.wheel(-3);
     s.click(crate::hit::Hit::BoardTab(true), None);
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
     assert_eq!(s.board_scroll, 0);
 }
 
-/// Everything on the results is on one screen: the wheel, the arrows and the page keys move
-/// nothing, and no button scrolls; the way back and Retry are on screen.
 #[test]
 fn the_results_fit_on_one_screen_with_nothing_to_scroll() {
     let mut s = select_with_scores();
@@ -2361,7 +2248,6 @@ fn typing_in_the_settings_searches_and_escape_clears_before_it_leaves() {
     assert_eq!(s.settings_ui.search, "music");
     assert_eq!(s.settings_ui.item(), Item::MusicVolume);
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
-    // The rows work as usual, and it's the results the arrows go through.
     s.key(KeyCode::ArrowRight, false, None, Instant::now(), None);
     s.key(KeyCode::Backspace, false, None, Instant::now(), None);
     assert_eq!(s.settings_ui.search, "musi", "not the row's reset");
@@ -2413,7 +2299,6 @@ fn minus_and_plus_type_into_the_settings_search_instead_of_moving_the_offset() {
     }
     assert_eq!(s.settings_ui.search, "sp -=-+");
     assert_eq!(s.cfg.offset_osu_ms, 0.0, "the offset keys stayed out of it");
-    // Shift+= is the + on most layouts.
     s.modifiers_shift = true;
     type_key(&mut s, KeyCode::Equal, "+");
     s.modifiers_shift = false;
@@ -2445,7 +2330,6 @@ fn minus_and_plus_start_the_settings_search_too() {
             "{code:?} leaves the offset alone"
         );
     }
-    // Ctrl keeps them for the visual offset.
     s.settings_ui.search.clear();
     s.search_settings(String::new());
     let visual = s.cfg.visual_offset_ms;
@@ -2469,7 +2353,6 @@ fn the_wheel_scrolls_the_settings_and_stays_in_the_section() {
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
     assert_eq!(s.settings_ui.cursor, cursor);
     assert_eq!(s.settings_ui.section(), section);
-    // Down to the last rows, which are now there to click.
     let last = settings::ITEMS
         .iter()
         .rposition(|(sec, _)| *sec == settings::ITEMS[cursor].0)
@@ -2546,7 +2429,6 @@ fn alt_wheel_turns_the_note_under_the_pointer_and_the_lane_then_needs_no_alt() {
     s.wheel(1);
     assert_eq!(s.cfg.master_volume, 0.55, "the master first");
     s.modifiers_alt = false;
-    // Hovering the hitsounds note picks it, before the wheel moves at all.
     let (w, h) = (s.window_w, s.window_h);
     let width = render::VIRTUAL_HEIGHT * w / h;
     point(&mut s, width - 40.0, 400.0);
@@ -2555,7 +2437,6 @@ fn alt_wheel_turns_the_note_under_the_pointer_and_the_lane_then_needs_no_alt() {
     s.wheel(-2);
     assert_eq!(s.cfg.fx_volume, 0.4, "no Alt needed over the lane");
     assert_eq!(s.cfg.master_volume, 0.55);
-    // Moved away, Alt + wheel is the overall volume again.
     point(&mut s, 10.0, 10.0);
     s.modifiers_alt = true;
     s.wheel(1);
@@ -2580,17 +2461,14 @@ fn alt_up_and_down_turn_the_volume_picked_with_alt_left_and_right() {
         s.modifiers_alt = true;
         press(&mut s, KeyCode::ArrowUp, false);
         assert_eq!(s.cfg.master_volume, 0.55, "the overall volume first");
-        // Held down, it keeps turning.
         press(&mut s, KeyCode::ArrowDown, false);
         press(&mut s, KeyCode::ArrowDown, true);
         press(&mut s, KeyCode::ArrowDown, true);
         assert_eq!(s.cfg.master_volume, 0.4);
-        // Alt+Left picks the music, which Up then turns.
         press(&mut s, KeyCode::ArrowLeft, false);
         assert_eq!(s.volume.selected, volume::MUSIC);
         press(&mut s, KeyCode::ArrowUp, false);
         assert_eq!((s.cfg.music_volume, s.cfg.master_volume), (0.55, 0.4));
-        // Without Alt the arrows are the screen's again.
         s.modifiers_alt = false;
         press(&mut s, KeyCode::ArrowUp, false);
         assert_eq!((s.cfg.music_volume, s.cfg.master_volume), (0.55, 0.4));
@@ -2680,7 +2558,6 @@ fn letterbox_lists_what_the_monitor_reports_custom_ones_too() {
     s.open_choices(Item::LetterboxSize);
     s.pick_choice(at);
     assert_eq!(s.cfg.letterbox_size, (1337, 777));
-    // Or typed, as long as it fits.
     s.apply_typed(Item::LetterboxSize, "1111x600").unwrap();
     assert_eq!(s.cfg.letterbox_size, (1111, 600));
     assert!(s.apply_typed(Item::LetterboxSize, "3840x2160").is_err());
@@ -2716,10 +2593,8 @@ fn with_letterbox_the_game_is_its_own_size_and_the_pointer_lands_on_it() {
         "the middle of the game: {vx}, {vy}"
     );
     assert_eq!(s.setting_value(Item::WindowSize), "fullscreen (1920x1080)");
-    // Moved towards a corner.
     s.cfg.letterbox_pos = (100.0, -100.0);
     assert_eq!(s.sync_letterbox(), Some([640, 0, 1280, 720]));
-    // Out of fullscreen, or off: the game is the window again.
     s.fullscreen = false;
     assert_eq!(s.sync_letterbox(), None);
     assert_eq!((s.window_w, s.window_h), (1920.0, 1080.0));
@@ -2754,7 +2629,6 @@ fn the_preset_list_scrolls_by_wheel_and_scroll_bar_never_by_pointing() {
     s.modifiers_ctrl = true;
     s.key_inner(KeyCode::KeyO, false, None, Instant::now(), None);
     s.modifiers_ctrl = false;
-    // Plenty of saved sizes, so the list is longer than its box.
     s.cfg.saved_presets = (0..40).map(|k| (640 + k * 10, 360 + k * 5)).collect();
     s.open_dropdown();
     frame(&mut s);
@@ -2763,7 +2637,6 @@ fn the_preset_list_scrolls_by_wheel_and_scroll_bar_never_by_pointing() {
         max > 0.0 && dd(&s).bar().is_some(),
         "more sizes than fit, so it scrolls: {max}"
     );
-    // Pointing at the rows nearest the bottom edge picks them and the list stays put.
     let at = dd(&s).scroll();
     for _ in 0..5 {
         let &(i, [x, y, w, h]) = dd(&s).rows.last().unwrap();
@@ -2773,7 +2646,6 @@ fn the_preset_list_scrolls_by_wheel_and_scroll_bar_never_by_pointing() {
         assert_eq!(dd(&s).scroll(), at, "pointing never scrolls");
     }
     let picked = dd(&s).cursor;
-    // The wheel moves the list, not the pick.
     s.wheel(-1);
     frame(&mut s);
     assert_eq!(dd(&s).scroll(), (at + 45.0).min(max));
@@ -2781,7 +2653,6 @@ fn the_preset_list_scrolls_by_wheel_and_scroll_bar_never_by_pointing() {
     s.wheel(100);
     frame(&mut s);
     assert_eq!(dd(&s).scroll(), 0.0, "stops at the top");
-    // The scroll bar: pressed at its bottom the list goes to its end, dragged up to its start.
     let [bx, by, bw, bh] = dd(&s).bar().unwrap();
     point(&mut s, bx + bw / 2.0, by + bh - 1.0);
     s.mouse_button(true, None);
@@ -2795,7 +2666,6 @@ fn the_preset_list_scrolls_by_wheel_and_scroll_bar_never_by_pointing() {
     s.mouse_button(false, None);
     point(&mut s, bx + bw / 2.0, by + bh - 1.0);
     assert_eq!(dd(&s).scroll(), 0.0, "let go, it no longer follows");
-    // Keys still bring the pick into sight.
     s.dropdown_key(KeyCode::End);
     frame(&mut s);
     assert_eq!(dd(&s).scroll(), max);
@@ -2820,7 +2690,6 @@ fn a_screen_opened_from_the_main_menu_fades_in() {
     s.menu_open(menu::Item::Settings);
     assert!(s.in_settings());
     assert_eq!(s.screen_fade, Some(0.0));
-    // Frames 50 ms apart.
     let mut at = Instant::now();
     let mut frame = || {
         at += Duration::from_millis(50);
@@ -2832,12 +2701,10 @@ fn a_screen_opened_from_the_main_menu_fades_in() {
         frame();
     }
     assert_eq!(s.screen_fade, None, "then it's done");
-    // With animations off it shows at once.
     s.close_settings();
     s.cfg.animations = false;
     s.menu_open(menu::Item::Settings);
     assert_eq!(frame_off(&mut s), None);
-    // Exit only asks, over the menu: nothing fades.
     s.close_settings();
     s.menu_open(menu::Item::Exit);
     assert!(s.quit_asked);
@@ -2847,13 +2714,11 @@ fn a_screen_opened_from_the_main_menu_fades_in() {
 #[test]
 fn pointing_at_a_main_menu_note_selects_it() {
     let mut s = layout_tests::state();
-    // A first frame starts the map this state plays loading, which leaves the menu: open it after.
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
     s.scene = SongSelect::scene();
     s.main_menu = Some(menu::Menu::new());
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
     assert!(s.on_menu());
-    // Along the panel's middle, the first spot on Download.
     let medals = menu::ITEMS
         .iter()
         .position(|&i| i == menu::Item::Download)
@@ -2868,7 +2733,6 @@ fn pointing_at_a_main_menu_note_selects_it() {
         s.main_menu.as_ref().unwrap().current(),
         menu::Item::Download
     );
-    // The keys move on from it, and a pointer left where it is doesn't take it back.
     s.menu_step(1);
     let (mx, my) = s.mouse;
     s.mouse_moved(mx, my);
@@ -2878,7 +2742,6 @@ fn pointing_at_a_main_menu_note_selects_it() {
     );
 }
 
-/// In a song of the test library, with `paused` or not.
 pub(crate) fn in_a_song(paused: bool) -> State {
     let mut s = layout_tests::state();
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
@@ -2926,7 +2789,6 @@ fn letting_go_of_quick_retry_calls_it_off() {
     let mut s = in_a_song(false);
     let at = Instant::now();
     s.key(KeyCode::Backquote, false, None, at, None);
-    // Another key coming up doesn't.
     s.key_released(KeyCode::KeyD);
     assert!(s.retry_hold.is_some());
     s.key_released(KeyCode::Backquote);
@@ -2973,7 +2835,6 @@ fn the_volume_drops_without_the_focus_and_comes_back() {
     assert_eq!(s.heard_volumes(), (0.8, 0.4));
     s.focused = false;
     assert_eq!(s.heard_volumes(), (0.4, 0.2));
-    // What's saved stays as it was.
     assert_eq!(s.cfg.volumes(), (0.8, 0.4));
     s.cfg.unfocused_volume = 1.0;
     assert_eq!(s.heard_volumes(), (0.8, 0.4));
@@ -3007,8 +2868,6 @@ fn a_running_song_keeps_its_drum_with_drum_menus_on() {
     assert_eq!(s.drum_menu_key(rim), None);
 }
 
-/// On song select past the main menu, its buttons drawn. The menu comes up when the library is
-/// in, which takes a frame or more: that's over first.
 fn at_song_select(drum_menus: bool) -> State {
     let mut s = layout_tests::state();
     s.cfg.main_menu = true;
@@ -3032,7 +2891,6 @@ fn song_select_follows_the_drum_and_tab_moves_to_the_buttons() {
     assert_eq!(s.drum_menu_key(rim), Some(KeyCode::ArrowUp));
     assert_eq!(s.drum_menu_key(face), Some(KeyCode::Enter));
 
-    // Tab: the row above, on the search box; a face hit goes into it and the keys type.
     s.key(KeyCode::Tab, false, None, Instant::now(), None);
     assert!(s.scene.is_select(), "Tab doesn't open settings");
     assert!(matches!(
@@ -3044,7 +2902,6 @@ fn song_select_follows_the_drum_and_tab_moves_to_the_buttons() {
     assert!(s.select.searching);
     assert_eq!(s.drum_menu_key(rim), None, "typing now");
 
-    // Tab leaves the box for the row below, and the list after it.
     s.key(KeyCode::Tab, false, None, Instant::now(), None);
     assert!(!s.select.searching);
     s.key(KeyCode::Tab, false, None, Instant::now(), None);
@@ -3077,7 +2934,6 @@ fn time_in_songs_adds_up_over_plays_and_the_play_knows_its_map() {
     assert_eq!(map.hash, s.library[0].hash());
     assert_eq!(map.name, s.library[0].label());
 
-    // Retried: the next play's time starts from nothing, and adds to what's there.
     s.scene = SongSelect::scene();
     s.track_play();
     assert!(s.playing.is_none());
@@ -3092,8 +2948,6 @@ fn time_in_songs_adds_up_over_plays_and_the_play_knows_its_map() {
     assert_eq!(next.session_play_ms, 3000.0);
 }
 
-/// How the play that's in a song ends, by where the game goes from it: the request the
-/// server is sent, if any.
 fn ended_play(
     pass: bool,
     logged_in: bool,
@@ -3150,7 +3004,6 @@ fn a_play_off_the_leaderboards_tells_the_server_how_it_ended_and_how_far_it_got(
     };
     assert_eq!(ended(false, retry), online::AttemptEnd::Restarted);
 
-    // Nobody to tell while logged out, and a start left at once isn't a play.
     assert_eq!(ended_play(false, false, quit), None);
     let mut s = in_a_song(false);
     s.cfg.online_token = "t".into();
@@ -3183,7 +3036,6 @@ fn a_match_ends_as_a_match_and_a_sudden_death_fail_as_a_fail_whatever_follows() 
         in_match: true,
     };
     assert_eq!(s.attempt_end(&live), online::AttemptEnd::Match);
-    // Sudden Death / Perfect: a fail, even when the map starts over by itself.
     let mut s = s;
     s.scene = Loading::scene(Job::idle(), "map".into(), 0, None);
     if let Some(l) = s.scene.screen_mut::<Loading>() {
@@ -3294,16 +3146,13 @@ fn a_config_from_before_plays_as_it_did_until_the_latency_is_known_then_without_
     let entry = s.select.selected().expect("a map");
     let own = s.map_offset(Some(entry));
     assert_eq!(s.play_offset, -25.0 + own);
-    // A latency still moving about doesn't convert it, and doesn't move the play offset.
     s.apply_latency(40.0, false);
     s.refresh_play_offset();
     assert_eq!((s.cfg.offset_pending, s.play_offset), (true, -25.0 + own));
-    // Settled at 32 ms: -25 played here is -7 on the osu! scale, and plays the same.
     s.apply_latency(32.0, true);
     s.refresh_play_offset();
     assert_eq!((s.cfg.offset_pending, s.cfg.offset_osu_ms), (false, -7.0));
     assert_eq!(s.play_offset, -25.0 + own, "no jump");
-    // The latency changing later keeps the osu! offset and moves the play one.
     s.apply_latency(37.0, true);
     s.refresh_play_offset();
     assert_eq!((s.cfg.offset_osu_ms, s.play_offset), (-7.0, -30.0 + own));
@@ -3325,7 +3174,6 @@ fn a_new_players_offset_is_osus_zero_and_plus_brings_the_notes_earlier() {
     let own = s.map_offset(Some(entry));
     let before = s.play_offset;
     assert_eq!(before, -20.0 + own);
-    // The settings step and the in-play + both raise it, and the notes come earlier.
     s.adjust_setting(Item::Offset, 1, None);
     s.refresh_play_offset();
     assert_eq!(s.cfg.offset_osu_ms, 1.0);
@@ -3361,15 +3209,12 @@ fn the_offset_scale_setting_switches_the_number_not_the_timing() {
     assert_eq!(s.cfg.offset_scale, config::OffsetScale::Sound);
     assert_eq!(s.play_offset, before, "the timing doesn't move");
     assert_eq!(s.setting_value(Item::Offset), "+10 ms");
-    // + still brings the notes earlier.
     s.adjust_setting(Item::Offset, 1, None);
     s.refresh_play_offset();
     assert_eq!(s.setting_value(Item::Offset), "+11 ms");
     assert_eq!(s.play_offset, before - 1.0);
 }
 
-/// A server from before single loved difficulties doesn't know `LovedMaps`: the game asks for the
-/// sets instead, and takes each as loved whole; a newer one says which difficulties.
 #[test]
 fn loved_difficulties_come_from_the_server_and_an_older_one_gives_whole_sets() {
     use std::io::{BufRead, Write};
@@ -3413,8 +3258,6 @@ fn loved_difficulties_come_from_the_server_and_an_older_one_gives_whole_sets() {
     }
 }
 
-/// The game stays while its song is up, and while the settings are open over its pause menu;
-/// once the song has gone (back to song select), so has the game.
 #[test]
 fn the_game_goes_with_its_song() {
     let mut s = layout_tests::state();
@@ -3448,8 +3291,6 @@ fn the_game_goes_with_its_song() {
     assert!(s.play.is_none(), "the song has gone, and its game with it");
 }
 
-/// The playfield area's and the interface's editors, opened from the settings over a song's pause
-/// menu: closing them and the settings goes back to the paused song, not to a black screen.
 #[test]
 fn an_editor_opened_from_the_settings_over_a_song_goes_back_to_it() {
     for hud in [false, true] {
@@ -3513,7 +3354,6 @@ fn enter_on_the_taiko_rs_maps_folder_makes_it_and_says_where_it_is() {
     assert_eq!(settings::ITEMS[s.settings_ui.cursor].0, "LIBRARY");
     s.key(KeyCode::Enter, false, None, Instant::now(), None);
     assert!(s.custom_dir.is_dir(), "made to be opened");
-    // Tests start no file manager, so the folder is named instead.
     let toast = s.toast.as_ref().map(|t| t.text.clone()).unwrap_or_default();
     assert!(
         toast.contains(&s.custom_dir.display().to_string()),
@@ -3548,7 +3388,6 @@ fn hit_fly_style_setting_cycles_picks_from_list_and_is_searchable() {
         assert_eq!(s.setting_value(Item::HitFlyStyle), expected_name);
     }
 
-    // Dropdown choices list all 6 styles and picking any applies it.
     s.open_choices(Item::HitFlyStyle);
     let choices = s.settings_ui.choices.as_ref().expect("choices opened");
     assert_eq!(choices.names.len(), 6);
@@ -3564,7 +3403,6 @@ fn hit_fly_style_setting_cycles_picks_from_list_and_is_searchable() {
     s.pick_choice(4);
     assert_eq!(s.cfg.hit_fly_style, config::HitFlyStyle::Pop);
 
-    // Searchable by neutral descriptive terms across languages.
     for query in ["right", "corner", "drop", "pop", "вправо", "падение"] {
         let found = crate::settings_search::find(query, &|_| String::new(), &|_| true);
         assert!(

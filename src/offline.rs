@@ -1,18 +1,9 @@
-//! Tests never start other programs and never reach the internet. Whatever a test clicks or
-//! presses, no browser, folder dialog, osu!, ffmpeg, clipboard tool or restart is started, and
-//! HTTP goes only to this machine (the tests' own fake servers). Outside tests everything goes
-//! through.
-
 use std::process::Command;
 
-/// The error a blocked request fails with in tests.
 pub const BLOCKED: &str = "blocked in tests: no programs, no internet";
 
-/// A program that doesn't exist: what tests "start" instead, so a spawn fails the way a missing
-/// program does and the caller's own error path runs.
 const NOWHERE: &str = "/nonexistent/taiko-rs-tests-start-no-programs";
 
-/// Whether another program may be started.
 pub fn may_spawn() -> bool {
     !cfg!(test)
 }

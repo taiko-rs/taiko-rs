@@ -1,4 +1,3 @@
-//! Shared input behavior through the application's actual keyboard and pointer routes.
 use super::harness;
 use crate::text_input::Field;
 use crate::*;
@@ -188,7 +187,6 @@ fn ime_follows_the_focused_text_field_and_stops_under_modals() {
     assert!(s.ime_cursor_area().is_none());
 }
 
-/// Discord idea: a right click on song select's search text clears it, typing or not.
 #[test]
 fn a_right_click_on_the_song_search_clears_it() {
     for searching in [false, true] {
@@ -349,9 +347,6 @@ fn double_click_selects_a_word_and_triple_click_selects_the_whole_line() {
     assert_eq!(e.selected(), e.text);
 }
 
-/// Song setup in the map editor (Discord: "can't use IME or keyboard shortcuts in the song setup
-/// menu"): its boxes let the input method in and edit at a caret like the game's other boxes,
-/// with arrows, Home/End, Ctrl+A, copy and paste.
 #[test]
 fn song_setup_boxes_take_the_input_method_arrows_and_shortcuts() {
     use editor::setup::Key;
@@ -382,7 +377,6 @@ fn song_setup_boxes_take_the_input_method_arrows_and_shortcuts() {
             .ed
             .setting(Key::Title)
     };
-    // The box opens with its text selected: End keeps it, Home goes before it.
     press(&mut s, "End", None);
     press(&mut s, "Digit1", Some("!"));
     press(&mut s, "Home", None);
@@ -393,7 +387,6 @@ fn song_setup_boxes_take_the_input_method_arrows_and_shortcuts() {
     press(&mut s, "Shift+End", None);
     press(&mut s, "Ctrl+C", None);
     assert_eq!(clipboard::get().as_deref(), Some("st!"));
-    // What the input method composes comes as text of its own (`Ime::Commit`).
     press(&mut s, "Ctrl+A", None);
     s.key(KeyCode::Lang1, false, Some("曲"), Instant::now(), None);
     press(&mut s, "Ctrl+V", None);
@@ -404,9 +397,6 @@ fn song_setup_boxes_take_the_input_method_arrows_and_shortcuts() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A number box in the map editor (Discord: "Can't paste in SV input field in map editor"):
-/// Ctrl+V types the number on the clipboard, a comma read as a point and other characters
-/// left out.
 #[test]
 fn editor_number_boxes_take_a_pasted_number() {
     use editor::view::{Btn, Field as EdField, Keys, View};
@@ -421,7 +411,6 @@ fn editor_number_boxes_take_a_pasted_number() {
     fn view(s: &mut State) -> &mut View {
         &mut s.scene.screen_mut::<MapEditor>().unwrap().view
     }
-    // The green line's speed, typed by pasting.
     let green = view(&mut s).ed.chart.timing[1].id;
     view(&mut s).sel_line = Some(green);
     view(&mut s).press(Btn::Edit(EdField::Sv), Keys::default(), None);
@@ -433,9 +422,6 @@ fn editor_number_boxes_take_a_pasted_number() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Several green lines picked (Discord idea "SV multiplier for editor": a finisher's line 1.5x
-/// faster than the gradual SV around it): Multiply SV takes a typed factor to each picked green
-/// line's own speed, a red line among them keeps its BPM, and one undo takes it back.
 #[test]
 fn editor_multiply_sv_scales_each_picked_green_line() {
     use editor::view::{Btn, Field as EdField, Keys, View};
@@ -449,7 +435,6 @@ fn editor_multiply_sv_scales_each_picked_green_line() {
     fn view(s: &mut State) -> &mut View {
         &mut s.scene.screen_mut::<MapEditor>().unwrap().view
     }
-    // Two more green lines at speeds of their own, all three picked with the red one.
     let v = view(&mut s);
     let red = v.ed.chart.timing[0].clone();
     let mut greens = vec![v.ed.chart.timing[1].id];
@@ -482,7 +467,6 @@ fn editor_multiply_sv_scales_each_picked_green_line() {
         now_red.beat_length, red.beat_length,
         "the red line keeps its BPM"
     );
-    // Shift + doubles them; one undo is one step back.
     v.press(
         Btn::Inc(EdField::SvTimes),
         Keys {

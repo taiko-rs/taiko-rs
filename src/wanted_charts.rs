@@ -1,10 +1,3 @@
-//! Background sync of local osu!taiko `.osu` files requested by the server (`wanted-charts/1`).
-//!
-//! Once per signed-in session (after the library scan finishes), asks the server for recent
-//! ranked/loved osu!taiko `(set_id, md5)` pairs missing from the Journey pool, filters the local
-//! library in memory by `set_id`, and silently uploads up to `MAX_UPLOADS_PER_SESSION` matching
-//! `.osu` files on a background thread.
-
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -18,15 +11,12 @@ pub const MAX_CONTRIBUTE_BYTES: usize = 512 * 1024;
 /// Maximum charts uploaded in a single game session.
 pub const MAX_UPLOADS_PER_SESSION: usize = 8;
 
-/// Lightweight snapshot of one eligible local `.osu` chart for the background worker.
 #[derive(Debug, Clone)]
 pub struct LocalCandidate {
     pub set_id: u32,
     pub path: PathBuf,
 }
 
-/// Per-session state tracking whether the server supports `wanted-charts/1` and whether this
-/// session's background sync has already been launched.
 #[derive(Debug, Default)]
 pub struct WantedChartsSync {
     supported: bool,
@@ -43,8 +33,6 @@ impl WantedChartsSync {
         self.started = false;
     }
 
-    /// Launches the one-shot background sync if the server advertises `wanted-charts/1`, the
-    /// player is signed in, the library scan is idle, and this session hasn't synced yet.
     pub fn maybe_start(
         &mut self,
         server: &str,
@@ -71,7 +59,6 @@ impl WantedChartsSync {
     }
 }
 
-/// Collects eligible native osu!taiko `.osu` entries from `library` without touching disk.
 pub fn collect_candidates(library: &[library::Entry]) -> Vec<LocalCandidate> {
     library
         .iter()
@@ -173,7 +160,6 @@ mod tests {
         let rec_clone = received.clone();
         let handle = std::thread::spawn(move || {
             listener.set_nonblocking(false).unwrap();
-            // Accept up to 8 connections or until listener times out.
             for stream in listener.incoming().take(16) {
                 let Ok(mut stream) = stream else { break };
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -288,7 +274,6 @@ mod tests {
         let mut sync = WantedChartsSync::default();
         assert!(!sync.maybe_start("127.0.0.1:1", "tok", &[], false));
         sync.set_supported(true);
-        // Empty library or active scan must not mark started.
         assert!(!sync.maybe_start("127.0.0.1:1", "tok", &[], false));
         assert!(!sync.started);
         sync.reset();

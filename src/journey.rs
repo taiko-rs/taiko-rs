@@ -1,10 +1,3 @@
-//! Journey v1 session state, temporary on-demand map cache, and local fallback picker.
-//!
-//! Maps the player does not own are downloaded strictly on demand (at most 2 ahead in the queue)
-//! into `config::journey_cache_dir()`. Clicking Save (or liking with `journey_save_on_like`) moves
-//! the cached folder into taiko.rs's own Songs folder by default (or osu!'s Songs folder when set
-//! in Settings > Library).
-
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,27 +14,18 @@ use crate::online::{self, JourneyBatch, JourneyItem, JourneyProfile};
 pub const MAX_PREFETCH_AHEAD: usize = 2;
 /// Maximum cached mapset folders kept in `JourneyCache` before oldest are pruned.
 pub const MAX_CACHE_FOLDERS: usize = 20;
-/// Backoff after a failed online `JourneyNext` request before trying again (doubled after each
-/// failure in a row, up to `MAX_FETCH_BACKOFF`).
 const FETCH_ERROR_BACKOFF: Duration = Duration::from_secs(2);
 const MAX_FETCH_BACKOFF: Duration = Duration::from_secs(30);
 /// How long online fetches may keep failing before a Journey with nothing left to show says the
 /// server is down: it often drops for a few seconds, and a retry within that goes on unnoticed.
 pub const OUTAGE_GRACE: Duration = Duration::from_secs(8);
-/// How often a Journey gone offline for a server outage asks the server again.
 const OFFLINE_PROBE: Duration = Duration::from_secs(30);
-/// Maps already shown that a session keeps to go back to.
 const BACK_LIMIT: usize = 16;
-/// How long an exhausted pool waits before asking again (new maps may have been fingerprinted).
 const EXHAUSTED_RETRY: Duration = Duration::from_secs(60);
-/// Most maps (and sets) a session remembers to not suggest again; the oldest go first.
 const MAX_EXCLUDES: usize = 400;
 
-/// How far below the player's level a chill session picks its library maps (the server's own
-/// `CHILL_DROP` for online ones).
 const CHILL_DROP: f64 = 0.5;
 
-/// Cold-start star rating choices shown when a player has too little history.
 pub const LEVEL_CHOICES: [(&str, f64); 6] = [
     ("2 - 3*", 2.5),
     ("3 - 4*", 3.5),
@@ -51,7 +35,6 @@ pub const LEVEL_CHOICES: [(&str, f64); 6] = [
     ("7* +", 7.5),
 ];
 
-/// Outcome of a previously shown map in the current Journey session (drawn on the top mini-lane).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PastOutcome {
     Passed,
@@ -59,17 +42,12 @@ pub enum PastOutcome {
     Skipped,
 }
 
-/// What Journey asks the player before it goes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gate {
-    /// Not logged in: log in, make an account, or go on offline with the library.
     SignedOut,
-    /// The server hasn't answered for [`OUTAGE_GRACE`] and nothing is left to play: wait for
-    /// it, or go on offline.
     ServerDown,
 }
 
-/// The map Journey just moved on from.
 pub struct Left {
     pub item: JourneyItem,
     /// It had been left once already and was gone back to: the player's verdict on it was
@@ -84,8 +62,6 @@ pub struct PastMap {
     pub outcome: PastOutcome,
 }
 
-/// Verifies local candidates and cached files, downloading the requested revision when needed.
-/// All chart reads, hashing and downloads stay off the render/gameplay thread.
 pub struct DownloadTask {
     pub done: Arc<AtomicU64>,
     pub total: Arc<AtomicU64>,
@@ -95,11 +71,7 @@ pub struct DownloadTask {
 
 pub enum PreparedMap {
     Local(PathBuf),
-    Cached {
-        folder: PathBuf,
-        entry: Box<Entry>,
-    },
-    /// No matching local file; downloading waits until this map enters the prefetch window.
+    Cached { folder: PathBuf, entry: Box<Entry> },
     Pending,
 }
 
@@ -113,17 +85,11 @@ impl DownloadTask {
 /// Where a queued Journey map currently lives on disk.
 /// Uses stable `PathBuf`s rather than library indices so `refresh_library` never shifts targets.
 pub enum MapSource {
-    /// Already in `State::library` at this `.osu`/`.tko` path.
     Local(PathBuf),
-    /// Queued beyond the first `MAX_PREFETCH_AHEAD` slots; download starts when it shifts up.
     Pending,
-    /// Currently checking cache / downloading / unpacking into `JourneyCache` on a worker thread.
     Downloading(Box<DownloadTask>),
-    /// Unpacked in `JourneyCache/<folder>`, ready to play and save.
     Cached { folder: PathBuf, entry: Box<Entry> },
-    /// Moved from cache into the player's permanent library at this `.osu`/`.tko` path.
     Saved(PathBuf),
-    /// Download failed with a human-readable message.
     Failed(String),
 }
 
@@ -150,20 +116,17 @@ pub struct QueuedMap {
     pub source: MapSource,
 }
 
-/// Outcome of a background cross-drive Journey save (folder copy + sibling difficulty scan).
 pub struct SaveJob {
     pub folder: PathBuf,
     pub toast_on_success: bool,
     pub rx: Receiver<Result<(PathBuf, Vec<Entry>), String>>,
 }
 
-/// Active Journey session state held on `State`.
 pub struct Journey {
     pub active: bool,
     pub needs_level: bool,
     pub level_cursor: usize,
     pub comfort_stars: f64,
-    /// Last server-estimated comfort stars (when running without a manual target override).
     pub auto_comfort_stars: Option<f64>,
     pub comfort_scroll: Option<f64>,
     pub player_profile: Option<JourneyProfile>,
@@ -176,80 +139,51 @@ pub struct Journey {
     pub fetching: Option<Receiver<Result<JourneyBatch, String>>>,
     /// Set when the server or local library returned fewer maps than requested (stops per-frame refetching).
     pub pool_exhausted: bool,
-    /// Earliest instant to retry after an online fetch error.
     pub retry_after: Option<Instant>,
-    /// Online fetches failed in a row (drives the backoff).
     pub fetch_failures: u32,
     pub error: Option<String>,
     pub shown_at: Instant,
-    /// When the Journey screen itself was opened (drives screen entrance animation).
     pub screen_entered: Instant,
     /// Smoothly decaying horizontal offset (virtual units) for the top session lane on advance.
     pub lane_slide: f32,
     /// Set to true when the current play was launched from Journey (tags `PlayedAttempt` and `ScoreSubmit`).
     pub in_play: bool,
-    /// Temporary cached entry currently being played (kept so results screen can Save it).
     pub playing_cached: Option<(PathBuf, JourneyItem)>,
-    /// True when the active session is running against local library fallback (offline / old server).
     pub local_mode: bool,
-    /// The cached (not in the library) map the preview last played: another one is a new song
-    /// even though it's always entry 0 of its one-entry list.
     pub preview_cached: Option<PathBuf>,
-    /// The current map's library index, cached against `(path, library ptr, library len)`.
     library_index: Option<(PathBuf, usize, usize, Option<usize>)>,
-    /// What Journey asks before it goes on, drawn instead of the map.
     pub gate: Option<Gate>,
-    /// Why the player chose to go on offline, with the library only.
     pub offline: Option<Gate>,
     /// When the current run of failed online fetches began (none while the server answers).
     pub outage_since: Option<Instant>,
-    /// When a Journey offline for an outage asks the server again.
     pub next_probe: Option<Instant>,
-    /// Maps already shown, the last one last, each with what it ended with.
     back: Vec<(QueuedMap, PastOutcome)>,
-    /// What the first maps of the queue ended with when they were left before (they were gone
-    /// back to), in queue order.
     revisited: Vec<PastOutcome>,
-    /// The kind of maps asked for (`Config::journey_focus`).
     pub focus: JourneyFocus,
-    /// Map duration filter (`Config::journey_length`).
     pub length: JourneyLength,
-    /// Rate-scaled recommendation mode (`Config::journey_rates`).
     pub rates: JourneyRates,
     /// The player stepped the speed on the Journey screen this session: their `Config::rate`
     /// wins over recommended rates even at 1.00x, which otherwise means "none chosen".
     pub rate_chosen: bool,
-    /// Whether Marathon's default 5-minute length cap applies when `length == JourneyLength::Any`.
     pub marathon_cap: bool,
-    /// An easy session (`Config::journey_chill`).
     pub chill: bool,
-    /// The settings panel is up, with this row chosen.
     pub settings: Option<usize>,
-    /// Non-stop: the current map starts by itself as soon as it's ready (set when a play's
-    /// results go on by themselves; any key on the Journey screen takes over).
     pub autostart: bool,
-    /// The map about to load starts just before its first note (it was started by itself).
     pub skip_intro_next: bool,
-    /// A marathon on: maps one after another with no results, until the player stops.
     pub marathon: Option<Marathon>,
     /// Smoothly animated 0..=1 visibility for the in-play "Up next" card (prevents pop-in and
     /// sudden combo chip jumps).
     pub up_next_alpha: f32,
-    /// In-flight background saves (cross-drive folder copies or sibling difficulty scans).
     pub saving: Vec<SaveJob>,
 }
 
-/// What became of a map in a marathon.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MarathonOutcome {
     Passed,
     Failed,
-    /// Left from the pause menu partway through.
     Skipped,
 }
 
-/// A map just played in a marathon: its card on the wheel, and what its keys work on (like,
-/// save).
 #[derive(Clone, Debug)]
 pub struct MarathonPlay {
     pub item: JourneyItem,
@@ -259,33 +193,23 @@ pub struct MarathonPlay {
     pub max_combo: u32,
     pub misses: u32,
     pub pp: Option<f64>,
-    /// The map to like or dislike (logged in, an osu! map), and what was said of it.
     pub vote_on: Option<online::PlayedMap>,
     pub vote: Option<online::MapVote>,
     /// Its folder in Journey's cache with its item, to save it to the library; None once saved
     /// (or for a library map).
     pub cached: Option<(PathBuf, JourneyItem)>,
-    /// True once moved from Journey's cache into the permanent library (auto-saved or via S/Like).
     pub saved: bool,
 }
 
-/// Why a marathon ended.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MarathonEnd {
-    /// The player stopped it.
     Quit,
-    /// Hardcore, and a map was failed.
     Hardcore,
-    /// Nothing more to play.
     OutOfMaps,
 }
 
-/// The map up next in a marathon, loading during the one played now so that it can start the
-/// moment that one ends.
 pub(crate) struct Preload {
-    /// Its chart file (a cached map isn't in the library yet: it joins when it's up).
     pub path: std::path::PathBuf,
-    /// The mods and speed it was loaded for.
     pub mods: crate::mods::Mods,
     pub rate: f64,
     pub keep_pitch: bool,
@@ -301,8 +225,6 @@ impl std::fmt::Debug for Preload {
     }
 }
 
-/// A marathon: Journey's maps one after another with no results in between, and what it has come
-/// to so far.
 #[derive(Debug)]
 pub struct Marathon {
     pub started: Instant,
@@ -311,27 +233,17 @@ pub struct Marathon {
     pub failed: u32,
     pub skipped: u32,
     accuracy_sum: f64,
-    /// pp of the passed maps, summed.
     pub pp: f64,
-    /// The play worth the most pp: its map's name and its pp.
     pub best: Option<(String, f64)>,
     pub streak: u32,
     pub best_streak: u32,
     pub last: Option<MarathonPlay>,
-    /// The combo carried over from the maps before the one played now (0 once broken).
     pub combo: u32,
-    /// The marathon combo as it stands now: `combo` and the map's own, or only the map's own
-    /// once the map broke it.
     pub combo_now: u32,
     pub best_combo: u32,
-    /// The map played now broke the carried combo (a miss, its own combo went back down, or it
-    /// isn't the player's own play).
     map_broken: bool,
-    /// The map's own combo, last seen.
     map_combo: u32,
-    /// The map up next, loading ahead of time.
     pub(crate) preload: Option<Preload>,
-    /// Outcome history of maps in this marathon (for the summary run strip).
     pub outcomes: Vec<MarathonOutcome>,
 }
 
@@ -359,17 +271,12 @@ impl Marathon {
         }
     }
 
-    /// A map of the marathon starts (again, on a retry): the combo carried so far goes on into
-    /// it.
     pub fn map_started(&mut self) {
         self.map_broken = false;
         self.map_combo = 0;
         self.combo_now = self.combo;
     }
 
-    /// The map played now stands at its own `combo` with `misses`; `counts`: the player's own
-    /// play (no Autoplay, no unranked mods), else it carries nothing on. The marathon combo
-    /// before and after.
     pub fn track_combo(&mut self, combo: u32, misses: u32, counts: bool) -> (u32, u32) {
         let before = self.combo_now;
         if misses > 0 || combo < self.map_combo || !counts {
@@ -385,12 +292,10 @@ impl Marathon {
         (before, self.combo_now)
     }
 
-    /// The map played now is over (played out or failed): its marathon combo carries on.
     pub fn map_ended(&mut self) {
         self.combo = self.combo_now;
     }
 
-    /// The map played now was left partway (skipped): the combo breaks.
     pub fn combo_broken(&mut self) {
         self.combo = 0;
         self.combo_now = 0;
@@ -425,24 +330,20 @@ impl Marathon {
         self.last = Some(play);
     }
 
-    /// Maps played to their end, passed or failed.
     pub fn played(&self) -> u32 {
         self.passed + self.failed
     }
 
-    /// The passed maps' accuracy on average (0 to 1).
     pub fn average_accuracy(&self) -> Option<f64> {
         (self.passed > 0).then(|| self.accuracy_sum / self.passed as f64)
     }
 
-    /// How long it has gone on (or went on).
     pub fn duration(&self, now: Instant) -> Duration {
         self.ended
             .map_or(now, |(_, at)| at)
             .saturating_duration_since(self.started)
     }
 
-    /// Ends it, for `why`, unless it ended already.
     pub fn end(&mut self, why: MarathonEnd, now: Instant) {
         self.ended.get_or_insert((why, now));
     }
@@ -504,8 +405,6 @@ impl Journey {
         }
     }
 
-    /// Where the current map is in `library`, when it's a library map (none while it's cached,
-    /// downloading or failed).
     pub fn current_library_index(&mut self, library: &[Entry]) -> Option<usize> {
         let path = match self.queue.front().map(|q| &q.source) {
             Some(MapSource::Local(p) | MapSource::Saved(p)) => p,
@@ -536,12 +435,10 @@ impl Journey {
         i
     }
 
-    /// Clears the cached library index after `State::library` is mutated or replaced.
     pub fn invalidate_library_index(&mut self) {
         self.library_index = None;
     }
 
-    /// Resets session state for a fresh Journey run.
     pub fn reset(&mut self) {
         self.cancel_downloads();
         let saving = std::mem::take(&mut self.saving);
@@ -550,7 +447,6 @@ impl Journey {
         self.active = true;
     }
 
-    /// Ends the Journey session and cancels any in-flight downloads.
     pub fn stop(&mut self) {
         self.cancel_downloads();
         self.active = false;
@@ -571,9 +467,6 @@ impl Journey {
         }
     }
 
-    /// Stops any background prefetch downloads/extractions before gameplay starts so weak CPUs
-    /// never stutter during play; they resume back on the Journey screen, from the cache when
-    /// one had already finished unpacking (`poll_downloads`).
     pub fn pause_background_downloads(&mut self) {
         for q in &mut self.queue {
             if let MapSource::Downloading(job) = &q.source {
@@ -583,7 +476,6 @@ impl Journey {
         }
     }
 
-    /// Waits longer after each online fetch failure in a row.
     fn backoff(&mut self) {
         self.fetch_failures = self.fetch_failures.saturating_add(1);
         let wait = FETCH_ERROR_BACKOFF
@@ -592,8 +484,6 @@ impl Journey {
         self.retry_after = Some(Instant::now() + wait);
     }
 
-    /// `folder` was saved to `dest`: every queued map in it is now in the library there, and
-    /// the play of it is no longer one to save.
     pub fn saved(&mut self, folder: &Path, dest: &Path) {
         for q in self
             .queue
@@ -617,7 +507,6 @@ impl Journey {
         self.library_index = None;
     }
 
-    /// Drops the queue (and what's downloading for it) to be filled again for new wishes.
     fn rebuild(&mut self) {
         self.cancel_downloads();
         self.queue.clear();
@@ -629,7 +518,6 @@ impl Journey {
         self.shown_at = Instant::now();
     }
 
-    /// Switches the session to a manual target star rating and rebuilds the queue for it.
     pub fn set_manual_level(&mut self, stars: f64) {
         let clamped = ((stars * 4.0).round() / 4.0).clamp(1.0, 11.0);
         self.rebuild();
@@ -638,7 +526,6 @@ impl Journey {
         self.needs_level = false;
     }
 
-    /// Switches the session back to server-estimated comfort stars and rebuilds the queue.
     pub fn set_auto_level(&mut self) {
         self.rebuild();
         self.target_stars = None;
@@ -653,8 +540,6 @@ impl Journey {
         self.length.bounds(self.marathon_cap)
     }
 
-    /// Asks for maps of another kind (`focus`), duration (`length`/`marathon_cap`), rate mode
-    /// (`rates`), or pace (`chill`): the queue is filled again when the effective filter changed.
     pub fn set_style(
         &mut self,
         focus: JourneyFocus,
@@ -679,8 +564,6 @@ impl Journey {
         true
     }
 
-    /// Non-stop: says no to the map after the current one (the one played now) before it comes
-    /// up. Returns it, to tell the server it was skipped.
     pub fn skip_upcoming(&mut self) -> Option<JourneyItem> {
         if self.queue.len() < 2 {
             return None;
@@ -696,8 +579,6 @@ impl Journey {
         Some(skipped.item)
     }
 
-    /// Folders referenced by the queue, the maps to go back to or the active play (protected
-    /// from `prune_cache`).
     pub fn protected_cache_folders(&self) -> Vec<PathBuf> {
         let mut out = Vec::new();
         for q in self.queue.iter().chain(self.back.iter().map(|(q, _)| q)) {
@@ -722,7 +603,6 @@ impl Journey {
         self.queue.front_mut()
     }
 
-    /// Records the current map into session exclusions so it isn't recommended again.
     pub fn remember_item(&mut self, item: &JourneyItem) {
         if !item.md5.is_empty() && !self.exclude_md5s.iter().any(|m| m == &item.md5) {
             self.exclude_md5s.push(item.md5.clone());
@@ -737,9 +617,6 @@ impl Journey {
         }
     }
 
-    /// Advances past the front map, records its outcome on the top mini-lane and keeps it to go
-    /// back to. Moving on past a map gone back to without playing it keeps what it ended with
-    /// before; playing it again counts.
     pub fn advance(&mut self, outcome: PastOutcome) -> Option<Left> {
         let mut popped = self.queue.pop_front()?;
         let before = (!self.revisited.is_empty()).then(|| self.revisited.remove(0));
@@ -775,12 +652,10 @@ impl Journey {
         Some(left)
     }
 
-    /// Whether there is a map to go back to.
     pub fn can_go_back(&self) -> bool {
         !self.back.is_empty()
     }
 
-    /// Goes back to the map shown before the current one. False when there is none.
     pub fn go_back(&mut self) -> bool {
         let Some((map, outcome)) = self.back.pop() else {
             return false;
@@ -795,14 +670,11 @@ impl Journey {
         true
     }
 
-    /// Whether online fetches have kept failing for [`OUTAGE_GRACE`].
     pub fn outage(&self, now: Instant) -> bool {
         self.outage_since
             .is_some_and(|since| now.saturating_duration_since(since) >= OUTAGE_GRACE)
     }
 
-    /// Goes on with the library only, because of `reason`. Offline for an outage, the server is
-    /// asked again every [`OFFLINE_PROBE`].
     pub fn go_offline(&mut self, reason: Gate) {
         self.gate = None;
         self.offline = Some(reason);
@@ -814,14 +686,12 @@ impl Journey {
         self.next_probe = (reason == Gate::ServerDown).then(|| Instant::now() + OFFLINE_PROBE);
     }
 
-    /// Whether a Journey offline for an outage asks the server again now.
     pub fn probe_due(&self, now: Instant) -> bool {
         self.offline == Some(Gate::ServerDown)
             && self.fetching.is_none()
             && self.next_probe.is_none_or(|at| now >= at)
     }
 
-    /// Polls any in-flight `JourneyNext` RPC and returns `true` if the queue changed.
     pub fn poll_fetch(&mut self, library: &[Entry]) -> bool {
         let Some(rx) = &self.fetching else {
             return false;
@@ -836,7 +706,6 @@ impl Journey {
                 if self.gate == Some(Gate::ServerDown) {
                     self.gate = None;
                 }
-                // Offline for an outage, the server answered again: back online.
                 if self.offline == Some(Gate::ServerDown) {
                     self.offline = None;
                     self.local_mode = false;
@@ -879,8 +748,6 @@ impl Journey {
         }
     }
 
-    /// An online fetch failed: tried again after a backoff, while the outage is timed. Offline,
-    /// a failed probe leaves the library's maps coming.
     fn fetch_failed(&mut self, err: String) {
         self.fetching = None;
         self.error = Some(err);
@@ -890,9 +757,6 @@ impl Journey {
         }
     }
 
-    /// Enqueues a recommended item, matching against the local library first.
-    /// Cache checks and downloads run on a worker thread once within the first `MAX_PREFETCH_AHEAD`
-    /// slots so gameplay and UI frames never block on disk I/O.
     pub fn enqueue_item(&mut self, item: JourneyItem, library: &[Entry]) {
         self.remember_item(&item);
         let protected = self.protected_cache_folders();
@@ -913,7 +777,6 @@ impl Journey {
         let mut changed = false;
         for q in self.queue.iter_mut().take(MAX_PREFETCH_AHEAD) {
             if matches!(q.source, MapSource::Pending) {
-                // Worker thread checks the cache first before downloading from mirrors.
                 q.source = start_item_download(&q.item, &protected, Vec::new(), true);
                 changed = true;
             }
@@ -936,20 +799,16 @@ impl Journey {
         changed
     }
 
-    /// Whether another refill request is allowed right now (respects `pool_exhausted` and backoff).
     pub fn can_refill(&self, now: Instant) -> bool {
         if self.needs_level || self.fetching.is_some() || self.queue.len() >= MAX_PREFETCH_AHEAD {
             return false;
         }
-        // An exhausted pool is asked again once its wait is over (online only: the local
-        // library doesn't grow by waiting).
         if self.pool_exhausted && (self.local_mode || self.retry_after.is_none()) {
             return false;
         }
         self.retry_after.is_none_or(|until| now >= until)
     }
 
-    /// Spawns a background `Request::JourneyNext` call when logged in.
     pub fn request_next(&mut self, server: String, token: String, scroll_speed: f64) {
         if !self.can_refill(Instant::now()) {
             return;
@@ -958,8 +817,6 @@ impl Journey {
         self.spawn_next(server, token, scroll_speed, want);
     }
 
-    /// Asks the server for one map while offline for an outage: an answer brings Journey back
-    /// online (`poll_fetch`).
     pub fn probe(&mut self, server: String, token: String, scroll_speed: f64) {
         self.next_probe = Some(Instant::now() + OFFLINE_PROBE);
         self.spawn_next(server, token, scroll_speed, 1);
@@ -1009,7 +866,6 @@ impl Journey {
         {
             return;
         }
-        // A chill session plays below the player's level, as the server picks one.
         let comfort = self.target_stars.unwrap_or(self.comfort_stars)
             - if self.chill { CHILL_DROP } else { 0.0 };
         let mut excluded_osu: HashSet<u32> = HashSet::new();
@@ -1086,7 +942,6 @@ impl Journey {
                         }
                     }
                 }
-                // Strongly prefer maps with known stars so unrated maps don't always win.
                 let (stars_opt, bpm, length_ms) = info_of(i);
                 let (min_len, max_len) = self.length_bounds();
                 let mut unknown_len_penalty = 0.0;
@@ -1097,7 +952,6 @@ impl Journey {
                         continue;
                     }
                 } else if min_len.is_some() || max_len.is_some() {
-                    // Prefer charts with measured duration when length filtering is active.
                     unknown_len_penalty = 50.0;
                 }
                 let (st, unrated_penalty) = match stars_opt {
@@ -1154,7 +1008,6 @@ impl Journey {
     }
 }
 
-/// Canonical set key for deduplicating sets across a session.
 pub fn set_key_of(item: &JourneyItem) -> String {
     if let Some(c) = item.custom_id {
         format!("custom:{c}")
@@ -1308,7 +1161,6 @@ pub fn scan_single_folder(folder: &Path) -> Vec<Entry> {
     crate::library::scan_cached(&[folder.to_path_buf()], &found, &cache, &mut |_| {})
 }
 
-/// Where `path`, inside `folder`, is once `folder` has moved to `dest`.
 pub fn moved_path(path: &Path, folder: &Path, dest: &Path) -> PathBuf {
     path.strip_prefix(folder)
         .map_or_else(|_| path.to_path_buf(), |rel| dest.join(rel))
@@ -1318,8 +1170,6 @@ fn load_entry_from_folder(folder: &Path, item: &JourneyItem) -> Option<Entry> {
     pick_difficulty(scan_single_folder(folder), item)
 }
 
-/// An exact file match when the server supplies a checksum or content hash. Older servers
-/// without either identify a difficulty by its name.
 pub fn pick_difficulty(entries: Vec<Entry>, item: &JourneyItem) -> Option<Entry> {
     if item.map_hash.is_some() || expected_md5(item).is_some() {
         return entries.into_iter().find(|e| matches_item(&e.path, item));
@@ -1329,11 +1179,8 @@ pub fn pick_difficulty(entries: Vec<Entry>, item: &JourneyItem) -> Option<Entry>
         .find(|e| e.meta.version.eq_ignore_ascii_case(&item.version))
 }
 
-/// Result of attempting the instant same-drive rename half of saving a cached folder.
 pub enum SaveOutcome {
-    /// Moved immediately on the same drive.
     Moved(PathBuf),
-    /// Rename failed: try a background copy from `cached_folder` to `dest`.
     NeedsCopy { dest_root: PathBuf, dest: PathBuf },
 }
 
@@ -1402,11 +1249,6 @@ pub fn copy_cached_folder(
     Ok(dest.to_path_buf())
 }
 
-/// Moves a cached mapset folder into the player's permanent library folder:
-/// - custom maps -> `config::custom_dir()`
-/// - osu! maps -> `config::own_songs_dir()` when `save_to == JourneySaveTo::Own` (default),
-///   or `osu_songs` when `save_to == JourneySaveTo::Osu` (an error without one: taiko.rs's own
-///   folder isn't osu!'s).
 pub fn save_cached_folder(
     cached_folder: &Path,
     is_custom: bool,
@@ -1476,7 +1318,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let osu = base.join("osu");
 
-        // 1. JourneySaveTo::Own moves into config::own_songs_dir() (not osu!).
         let cache_own = base.join("cache/101 Own Artist - Own Title");
         std::fs::create_dir_all(&cache_own).unwrap();
         std::fs::write(cache_own.join("own.osu"), b"test-own").unwrap();
@@ -1490,7 +1331,6 @@ mod tests {
         assert!(!cache_own.exists());
         let _ = std::fs::remove_dir_all(&saved_own);
 
-        // 2. JourneySaveTo::Osu moves into the provided osu! Songs folder.
         let cache_osu = base.join("cache/123 Artist - Title");
         std::fs::create_dir_all(&cache_osu).unwrap();
         std::fs::write(cache_osu.join("map.osu"), b"test-osu").unwrap();
@@ -1558,7 +1398,6 @@ mod tests {
         assert_eq!(oni.meta.version, "Oni");
         assert!(pick_difficulty(scan_single_folder(&dir), &test_item("Inner Oni", 1)).is_none());
         let _ = std::fs::remove_dir_all(&dir);
-        // A folder gone (moved on Save) has no maps, rather than being read as a file.
         assert!(scan_single_folder(&dir).is_empty());
     }
 
@@ -1746,21 +1585,17 @@ mod tests {
         j.advance(PastOutcome::Skipped).unwrap();
         assert_eq!(j.step, 2);
 
-        // Back twice: the first map is up again, with nothing on the lane before it.
         assert!(j.go_back() && j.go_back());
         assert!(!j.go_back());
         assert_eq!(j.step, 0);
         assert!(j.history.is_empty());
         assert_eq!(j.current().unwrap().item.set_id, Some(1));
 
-        // Moving on past it without playing keeps its pass; the second was skipped before.
         let again = j.advance(PastOutcome::Skipped).unwrap();
         assert!(again.revisited);
         assert_eq!(j.history[0].outcome, PastOutcome::Passed);
-        // Playing the second this time counts.
         assert!(j.advance(PastOutcome::Failed).unwrap().revisited);
         assert_eq!(j.history[1].outcome, PastOutcome::Failed);
-        // The third was never left: a first verdict.
         assert!(!j.advance(PastOutcome::Skipped).unwrap().revisited);
     }
 
@@ -1797,18 +1632,15 @@ mod tests {
         assert_eq!(j.current_library_index(&library), Some(1));
         assert_eq!(j.current_library_index(&library), Some(1));
 
-        // Reordering library invalidates the cached slot and finds the new index.
         library.swap(0, 1);
         assert_eq!(j.current_library_index(&library), Some(0));
 
-        // Missing path caches None until the library changes and adds it.
         j.queue[0].source = MapSource::Local(PathBuf::from("/songs/3 c/c.osu"));
         assert_eq!(j.current_library_index(&library), None);
         assert_eq!(j.current_library_index(&library), None);
         library.push(entry("/songs/3 c/c.osu", Some(3)));
         assert_eq!(j.current_library_index(&library), Some(2));
 
-        // Cached maps are not library entries.
         j.queue[0].source = MapSource::Cached {
             folder: PathBuf::from("/cache/3 c"),
             entry: Box::new(entry("/cache/3 c/c.osu", Some(3))),
@@ -1846,7 +1678,6 @@ mod tests {
         });
 
         assert_eq!(j.queue.len(), MAX_PREFETCH_AHEAD);
-        // Set 10 is excluded; index 1 (set 20) wins warmup (4.6 target), and one of local_dir wins main.
         assert_eq!(j.queue[0].item.set_id, Some(20));
         assert_eq!(j.queue[0].item.bpm, 185.0);
         assert_eq!(j.queue[0].item.length_ms, 120_000);
@@ -1877,7 +1708,6 @@ mod tests {
             _ => (Some(5.0), 180.0, 3_600_000),
         };
 
-        // Marathon with Length::Any applies the 5-minute default cap, keeping the 1-hour map out.
         let mut j = Journey::new();
         j.target_stars = Some(5.0);
         j.comfort_stars = 5.0;
@@ -1886,7 +1716,6 @@ mod tests {
         assert_eq!(j.queue.len(), 2);
         assert!(j.queue.iter().all(|q| q.item.length_ms <= 300_000));
 
-        // Short (<= 2m): only the 90s chart qualifies.
         let mut j = Journey::new();
         j.target_stars = Some(5.0);
         j.comfort_stars = 5.0;
@@ -1895,7 +1724,6 @@ mod tests {
         assert_eq!(j.queue.len(), 1);
         assert_eq!(j.queue[0].item.set_id, Some(1));
 
-        // Long (4m+): only the 1-hour chart qualifies.
         let mut j = Journey::new();
         j.target_stars = Some(5.0);
         j.comfort_stars = 5.0;

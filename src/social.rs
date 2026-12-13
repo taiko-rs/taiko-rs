@@ -1,7 +1,3 @@
-//! Friends and chat: the state behind the F9 overlay, and drawing it. Friends chat over the
-//! social connection to the online server (no lobby needed); in a lobby there's also its chat.
-//! Besides friends the overlay lists everyone online (to add them) and has a global chat.
-
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -10,16 +6,12 @@ use crate::hit::{Canvas, Hit};
 use crate::online::{self, Activity, ChatLine, Friend, OnlinePlayer};
 use crate::render::{accent, rgba};
 
-/// The overlay's tabs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Tab {
     #[default]
     Friends,
-    /// Everyone online.
     Players,
-    /// The global chat.
     Chat,
-    /// Admins only: who's on, the lobbies, and the admin commands.
     Admin,
 }
 
@@ -40,31 +32,20 @@ impl Tab {
     }
 }
 
-/// Overlay rows, top to bottom.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Row {
-    /// Type a name, Enter sends a friend request.
     AddFriend,
-    /// The lobby's chat (while in a room).
     Lobby,
     Request(usize),
     Friend(usize),
-    /// The players tab's filter (what's typed there).
     Search,
-    /// An index into `Social::players`.
     Player(usize),
-    /// The global chat (the chat tab's only row).
     Global,
-    /// The admin tab's command box.
     AdminInput,
-    /// An index into the admin overview's players, and its lobbies.
     AdminPlayer(usize),
     AdminRoom(usize),
 }
 
-/// Who or what a row's button acts on, carried by the button itself: a list that changes
-/// between drawing and the click (an overview, a friend going offline) can't hand the click to
-/// whoever moved into the row. Names are compared as `name_id`s.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Request(u64),
@@ -74,7 +55,6 @@ pub enum Target {
     AdminRoom(u32),
 }
 
-/// A name as a number a `Hit` can carry: the same for any capitalization.
 pub fn name_id(name: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::hash::DefaultHasher::new();
@@ -82,57 +62,41 @@ pub fn name_id(name: &str) -> u64 {
     hasher.finish()
 }
 
-/// Buttons on rows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
     Accept,
     Decline,
     Watch,
     Join,
-    /// Sends a friend request to a player.
     Add,
-    /// Opens the conversation with a friend from the players tab.
     Chat,
-    /// Shows the player's profile.
     Profile,
-    /// Admins: disconnect, mute for 30 minutes, look up, close a lobby.
     Kick,
     Mute,
     Lookup,
     CloseRoom,
-    /// Invites a friend to the mapping session we host.
     Invite,
 }
 
-/// Where a player in the online list stands with us.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Standing {
     Me,
     Friend,
-    /// They asked to be friends.
     AsksUs,
-    /// We asked.
     Asked,
     Stranger,
 }
 
-/// What clicking a notification does.
 #[derive(Clone, PartialEq, Debug)]
 pub enum NoteAction {
-    /// Opens the overlay on this friend's conversation.
     Chat(String),
-    /// Opens the overlay on the friend requests.
     Requests,
-    /// Opens the global chat.
     Global,
-    /// Watches this friend's play.
     Watch(String),
-    /// Joins The Last Man lobby with this id.
     JoinLastMan(u32),
     None,
 }
 
-/// A notification card (top right, a few seconds).
 pub struct Note {
     pub title: String,
     pub body: String,
@@ -141,20 +105,16 @@ pub struct Note {
     pub at: Instant,
 }
 
-/// How long a notification stays up.
 pub const NOTE_SECS: f32 = 6.0;
 
-/// Where an invite to a mapping session stands for us.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum InviteState {
     Open,
     Joined,
     Declined,
-    /// The host ended the session.
     Ended,
 }
 
-/// An invite to a mapping session, as its card in the host's conversation shows it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct MappingInvite {
     pub from: String,
@@ -163,34 +123,26 @@ pub struct MappingInvite {
     pub state: InviteState,
 }
 
-/// The line an invite puts in the host's conversation: only ever kept here, never sent.
 pub fn invite_line(session: u64) -> String {
     format!("{INVITE_LINK}{session}")
 }
 
 const INVITE_LINK: &str = "taiko-rs://mapping/";
 
-/// What a chat line shows as a card instead of text.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Card {
-    /// An invite to a mapping session (`session`).
     Invite(u64, MappingInvite),
-    /// `/np`: a map someone is playing.
     NowPlaying(NowPlaying),
 }
 
-/// A map shared with `/np`, as read back from its line.
 #[derive(Clone, PartialEq, Debug)]
 pub struct NowPlaying {
-    /// "Artist - Title".
     pub song: String,
     pub version: String,
-    /// What else the line says of it ("5.21* 180 BPM 3:12 +HD"), when it says.
     pub details: Option<String>,
     pub set: Option<u32>,
 }
 
-/// The `/np` line for a map: readable as text by any game, a card in this one.
 pub fn now_playing_line(song: &str, version: &str, details: &str, set: Option<u32>) -> String {
     let mut line = format!("is playing {song} [{version}]");
     if !details.is_empty() {
@@ -202,7 +154,6 @@ pub fn now_playing_line(song: &str, version: &str, details: &str, set: Option<u3
     line
 }
 
-/// A `/np` line read back (`now_playing_line`, older games' lines too).
 pub fn now_playing_in(text: &str) -> Option<NowPlaying> {
     let rest = text.strip_prefix("is playing ")?;
     let set = map_set_in(rest);
@@ -232,79 +183,47 @@ pub fn now_playing_in(text: &str) -> Option<NowPlaying> {
 pub struct Social {
     admin_log: moderation::Log,
     pub notes: Vec<Note>,
-    /// Invites to mapping sessions we got, by session.
     pub invites: HashMap<u64, MappingInvite>,
-    /// We host a mapping session in the editor: friends online get an invite button.
     pub can_invite: bool,
-    /// We're in a mapping session in the editor but don't host it: these friends (keys) were in
-    /// it and left, and get an invite button to be called back.
     pub invite_back: Vec<String>,
-    /// The friend list has been received since connecting (later changes notify).
     pub have_list: bool,
     pub conn: Option<online::Social>,
-    /// Our account name once connected.
     pub me: Option<String>,
     pub connected: bool,
     pub friends: Vec<Friend>,
     pub requests: Vec<String>,
     pub sent: Vec<String>,
-    /// Conversations by friend (lowercased), oldest first.
     pub chats: HashMap<String, Vec<ChatLine>>,
-    /// Players in a group (lowercased) and their groups' tags ("DEV", "LOVED", "200"): a tag by
-    /// their name in chats, and the name shimmers in the group's colours.
     pub groups: HashMap<String, Vec<String>>,
     pub unread: HashMap<String, usize>,
-    /// Everyone online (None until the server says: older servers don't).
     pub players: Option<Vec<OnlinePlayer>>,
-    /// How many are online (the list stops at `online::MAX_LISTED`).
     pub online_total: usize,
-    /// The global chat, oldest first.
     pub global: Vec<ChatLine>,
     pub global_unread: usize,
-    /// osu! sets being downloaded, by id, and how far along (None inside: size not known yet).
     pub fetching: HashMap<u32, Option<f32>>,
     pub open: bool,
-    /// A text field of the panel was clicked: it takes the letter keys. Only the editor scenes
-    /// ask for it (elsewhere an open panel takes the keyboard whole).
     pub typing: bool,
     pub opened_at: Option<Instant>,
-    /// There's a screenshot to send.
     pub shot_ready: bool,
-    /// Where the tab is now (see `glide_tab`).
     tab_y: Option<f32>,
-    /// When it last closed (it slides away).
     pub closed_at: Option<Instant>,
     pub tab: Tab,
-    /// The friends tab shows the selected conversation (a friend's or the lobby's) over the
-    /// whole panel instead of the list.
     pub viewing: bool,
-    /// The selected row of the shown tab.
     pub cursor: usize,
-    /// The other tabs' cursors, by `Tab::index`.
     tab_cursors: [usize; 4],
-    /// What's typed: a friend's name on the add row, the filter on the players tab, else a message.
     pub input: String,
-    /// Chat lines scrolled back from the newest, and the most that can be (set when drawn).
     pub chat_scroll: usize,
     chat_scroll_max: Cell<usize>,
-    /// Runs of medal lines in the chat opened by a click (`medal_run_key`): the rest show as
-    /// one row each.
     open_medal_runs: HashSet<u64>,
-    /// The activity last sent to the server.
     pub sent_activity: Option<Activity>,
-    /// The account is an admin: the ADMIN tab and the admin commands.
     pub admin: bool,
-    /// The server as the last overview had it, and when that was asked for.
     pub overview: Option<online::AdminOverview>,
     pub overview_asked: Option<Instant>,
-    /// What the admin tab shows over its list (a lookup, the commands): a title and lines.
     pub info: Option<(String, Vec<String>)>,
 }
 
-/// The most spectators listed by name during a play.
 const SPECTATORS_LISTED: usize = 8;
 
-/// Who watches a solo play, by name, where a multiplayer match has its scoreboard.
 pub fn draw_spectators(c: &mut Canvas, names: &[&str]) {
     if names.is_empty() {
         return;
@@ -337,12 +256,10 @@ pub fn draw_spectators(c: &mut Canvas, names: &[&str]) {
     }
 }
 
-/// Conversation key for a friend.
 pub fn key(name: &str) -> String {
     name.to_ascii_lowercase()
 }
 
-/// `items` side by side, as many to a line as fit in the admin tab's box over its list.
 pub fn pack(items: impl IntoIterator<Item = String>) -> Vec<String> {
     const GAP: &str = "   ";
     let px = |s: &str| s.chars().map(crate::font::advance).sum::<usize>();
@@ -360,10 +277,7 @@ pub fn pack(items: impl IntoIterator<Item = String>) -> Vec<String> {
     lines
 }
 
-/// Splits `text` into lines at most `width` Latin characters wide (a Japanese one is 4/3 of
-/// one), at spaces where possible.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
-    // In font pixels.
     let px = |s: &mut dyn Iterator<Item = char>| s.map(crate::font::advance).sum::<usize>();
     let width = width * crate::font::advance(' ');
     let mut lines = Vec::new();
@@ -388,7 +302,6 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
                 lines.push(std::mem::take(&mut line));
                 continue;
             }
-            // A word longer than a line (or Japanese, which has no spaces): cut it.
             let mut fits = 0;
             let mut w = 0;
             while fits < word.len() && w + crate::font::advance(word[fits]) <= width {
@@ -412,39 +325,27 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// How long the overlay takes to slide in or out (ms).
 pub const SLIDE_MS: f32 = 240.0;
-/// How far the panel and the tab run on past the edge that cuts them off, to hide their corners.
 fn edge_bleed() -> f32 {
-    // On a phone it reaches past the safe area to the screen's edge.
     crate::mobile::pick(12.0, 60.0)
 }
-/// The tab on the right edge of the screen that pulls the overlay out, and rides on it.
-/// The tab's width: a thumb's on a phone.
 fn tab_w() -> f32 {
     crate::mobile::pick(17.0, 30.0)
 }
-/// What screens keep clear on a phone's right edge for the tab.
 pub const TAB_ROOM: f32 = 34.0;
-/// What a screen's cards keep clear of on the screen's right edge so the tab has air before
-/// them: the tab, and a gap.
 pub fn tab_room() -> f32 {
     tab_w() + 12.0
 }
 pub const TAB_MIDDLE: f32 = 240.0;
-/// The main menu's panel reaches the sides at that height: under it.
 pub const TAB_MENU_MIDDLE: f32 = 352.0;
 const TAB_TEXT: f32 = 6.5;
-/// The tab's key's row, and the room at its ends.
 const TAB_KEY_ROW: f32 = 14.0;
 const TAB_PAD: f32 = 6.0;
-/// How long (ms) the tab takes to get most of the way to a new height.
 const TAB_GLIDE_MS: f32 = 90.0;
 
 mod moderation;
 
 impl Social {
-    /// The tab's height `dt_ms` on, gliding to `middle` when another screen wants it elsewhere.
     pub fn glide_tab(&mut self, middle: f32, dt_ms: f32, animate: bool) -> f32 {
         let y = match self.tab_y {
             Some(y) if animate => {
@@ -457,7 +358,6 @@ impl Social {
         y
     }
 
-    /// Closes the overlay; it slides away (`closing`).
     pub fn close(&mut self) {
         self.typing = false;
         if self.open {
@@ -466,13 +366,11 @@ impl Social {
         }
     }
 
-    /// How far it has slid away (0-1) while closing.
     pub fn closing(&self) -> Option<f32> {
         let p = crate::render::progress(self.closed_at?, SLIDE_MS);
         (!self.open && p < 1.0).then_some(p)
     }
 
-    /// Who's watching us: friends whose activity is watching us (only friends can).
     pub fn spectators(&self) -> Vec<&str> {
         let Some(me) = self.me.as_deref().filter(|_| self.connected) else {
             return Vec::new();
@@ -494,13 +392,11 @@ impl Social {
             action,
             at: Instant::now(),
         });
-        // The newest few.
         if self.notes.len() > 4 {
             self.notes.remove(0);
         }
     }
 
-    /// Drops notifications whose time is up (`paused`: during gameplay they wait).
     pub fn expire_notes(&mut self, paused: bool) {
         if paused {
             let now = Instant::now();
@@ -521,7 +417,6 @@ impl Social {
                     rows.push(Row::Lobby);
                 }
                 rows.extend((0..self.requests.len()).map(Row::Request));
-                // Unread messages first, then online, each part in the server's order.
                 let mut friends: Vec<usize> = (0..self.friends.len()).collect();
                 friends.sort_by_key(|&i| {
                     let f = &self.friends[i];
@@ -555,7 +450,6 @@ impl Social {
         }
     }
 
-    /// Shows another tab (each keeps its selected row; what's typed is dropped).
     pub fn set_tab(&mut self, tab: Tab) {
         if tab == self.tab {
             return;
@@ -567,7 +461,6 @@ impl Social {
         self.chat_scroll = 0;
     }
 
-    /// The tabs shown: the admin one for admins only.
     pub fn tabs(&self) -> &'static [Tab] {
         if self.admin {
             &Tab::ALL
@@ -576,7 +469,6 @@ impl Social {
         }
     }
 
-    /// The next (or previous) tab.
     pub fn cycle_tab(&mut self, back: bool) {
         let tabs = self.tabs();
         let n = tabs.len();
@@ -585,7 +477,6 @@ impl Social {
         self.set_tab(tabs[i]);
     }
 
-    /// What `row` is about, as its buttons name it.
     pub fn target(&self, row: Row) -> Option<Target> {
         let overview = self.overview.as_ref();
         match row {
@@ -609,14 +500,12 @@ impl Social {
         }
     }
 
-    /// The row `target` is on now (None: it's gone from the list).
     pub fn find(&self, target: Target, in_lobby: bool) -> Option<usize> {
         self.rows(in_lobby)
             .into_iter()
             .position(|row| self.target(row) == Some(target))
     }
 
-    /// A new overview from the server, keeping the selected player or lobby selected.
     pub fn set_overview(&mut self, o: online::AdminOverview, in_lobby: bool) {
         let picked = match self.row(in_lobby) {
             Row::AdminPlayer(i) => self
@@ -647,7 +536,6 @@ impl Social {
             })
         });
         if self.tab == Tab::Admin {
-            // Gone from the list: back to the command box, not onto whoever took their place.
             self.cursor = match at {
                 Some(at) => at,
                 None if had_pick => 0,
@@ -656,7 +544,6 @@ impl Social {
         }
     }
 
-    /// Who is in a group, as the server says (`Down::Groups`): the whole list each time.
     pub fn set_groups(&mut self, list: Vec<(String, Vec<String>)>) {
         self.groups = list
             .into_iter()
@@ -667,17 +554,14 @@ impl Social {
     }
 
     #[cfg(test)]
-    /// The tags of `name`'s groups (none for most).
     pub fn tags_of(&self, name: &str) -> &[String] {
         self.groups.get(&key(name)).map_or(&[], Vec::as_slice)
     }
 
-    /// A global chat line an admin took down goes away here too.
     pub fn delete_global(&mut self, from: &str, at: u64) {
         self.global.retain(|l| !(l.from == from && l.at == at));
     }
 
-    /// Mouse wheel over the overlay: scrolls the chat when one is shown, else the list.
     pub fn wheel(&mut self, notches: i32, in_lobby: bool) {
         let over_chat = match self.tab {
             Tab::Friends => self.viewing,
@@ -695,7 +579,6 @@ impl Social {
         }
     }
 
-    /// Where `name` stands with us.
     pub fn standing(&self, name: &str) -> Standing {
         let k = key(name);
         if self.me.as_deref().map(key) == Some(k.clone()) {
@@ -724,8 +607,6 @@ impl Social {
         self.unread.values().sum()
     }
 
-    /// Selects the conversation with `name` and shows it.
-    /// The card a chat line shows as, if any.
     pub fn card_of(&self, text: &str) -> Option<Card> {
         if let Some(id) = text.strip_prefix(INVITE_LINK) {
             let session: u64 = id.parse().ok()?;
@@ -737,13 +618,10 @@ impl Social {
         now_playing_in(text).map(Card::NowPlaying)
     }
 
-    /// An invite to a mapping session: kept, and a card in the host's conversation.
     pub fn add_invite(&mut self, session: u64, invite: MappingInvite, at: u64) {
         let me = self.me.clone().unwrap_or_default();
         let log = self.chats.entry(key(&invite.from)).or_default();
         let line = invite_line(session);
-        // Invited again (after leaving, say): the card comes anew at the bottom, open, where
-        // it is seen, not up among the old lines.
         log.retain(|l| l.text != line);
         log.push(ChatLine {
             from: invite.from.clone(),
@@ -768,7 +646,6 @@ impl Social {
         }
     }
 
-    /// Shows the selected row's conversation, when it has one.
     pub fn open_conversation(&mut self) {
         if self.tab == Tab::Friends && !self.viewing {
             self.viewing = true;
@@ -776,19 +653,16 @@ impl Social {
         }
     }
 
-    /// Back from a conversation to the friend list.
     pub fn close_conversation(&mut self) {
         self.viewing = false;
         self.chat_scroll = 0;
         self.input.clear();
     }
 
-    /// Whether the friends tab shows a conversation (`viewing`, on a row that has one).
     pub fn in_conversation(&self, in_lobby: bool) -> bool {
         self.viewing && self.tab == Tab::Friends && self.conversation(in_lobby).is_some()
     }
 
-    /// The name of whoever the selected row is (a friend or an online player).
     fn selected_name(&self, in_lobby: bool) -> Option<String> {
         match self.row(in_lobby) {
             Row::Friend(i) => self.friends.get(i).map(|f| key(&f.name)),
@@ -797,8 +671,6 @@ impl Social {
         }
     }
 
-    /// Puts the cursor back on `name` (lists change order as people come and go), else keeps
-    /// it in range; a conversation whose friend is gone closes.
     fn reselect(&mut self, name: Option<String>, in_lobby: bool) {
         let rows = self.rows(in_lobby);
         let at = name.and_then(|n| {
@@ -824,7 +696,6 @@ impl Social {
         }
     }
 
-    /// A new friend list from the server, keeping the selected friend selected.
     pub fn set_friends(
         &mut self,
         friends: Vec<Friend>,
@@ -849,7 +720,6 @@ impl Social {
         }
     }
 
-    /// A new list of everyone online, keeping the selected player selected.
     pub fn set_players(&mut self, count: usize, players: Vec<OnlinePlayer>, in_lobby: bool) {
         let name = if self.tab == Tab::Players {
             self.selected_name(in_lobby)
@@ -863,14 +733,12 @@ impl Social {
         }
     }
 
-    /// Opens a run of medal lines in the chat, or closes it again.
     pub fn toggle_medal_run(&mut self, key: u64) {
         if !self.open_medal_runs.remove(&key) {
             self.open_medal_runs.insert(key);
         }
     }
 
-    /// How many drawn rows a new global chat line adds (scrolled back, the view stays put).
     pub fn global_rows_added(&self, line: &ChatLine) -> usize {
         let entry = |l: &ChatLine| {
             ChatEntry::new(
@@ -883,7 +751,6 @@ impl Social {
             )
             .with_card(now_playing_in(&l.text).map(Card::NowPlaying))
         };
-        // All of them: a medal joins the run of medals before it, which may be closed.
         let mut lines: Vec<ChatEntry> = self.global.iter().map(entry).collect();
         let open = &self.open_medal_runs;
         let before = chat_rows(&lines, chat_width(), banner_width(), open).len();
@@ -892,7 +759,6 @@ impl Social {
         after.saturating_sub(before)
     }
 
-    /// The conversation shown: (title, key) for a friend, or the lobby.
     fn conversation(&self, in_lobby: bool) -> Option<Result<&Friend, ()>> {
         match self.row(in_lobby) {
             Row::Friend(i) => self.friends.get(i).map(Ok),
@@ -901,21 +767,18 @@ impl Social {
         }
     }
 
-    /// One more unread message from `name`: they move up the list, the cursor staying put.
     pub fn add_unread(&mut self, name: &str, in_lobby: bool) {
         let selected = self.selected_name(in_lobby);
         *self.unread.entry(key(name)).or_default() += 1;
         self.reselect(selected, in_lobby);
     }
 
-    /// Marks what's on screen as read.
     pub fn mark_read(&mut self, in_lobby: bool) {
         match self.row(in_lobby) {
             Row::Friend(i) if self.in_conversation(in_lobby) => {
                 if let Some(f) = self.friends.get(i) {
                     let name = key(&f.name);
                     if self.unread.remove(&name).is_some() {
-                        // Read, it drops back among the rest: the conversation stays open.
                         self.reselect(Some(name), in_lobby);
                     }
                 }
@@ -925,7 +788,6 @@ impl Social {
         }
     }
 
-    /// Whether a global chat line calls us by name.
     pub fn mentions_me(&self, text: &str) -> bool {
         let Some(me) = self.me.as_deref().map(key) else {
             return false;
@@ -936,18 +798,13 @@ impl Social {
     }
 }
 
-/// The panel's width: wider on a phone, where the text is.
 fn panel_w() -> f32 {
     crate::mobile::pick(290.0, 460.0)
 }
 const GREEN: u32 = 0x86E05A;
-/// The banner of a line from the server that isn't about a medal.
 const SERVER_COLOUR: u32 = 0xFFB84D;
-/// The size chat is drawn at.
 const CHAT_SIZE: f32 = 7.0;
-/// How far a message sits in from its sender's name.
 const MESSAGE_INDENT: f32 = 11.0;
-/// The panel's fill, its header strip's, and a row's (idle, hovered, selected).
 const PANEL_BG: u32 = 0x0d0d15;
 const HEADER_BG: u32 = 0x14141f;
 const ROW_BG: u32 = 0x161621;
@@ -956,25 +813,19 @@ const ROW_SELECTED: u32 = 0x262639;
 const LINE: u32 = 0x262634;
 const DIM_TEXT: u32 = 0x6f6f86;
 const SOFT_TEXT: u32 = 0x9a9ab0;
-/// The header strip's height (the tabs).
 fn header_h() -> f32 {
     crate::mobile::pick(26.0, 44.0)
 }
-/// The hint line's band at the bottom.
 const FOOTER_H: f32 = 20.0;
 
-/// Characters per chat message row (drawn at `CHAT_SIZE` under the name, in the panel's
-/// padding).
 pub fn chat_width() -> usize {
     ((panel_w() - 16.0 - 8.0 - MESSAGE_INDENT) / Canvas::char_width(CHAT_SIZE)) as usize
 }
 
-/// Characters per row of the server's lines (smaller, on a banner the panel's width).
 fn banner_width() -> usize {
     ((panel_w() - 16.0 - 10.0) / Canvas::char_width(6.5)) as usize
 }
 
-/// The dot's colour for what someone is doing (None: offline).
 fn status_colour(activity: Option<&Activity>) -> u32 {
     match activity {
         None => 0x55556a,
@@ -987,8 +838,6 @@ fn status_colour(activity: Option<&Activity>) -> u32 {
     }
 }
 
-/// Someone's picture centred on (`cx`, `cy`), with a dot for what they're doing on its corner
-/// (`ring`: the colour around the dot, what it sits on).
 #[allow(clippy::too_many_arguments)]
 fn face(
     c: &mut Canvas,
@@ -1019,7 +868,6 @@ fn face(
     );
 }
 
-/// Names in chat get a colour each, the same every time (ours is the accent).
 fn name_colour(name: &str, mine: bool) -> u32 {
     const PALETTE: [u32; 8] = [
         0x7FD1FF, 0xFF9AC1, 0xA8E06A, 0xFFC66B, 0xC39BFF, 0x6FE3C9, 0xFF8F7A, 0x9FB4FF,
@@ -1033,20 +881,16 @@ fn name_colour(name: &str, mine: bool) -> u32 {
     PALETTE[h as usize % PALETTE.len()]
 }
 
-/// The two colours a group's names shimmer between, the first also its tag's: the website's
-/// badge colours (DEV, LOVED) and the "200" badge's fire.
 fn group_colours(tag: &str) -> (u32, u32) {
     match tag {
         "DEV" => (0xEB452C, 0xFFB15C),
         "LOVED" => (0xFF66AA, 0xC39BFF),
         "200" => (0xE23A2E, 0xFFB940),
         "SUPPORTER" => (0xE0475F, 0xFF9BB0),
-        // A group from a newer server: a quiet one.
         _ => (0x9FB4FF, 0xDEDEEA),
     }
 }
 
-/// `a` towards `b` by `t` (0..=1), channel by channel.
 fn mix(a: u32, b: u32, t: f32) -> u32 {
     let ch = |shift: u32| {
         let (x, y) = ((a >> shift) & 0xFF, (b >> shift) & 0xFF);
@@ -1055,26 +899,20 @@ fn mix(a: u32, b: u32, t: f32) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
-/// The colour of letter `i` of `n` in a group member's name, `secs` into the shimmer: a soft
-/// gradient between the group's two colours that drifts slowly along the name, and a faint glint
-/// passing every few seconds. Slow and low in contrast on purpose: a flex, not a strobe.
 fn shimmer(colours: (u32, u32), i: usize, n: usize, secs: f32) -> u32 {
     let x = (i as f32 + 0.5) / n.max(1) as f32;
     let wave = 0.5 + 0.5 * ((x * 1.3 - secs / 3.5) * std::f32::consts::TAU).sin();
     let base = mix(colours.0, colours.1, wave);
-    // The glint crosses the name in the first part of each 4.5 s, then rests.
     let at = (secs / 4.5).fract() * 2.2 - 0.3;
     let d = (x - at) / 0.13;
     mix(base, 0xFFFFFF, 0.32 * (-d * d).exp())
 }
 
-/// Seconds since the shimmer started (the first name drawn), for its slow motion.
 fn shimmer_secs() -> f32 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_secs_f32()
 }
 
-/// A group member's name, letter by letter in the shimmer's colours.
 #[allow(clippy::too_many_arguments)]
 fn shimmer_name(
     c: &mut Canvas,
@@ -1096,17 +934,13 @@ fn shimmer_name(
 }
 
 thread_local! {
-    /// `Social::groups` for every screen that shows a name, not only the panel (they're all
-    /// drawn on the thread that hears from the server).
     static GROUPS: std::cell::RefCell<HashMap<String, Vec<String>>> = Default::default();
 }
 
-/// The tags of `name`'s groups (none for most), from the last list the server sent.
 pub fn group_tags(name: &str) -> Vec<String> {
     GROUPS.with_borrow(|g| g.get(&key(name)).cloned().unwrap_or_default())
 }
 
-/// How wide `styled_name` draws `name` at `size` given all the room it wants.
 pub fn styled_name_width(name: &str, size: f32) -> f32 {
     let k = size / CHAT_SIZE;
     group_tags(name)
@@ -1116,9 +950,6 @@ pub fn styled_name_width(name: &str, size: f32) -> f32 {
         + Canvas::text_width(size, name)
 }
 
-/// A player's name as chat shows it, on any screen: their groups' tags before it and the name
-/// shimmering in the first group's colours, or plain in `colour`; all of it within `max_w`.
-/// Returns how wide it came out.
 #[allow(clippy::too_many_arguments)]
 pub fn styled_name(
     c: &mut Canvas,
@@ -1133,8 +964,6 @@ pub fn styled_name(
     let a = colour[3];
     let right = x + max_w;
     let mut nx = x;
-    // Tags while the name keeps some room, and none that would cut a name that fits without
-    // them: the name matters more than its tags. Then the name, cut to what's left.
     let gap = 3.0 * size / CHAT_SIZE;
     let name_w = Canvas::text_width(size, name);
     let mut keep = tags.len();
@@ -1164,8 +993,6 @@ pub fn styled_name(
 
 const TAG_SIZE: f32 = 5.5;
 
-/// What a group's tag says: three characters at most, so every pill is about as wide ("LVD"
-/// for the loved nominators, a heart for supporters; a longer tag from a newer server is cut).
 fn tag_label(tag: &str) -> &str {
     match tag {
         "LOVED" => "LVD",
@@ -1174,14 +1001,11 @@ fn tag_label(tag: &str) -> &str {
     }
 }
 
-/// A tag's width beside a name of `size`.
 fn tag_width(tag: &str, size: f32) -> f32 {
     let k = size / CHAT_SIZE;
     Canvas::text_width(TAG_SIZE * k, tag_label(tag)) + 6.0 * k
 }
 
-/// A group's tag, a small pill at `x` level with a name of `size` drawn at `y`; returns its
-/// width.
 fn group_tag(c: &mut Canvas, x: f32, y: f32, size: f32, tag: &str, a: f32) -> f32 {
     let k = size / CHAT_SIZE;
     let small = TAG_SIZE * k;
@@ -1202,7 +1026,6 @@ fn group_tag(c: &mut Canvas, x: f32, y: f32, size: f32, tag: &str, a: f32) -> f3
     w
 }
 
-/// How long ago `at` was, short: "now", "5m", "3h", "2d".
 pub fn ago(at: u64, now: u64) -> String {
     let s = now.saturating_sub(at);
     match s {
@@ -1213,9 +1036,6 @@ pub fn ago(at: u64, now: u64) -> String {
     }
 }
 
-/// The overlay: a panel on the right over whatever screen is showing (`dim`: the rest of the
-/// screen darkens a little, not over a play being watched). `lobby`: the room's chat when in
-/// one (name, line). `solid`: nothing shows through it (over the editor, which isn't dimmed).
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     c: &mut Canvas,
@@ -1227,7 +1047,6 @@ pub fn draw(
     solid: bool,
     tab: Option<f32>,
 ) {
-    // It slides out of the edge of the screen, and back in there.
     let slide = match s.closing() {
         Some(p) => 1.0 - p,
         None => s
@@ -1250,7 +1069,6 @@ pub fn draw(
     if let Some(middle) = tab {
         draw_tab(c, s, x, middle, lobby_unread);
     }
-    // A soft shadow on the left, then the panel and its header strip.
     for (i, alpha) in [0.10, 0.07, 0.04].into_iter().enumerate() {
         let d = 2.0 * (i + 1) as f32;
         c.round_rect(
@@ -1338,8 +1156,6 @@ pub fn draw(
         footer(c, "F9 or Esc close");
         return;
     }
-    // The tabs, and how many are online in the corner: smaller and closer together when they
-    // don't fit (an admin's four, text grown on a phone).
     let unread = |tab: Tab| match tab {
         Tab::Friends => s.unread_total() + s.requests.len() + lobby_unread,
         Tab::Players | Tab::Admin => 0,
@@ -1417,7 +1233,6 @@ pub fn draw(
     }
     if s.connected && s.players.is_some() {
         let right = x + panel_w() - 12.0;
-        // What fits after the tabs (and their badges): "1234 online", "1234" or nothing.
         let room = right - (tx - gap + 14.0) - 10.0;
         let label = [
             format!("{} online", s.online_total),
@@ -1456,7 +1271,6 @@ pub fn draw(
         Tab::Friends if s.in_conversation(in_lobby) => {
             let head_h = 28.0;
             let hy = list_top - 2.0;
-            // Back, then who it is with.
             let back_hover = c.hovered(inner, hy + 6.0, 16.0, 16.0);
             c.round_rect(
                 [inner, hy + 6.0],
@@ -1733,7 +1547,6 @@ pub fn draw(
     }
 }
 
-/// A small heading over a part of a list ("ONLINE 3").
 fn section(c: &mut Canvas, inner: f32, iw: f32, y: f32, label: &str, n: usize, a: f32) {
     let text = format!("{label}  {n}");
     c.text(inner + 3.0, y + 2.5, 6.0, rgba(DIM_TEXT, a), &text);
@@ -1743,7 +1556,6 @@ fn section(c: &mut Canvas, inner: f32, iw: f32, y: f32, label: &str, n: usize, a
     }
 }
 
-/// The heading row `i` starts under, when it begins a part of the friend list.
 fn heading(s: &Social, rows: &[Row], i: usize) -> Option<(&'static str, usize)> {
     let part = |r: &Row| match *r {
         Row::Request(_) => Some(0),
@@ -1771,7 +1583,6 @@ fn heading_h() -> f32 {
     crate::mobile::pick(13.0, 24.0)
 }
 
-/// The rows of a list from `top`, scrolled so the cursor stays visible; returns where they end.
 #[allow(clippy::too_many_arguments)]
 fn draw_rows(
     c: &mut Canvas,
@@ -1823,7 +1634,6 @@ fn draw_rows(
         let bh = rh - 3.0;
         let sel = i == cursor;
         let hover = c.hovered(inner, ry, iw, bh);
-        // Buttons show on the row under the pointer or the cursor; the rest stay quiet.
         let active = sel || hover;
         let bg = if sel {
             ROW_SELECTED
@@ -2148,20 +1958,14 @@ fn draw_rows(
     ry
 }
 
-/// A line of a chat, before wrapping.
 struct ChatEntry {
     from: String,
     text: String,
     mine: bool,
-    /// Shown as a card instead of its text.
     card: Option<Card>,
-    /// The colour of the banner it sits on, when the server is saying it.
     banner: Option<u32>,
-    /// When it was said (unix seconds), where known.
     at: Option<u64>,
-    /// It calls us by name.
     mention: bool,
-    /// The server announcing a medal: runs of them fold into one row (`ChatKind::MedalRun`).
     medal: bool,
 }
 
@@ -2195,43 +1999,27 @@ impl ChatEntry {
     }
 }
 
-/// What a drawn chat row is.
 #[derive(Debug, PartialEq)]
 enum ChatKind {
-    /// The sender's name over their messages, and when they started.
     Name { at: Option<u64> },
-    /// A row of a message.
-    Text {
-        /// The map set it links to.
-        set: Option<u32>,
-        mention: bool,
-    },
-    /// A screenshot: click to see it.
+    Text { set: Option<u32>, mention: bool },
     Shot(u128),
-    /// A card (an invite, a map shared with `/np`).
     Card(Card),
-    /// A row of the server's line on its banner; `ends`: its last; `run`: the opened run of
-    /// medals it's in, which a click on it closes.
     Banner { ends: bool, run: Option<u64> },
-    /// Medals announced one after another, as one row that opens them (`medal_run_key`).
     MedalRun { key: u64, open: bool },
 }
 
-/// A chat row as it's drawn, one row of a wrapped `ChatEntry` (or the name over some).
 #[derive(Debug, PartialEq)]
 struct ChatRow {
     text: String,
     colour: u32,
     kind: ChatKind,
-    /// Space above it: messages from someone else start apart.
     gap: f32,
-    /// Which of the lines it's (part of).
     entry: usize,
 }
 
 impl ChatRow {
     fn height(&self) -> f32 {
-        // As tall as the text comes out (it grows on a text grid), and a little apart.
         self.gap
             + match self.kind {
                 ChatKind::Name { .. } => Canvas::text_height(CHAT_SIZE) + 3.0,
@@ -2247,13 +2035,10 @@ impl ChatRow {
     }
 }
 
-/// Messages from one sender this close together share their name.
 const GROUP_SECS: u64 = 5 * 60;
 
-/// Medals announced one after another fold into one row from this many.
 const MEDAL_RUN: usize = 2;
 
-/// Which run of medal lines starts with `first`: the same while more medals join it.
 fn medal_run_key(first: &ChatEntry) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut h = DefaultHasher::new();
@@ -2261,14 +2046,10 @@ fn medal_run_key(first: &ChatEntry) -> u64 {
     h.finish()
 }
 
-/// What a closed run of `n` medal lines says: how many, and nobody's name, since it stands for
-/// all of them.
 fn medal_run_label(n: usize) -> String {
     tr!("{n} medals earned", "メダル獲得: {n}件", "получено медалей: {n}"; [] [n])
 }
 
-/// The banner rows of the server's `line` (the `entry`th), wrapped to `banner`; `run`: the
-/// opened run of medals it's in.
 fn banner_rows(
     line: &ChatEntry,
     colour: u32,
@@ -2294,9 +2075,6 @@ fn banner_rows(
         .collect()
 }
 
-/// `lines` wrapped to `width` (`banner` for the server's): each sender's name over their
-/// messages (once for a run of them), the server's lines alone on a banner, and medals announced
-/// one after another as one row, which shows them when its key is in `open`.
 fn chat_rows(
     lines: &[ChatEntry],
     width: usize,
@@ -2305,7 +2083,6 @@ fn chat_rows(
 ) -> Vec<ChatRow> {
     let mut rows: Vec<ChatRow> = Vec::new();
     let mut last: Option<&ChatEntry> = None;
-    // Lines of a medal run already drawn (or folded) with its first.
     let mut skip = 0;
     for (entry, line) in lines.iter().enumerate() {
         if skip > 0 {
@@ -2383,7 +2160,6 @@ fn chat_rows(
             last = Some(line);
             continue;
         }
-        // Lines naming a map set (`/np`) are links, in blue.
         let set = map_set_in(&line.text);
         let colour = if set.is_some() { 0x66ccff } else { 0xdedeea };
         for (k, text) in wrap(&line.text, width).into_iter().enumerate() {
@@ -2403,9 +2179,6 @@ fn chat_rows(
     rows
 }
 
-/// Chat rows between `top` and the message box at `input_y`: newest at the bottom, as many as
-/// fit, scrolled back by `s.chat_scroll` rows. `deletable`: an admin can take lines down (a
-/// button on the one under the pointer).
 #[allow(clippy::too_many_arguments)]
 fn chat_lines(
     c: &mut Canvas,
@@ -2421,7 +2194,6 @@ fn chat_lines(
 ) {
     let rows = chat_rows(lines, width, banner_width(), &s.open_medal_runs);
     let room = input_y - 6.0 - top;
-    // How many of the newest rows fit, ending at `end`.
     let fitting = |end: usize| {
         let mut h = 0.0;
         let mut n = 0;
@@ -2442,7 +2214,6 @@ fn chat_lines(
     let mut ly = input_y - 6.0 - shown.iter().map(ChatRow::height).sum::<f32>();
     let iw = panel_w() - 16.0;
     for (k, row) in shown.iter().enumerate() {
-        // The first row shown keeps no gap above it.
         if k > 0 {
             ly += row.gap;
         }
@@ -2551,7 +2322,6 @@ fn chat_lines(
                 c.hit(inner, ly - 1.5, iw, bh, Hit::ChatMedals(key));
             }
         }
-        // The run's row stands for several lines: each is taken down on its own, opened.
         let one_line = !matches!(row.kind, ChatKind::MedalRun { .. });
         if deletable
             && one_line
@@ -2596,11 +2366,9 @@ fn chat_lines(
 
 const INVITE_CARD_H: f32 = 56.0;
 const NP_CARD_H: f32 = 40.0;
-/// The colour of mapping sessions.
 const MAPPING_VIOLET: u32 = 0x8c7cf0;
 const NP_BLUE: u32 = 0x66ccff;
 
-/// A pill button with `label` on it, `fill` coloured; lighter while pointed at.
 fn pill(c: &mut Canvas, r: [f32; 4], label: &str, fill: u32, text: u32, hit: Hit, a: f32) {
     let hot = c.hovered(r[0], r[1], r[2], r[3]);
     c.round_rect(
@@ -2621,7 +2389,6 @@ fn pill(c: &mut Canvas, r: [f32; 4], label: &str, fill: u32, text: u32, hit: Hit
     c.hit(r[0], r[1], r[2], r[3], hit);
 }
 
-/// A download going in `r`: filled as far as it got (`done` None: its size isn't known yet).
 fn progress_pill(c: &mut Canvas, r: [f32; 4], done: Option<f32>, fill: u32, a: f32) {
     let [x, y, w, h] = r;
     c.round_rect(
@@ -2656,8 +2423,6 @@ fn progress_pill(c: &mut Canvas, r: [f32; 4], done: Option<f32>, fill: u32, a: f
     );
 }
 
-/// A chat card in `r`: an invite to a mapping session (what to map, the kind of session,
-/// accept and decline), or a map shared with `/np` (the song, its difficulty, open it).
 fn draw_card(
     c: &mut Canvas,
     card: &Card,
@@ -2781,7 +2546,6 @@ fn draw_card(
             );
             let open = np.set.map(|set| {
                 let label = tr!("Open", "開く", "Открыть");
-                // Wide enough for "100%" too: the button doesn't jump when it turns into one.
                 let bw = Canvas::text_width(6.5, label).max(Canvas::text_width(6.5, "100%")) + 18.0;
                 (set, label, bw)
             });
@@ -2816,14 +2580,12 @@ fn draw_card(
     }
 }
 
-/// The map set an osu! link in `text` names (`https://osu.ppy.sh/beatmapsets/123...`).
 pub fn map_set_in(text: &str) -> Option<u32> {
     let rest = &text[text.find("osu.ppy.sh/beatmapsets/")? + "osu.ppy.sh/beatmapsets/".len()..];
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
 }
 
-/// The message box at `input_y`.
 fn message_box(c: &mut Canvas, s: &Social, inner: f32, iw: f32, input_y: f32, hint: &str, a: f32) {
     let typing = !s.input.is_empty();
     let h = crate::mobile::pick(18.0, 40.0);
@@ -2851,7 +2613,6 @@ fn message_box(c: &mut Canvas, s: &Social, inner: f32, iw: f32, input_y: f32, hi
         true,
     );
     c.hit(inner, input_y, iw, h, Hit::TextField);
-    // The last F12's, on its way to whoever this is with.
     if s.shot_ready && !typing {
         let label = tr!("Send screenshot", "スクショを送信", "Отправить скриншот");
         button(
@@ -2865,7 +2626,6 @@ fn message_box(c: &mut Canvas, s: &Social, inner: f32, iw: f32, input_y: f32, hi
     }
 }
 
-/// A label shaped like a button but inert, ending at `right`; returns its left edge.
 fn tag(c: &mut Canvas, right: f32, y: f32, label: &str, a: f32) -> f32 {
     let w = Canvas::text_width(6.0, label) + 10.0;
     let x = right - w;
@@ -2881,12 +2641,10 @@ fn tag(c: &mut Canvas, right: f32, y: f32, label: &str, a: f32) -> f32 {
     x
 }
 
-/// The height of a row's buttons.
 fn button_h() -> f32 {
     crate::mobile::pick(12.0, 36.0)
 }
 
-/// A small button ending at `right`; returns its left edge.
 fn button(c: &mut Canvas, right: f32, y: f32, label: &str, hit: Hit, a: f32) -> f32 {
     let h = button_h();
     let w = Canvas::text_width(6.0, label) + crate::mobile::pick(12.0, 18.0);
@@ -2914,7 +2672,6 @@ fn badge_label(n: usize) -> String {
     }
 }
 
-/// How wide a badge for `n` is (0 when there's none).
 fn badge_width(n: usize) -> f32 {
     if n == 0 {
         0.0
@@ -2923,7 +2680,6 @@ fn badge_width(n: usize) -> f32 {
     }
 }
 
-/// A count in a pill from `left`, centred on `cy`; returns its width (0 for none).
 fn badge_after(c: &mut Canvas, left: f32, cy: f32, n: usize, a: f32) -> f32 {
     if n == 0 {
         return 0.0;
@@ -2947,15 +2703,12 @@ fn badge_after(c: &mut Canvas, left: f32, cy: f32, n: usize, a: f32) -> f32 {
     w
 }
 
-/// A count in a pill centred on (`cx`, `cy`).
 fn badge(c: &mut Canvas, cx: f32, cy: f32, n: usize, a: f32) {
     badge_after(c, cx - badge_width(n) / 2.0, cy, n, a);
 }
 
-/// The notification cards, stacked at the top right (newest on top); clicking one acts on it.
 pub fn draw_notes(c: &mut Canvas, s: &Social, editor: bool) {
     let w = 210.0;
-    // Clear of the tab, which rides on the overlay when it's open.
     let right = if s.open {
         panel_rect(c.width)[0]
     } else {
@@ -2964,7 +2717,6 @@ pub fn draw_notes(c: &mut Canvas, s: &Social, editor: bool) {
     let mut x = right - tab_w() - w - 8.0;
     let mut y = if s.open { 30.0 } else { 58.0 };
     if editor {
-        // No tab here: over the preview at the left, clear of the menus, modes and inspector.
         x = EDITOR_NOTES_X;
         y = EDITOR_NOTES_Y;
     }
@@ -3004,7 +2756,6 @@ pub fn draw_notes(c: &mut Canvas, s: &Social, editor: bool) {
     }
 }
 
-/// Where the notification cards sit in the editor's scenes: over the left preview.
 pub const EDITOR_NOTES_X: f32 = 16.0;
 pub const EDITOR_NOTES_Y: f32 = 70.0;
 
@@ -3042,14 +2793,10 @@ pub fn panel_rect(width: f32) -> [f32; 4] {
     [width - panel_w(), 24.0, panel_w(), 480.0 - 30.0]
 }
 
-/// The tab that opens the overlay (menus, when logged in), at the edge of the screen.
 pub fn draw_chip(c: &mut Canvas, s: &Social, middle: f32, lobby_unread: usize) {
     draw_tab(c, s, c.width, middle, lobby_unread);
 }
 
-/// The tab with its right side at `right` and its middle at `middle`, with unread messages and
-/// requests on it: its key upright at the top, and who's online reading up it below that. It's
-/// drawn past `right`, for the panel or the screen's edge to cut it off.
 fn draw_tab(c: &mut Canvas, s: &Social, right: f32, middle: f32, lobby_unread: usize) {
     let unread = s.unread_total() + lobby_unread + s.requests.len();
     let label = if s.connected {
@@ -3057,7 +2804,6 @@ fn draw_tab(c: &mut Canvas, s: &Social, right: f32, middle: f32, lobby_unread: u
     } else {
         "friends".into()
     };
-    // Everyone online first, after a green dot (once the server says).
     let online = s
         .players
         .as_ref()
@@ -3070,7 +2816,6 @@ fn draw_tab(c: &mut Canvas, s: &Social, right: f32, middle: f32, lobby_unread: u
     let len = TAB_PAD + TAB_KEY_ROW + reading + TAB_PAD;
     let (x, y) = (right - tab_w(), middle - len / 2.0);
     let hover = c.hovered(x, y, tab_w(), len);
-    // The main menu's panel, as all but opaque as song select's are, its corners a panel's.
     {
         use crate::style::{radius, tone};
         let fill = if hover {
@@ -3092,7 +2837,6 @@ fn draw_tab(c: &mut Canvas, s: &Social, right: f32, middle: f32, lobby_unread: u
     if !crate::mobile::active() {
         c.text_centered(cx, y + TAB_PAD, TAB_TEXT, colour, "F9");
     }
-    // Laid out along a line from (0, 0), then stood up to read from the bottom.
     let start = c.shapes.len();
     let mut along = 0.0;
     if let Some(online) = &online {
@@ -3137,7 +2881,6 @@ mod tests {
         );
     }
 
-    /// The tab's hit area with the overlay `open` or not, on a screen 853 wide.
     fn tab_rect(s: &Social, open: bool) -> [f32; 4] {
         let mut c = Canvas::default();
         c.clear(853.0);
@@ -3166,7 +2909,6 @@ mod tests {
             y = next;
         }
         assert_eq!(y, TAB_MIDDLE);
-        // Without animations, it's just there.
         assert_eq!(s.glide_tab(TAB_MENU_MIDDLE, 16.0, false), TAB_MENU_MIDDLE);
     }
 
@@ -3293,14 +3035,11 @@ mod tests {
         ]);
         assert_eq!(s.tags_of("AUNEU"), ["DEV", "200"]);
         assert!(s.tags_of("nobody").is_empty() && s.tags_of("anyone").is_empty());
-        // The next list replaces it.
         s.set_groups(vec![("semfi".into(), tags(&["200"]))]);
         assert!(s.tags_of("auneu").is_empty());
         assert_eq!(s.tags_of("semfi"), ["200"]);
     }
 
-    /// Discord: "names are cut off for anyone who has a tag in their name". A name that fits
-    /// without its tags drops them rather than being cut; with room for all, they show.
     #[test]
     fn tags_give_way_to_a_name_that_fits_without_them() {
         let mut social = Social::default();
@@ -3320,7 +3059,6 @@ mod tests {
             let w = styled_name(&mut c, 0.0, 0.0, size, name, rgba(0xffffff, 1.0), room);
             (w, c)
         };
-        // Room for the name and one tag, not two: one tag, the whole name.
         let one = tag_width("DEV", size) + 3.0 * size / CHAT_SIZE;
         let (w, c) = draw(alone + one + 1.0);
         let letters = c
@@ -3330,10 +3068,8 @@ mod tests {
             .count();
         assert_eq!(letters, name.chars().count(), "the whole name");
         assert!((w - (alone + one)).abs() < 0.5, "with one tag: {w}");
-        // Room for the name alone: no tags.
         let (w, _) = draw(alone + 1.0);
         assert!((w - alone).abs() < 0.5, "no tags: {w} vs {alone}");
-        // Room for all: both tags.
         let (w, _) = draw(styled_name_width(name, size) + 1.0);
         assert!((w - styled_name_width(name, size)).abs() < 0.5, "all: {w}");
         social.set_groups(Vec::new());
@@ -3348,7 +3084,6 @@ mod tests {
         assert_eq!(tag_label("SOMETHING NEW"), "SOM");
         assert_eq!(tag_label("ÄÖÜß"), "ÄÖÜ");
         assert_eq!(tag_label("GM"), "GM");
-        // The colours still go by the whole group.
         assert_eq!(group_colours("LOVED"), (0xFF66AA, 0xC39BFF));
         assert_eq!(group_colours("SUPPORTER"), (0xE0475F, 0xFF9BB0));
     }
@@ -3363,7 +3098,6 @@ mod tests {
             for i in 0..8 {
                 let c = channels(shimmer((a, b), i, 8, secs));
                 for k in 0..3 {
-                    // Between the two colours, or lifted a little towards white by the glint.
                     let lo = ca[k].min(cb[k]);
                     let hi =
                         (ca[k].max(cb[k]) as f32 + (255 - ca[k].max(cb[k])) as f32 * 0.33) as u32;
@@ -3371,16 +3105,13 @@ mod tests {
                 }
             }
         }
-        // It moves, but a frame later a letter has barely changed: no flicker.
         let at = |secs: f32| channels(shimmer((a, b), 3, 8, secs));
         assert_ne!(at(0.0), at(1.0));
         let (x, y) = (at(1.0), at(1.0 + 1.0 / 60.0));
         assert!((0..3).all(|k| x[k].abs_diff(y[k]) <= 6), "{x:?} {y:?}");
-        // A tag from a newer server still gets a colour.
         assert_ne!(group_colours("SOMETHING NEW"), group_colours("DEV"));
     }
 
-    /// The server announcing that `who` earned a medal, at `at`.
     fn medal_line(who: &str, at: u64) -> ChatLine {
         ChatLine {
             from: online::SERVER_NAME.into(),
@@ -3501,7 +3232,6 @@ mod tests {
         let key = medal_run_key(&entries(&s.global)[0]);
         assert_eq!(s.global_rows_added(&medal_line("Arti_Ni", 104)), 0);
         assert!(s.global_rows_added(&said_line("bob", 104)) > 0);
-        // Opened, the newcomer shows there and keeps it open.
         s.toggle_medal_run(key);
         assert!(s.global_rows_added(&medal_line("Arti_Ni", 104)) > 0);
         s.global.push(medal_line("Arti_Ni", 104));
@@ -3576,7 +3306,6 @@ mod tests {
                 Row::Friend(2)
             ]
         );
-        // Talking to cid, ann comes online and the list reorders: still cid.
         s.cursor = 3;
         s.open_conversation();
         assert!(s.in_conversation(false));
@@ -3592,7 +3321,6 @@ mod tests {
         );
         assert_eq!(s.row(false), Row::Friend(2));
         assert!(s.in_conversation(false));
-        // cid unfriends us: back to the list.
         s.set_friends(
             vec![friend("ann", true), friend("bob", true)],
             Vec::new(),
@@ -3609,7 +3337,7 @@ mod tests {
             friends: vec![friend("ann", true), friend("cid", false)],
             ..Social::default()
         };
-        s.cursor = 1; // ann
+        s.cursor = 1;
         s.add_unread("CID", false);
         assert_eq!(
             s.rows(false),
@@ -3617,7 +3345,6 @@ mod tests {
             "an unread message beats being online"
         );
         assert_eq!(s.row(false), Row::Friend(0), "still on ann");
-        // Reading cid's drops them back, the conversation still theirs.
         s.cursor = 1;
         s.open_conversation();
         s.mark_read(false);
@@ -3668,7 +3395,6 @@ mod tests {
         assert_eq!(wrap("abcdefghij", 4), vec!["abcd", "efgh", "ij"]);
         assert_eq!(wrap("", 5), vec![""]);
         assert_eq!(wrap("привет как дела", 10), vec!["привет как", "дела"]);
-        // Japanese is 4/3 as wide and has no spaces: 6 to an 8-character line.
         assert_eq!(
             wrap("こんにちは、元気ですか", 8),
             vec!["こんにちは、", "元気ですか"]
@@ -3773,7 +3499,6 @@ mod tests {
                 set: Some(2474178),
             })
         );
-        // From an older game: no details; a local map: no link.
         let old = "is playing A - B (TV Size) [Oni] https://osu.ppy.sh/beatmapsets/5";
         let np = now_playing_in(old).unwrap();
         assert_eq!(
@@ -3784,7 +3509,6 @@ mod tests {
         let local = now_playing_line("A - B", "Inner Oni", "", None);
         let np = now_playing_in(&local).unwrap();
         assert_eq!((np.version.as_str(), np.set), ("Inner Oni", None));
-        // Anything else stays a message.
         assert_eq!(now_playing_in("is playing with fire"), None);
         assert_eq!(now_playing_in("hi [x]"), None);
     }
@@ -3794,7 +3518,6 @@ mod tests {
         let mut s = Social {
             me: Some("anna".into()),
             friends: vec![friend("host", true), friend("vic", true)],
-            // The host left the session anna stayed in; vic was never in it.
             invite_back: vec![key("Host")],
             open: true,
             ..Default::default()
@@ -3824,7 +3547,6 @@ mod tests {
             invites(&s).is_empty(),
             "someone new is the host's to invite"
         );
-        // The host invites anyone.
         s.can_invite = true;
         let vic = Target::Friend(name_id("vic"));
         assert_eq!(invites(&s), vec![Hit::SocialAction(vic, Action::Invite)]);
@@ -3847,7 +3569,6 @@ mod tests {
             },
             100,
         );
-        // Delivered twice (a reconnect): one card.
         s.add_invite(
             9,
             MappingInvite {
@@ -3891,7 +3612,6 @@ mod tests {
         let hits: Vec<Hit> = c.hits.iter().map(|h| h.hit).collect();
         assert!(hits.contains(&Hit::MappingInvite(9, true)));
         assert!(hits.contains(&Hit::MappingInvite(9, false)));
-        // Answered: the card says so, and has no buttons any more.
         s.invites.get_mut(&9).unwrap().state = InviteState::Declined;
         let c = draw(&s);
         assert!(c.texts.iter().any(|(_, t)| t == "declined"));
@@ -3972,7 +3692,6 @@ mod tests {
             state: InviteState::Open,
         };
         s.add_invite(9, invite(), 100);
-        // Joined, left, and talked about it since.
         s.invites.get_mut(&9).unwrap().state = InviteState::Joined;
         s.chats.get_mut("host").unwrap().push(ChatLine {
             from: "host".into(),

@@ -1,45 +1,24 @@
-//! Ready-made node groups: a few wired nodes that do one familiar thing, dropped into a graph in
-//! one click. The editor's Recipe menu and the showcase generator both build from these, so what a
-//! demo does is what anyone can add to their own map.
-
 use super::gimmick::FieldProp;
 use super::graph::{Graph, Kind, MAX_NODES, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Recipe {
-    /// The playfield breathes on every beat.
     BeatPulse,
-    /// A flash, a jolt and a zoom the moment kiai starts.
     KiaiDrop,
-    /// Every finisher hits harder than the one before.
     FinisherBuild,
-    /// The playfield grows with the player's combo.
     ComboZoom,
-    /// A miss tears the picture and shakes it.
     MissGlitch,
-    /// Kiai leaves echo trails that kick on each beat.
     EchoTrail,
-    /// The playfield turns once from mark 1 to mark 2.
     SectionSweep,
-    /// Kiai tints the playfield, and the tint's hue drifts.
     KiaiWash,
-    /// Every drumroll shakes the playfield as it arrives.
     RollShake,
-    /// The screen's edges breathe in and out.
     BreathingVignette,
-    /// Between mark 1 and mark 2 the zoom and the glare build up, slowly then fast.
     BuildUp,
-    /// Every fourth bar the playfield turns half a revolution.
     BarFlip,
-    /// Every 50 combo flashes and kicks the zoom.
     ComboMilestone,
-    /// The worse the accuracy, the redder the playfield.
     AccuracyTint,
-    /// Every hit gives a tiny jolt.
     HitJitter,
-    /// Kiai starts with a full turn of the playfield.
     KiaiSpin,
-    /// A finisher slams: zoom, shake and colour split, always the same.
     BigNoteSlam,
 }
 
@@ -154,8 +133,6 @@ impl Recipe {
         }
     }
 
-    /// Adds the recipe's nodes to `g` with the first at (`x`, `y`). Returns their ids, or says why
-    /// there is no room.
     pub fn add(self, g: &mut Graph, x: f32, y: f32) -> Result<Vec<u32>, String> {
         if g.nodes.len() + self.size() > MAX_NODES {
             return Err("the graph is full".into());
@@ -471,7 +448,6 @@ mod tests {
                     assert!(n.target.is_some(), "{r:?}: {:?} has no target", n.kind);
                 }
                 for (w, (_, want)) in n.inputs.iter().zip(n.kind.inputs()) {
-                    // Every input a recipe leaves empty is a scale input, which reads as 1.
                     if w.is_none() {
                         assert!(
                             *want == super::super::graph::Port::Number
@@ -534,7 +510,6 @@ mod tests {
         assert!(early > 0.0 && late > early, "{early} {late}");
         assert!(late - early > early, "slowly, then fast: {early} {late}");
         assert!(after >= late, "it stays built up: {after}");
-        // The slam kicks the zoom on a finisher and not on a plain note.
         let mut gm = Gimmick::default();
         Recipe::BigNoteSlam.add(&mut gm.graph, 0.0, 0.0).unwrap();
         gm.sanitize();

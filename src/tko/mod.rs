@@ -1,28 +1,13 @@
-//! `.tko`: maps that use the client's own logic on top of an osu!-compatible chart.
-//!
-//! A `.tko` file is an `.osu` file (same sections, same timing and hit objects, so stars, pp and
-//! the editor's stable guarantees all carry over) with two additions: `TkoVersion: n` in
-//! `[Metadata]`, and a trailing `[Gimmick]` section holding one line of JSON.
-//!
-//! In version 1 a gimmick is **visual only**: keyframed motion of the playfield and of groups of
-//! notes. It never changes when a note is hit or how it is judged, so scores, pp and replays of a
-//! `.tko` map are as fair as those of its `.osu`.
-
-// The model, its file format and the runtime are the game's (taiko-logic); drawing them is the
-// client's.
 pub use taiko_logic::tko::{
     TKO_VERSION, clips, format, gimmick, graph, path, runtime, scroll, track,
 };
 
 static CALM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Maps' playfield effects toned down (Settings -> Gameplay, Reduce map effects): see
-/// `FieldProp::calm`. The crate keeps no process-wide settings, so it is kept here.
 pub fn set_calm(on: bool) {
     CALM.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Whether maps' playfield effects are toned down (`set_calm`).
 pub fn calm() -> bool {
     CALM.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -56,8 +41,6 @@ mod tests {
         d
     }
 
-    /// What every other part of the client does with a map file works the same on the `.tko`: its
-    /// header is read for song select, rosu-pp rates it, and the chart is the `.osu`'s.
     #[test]
     fn a_tko_is_rated_and_listed_like_its_osu() {
         let d = dir("rated");

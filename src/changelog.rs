@@ -1,7 +1,3 @@
-//! What's new: the changes between the build a player had and the one they have now, read from
-//! the commits on GitHub (a CI build knows its commit, `update::BUILD`). It opens by itself the
-//! first time a new build starts, and any time from its button.
-
 use std::sync::mpsc::{self, Receiver};
 
 use winit::keyboard::KeyCode;
@@ -9,7 +5,6 @@ use winit::keyboard::KeyCode;
 use crate::hit::{Canvas, Hit};
 use crate::render::{accent, rgba};
 
-/// One change: when and its player-facing notes (including legacy history).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
     pub date: String,
@@ -24,17 +19,12 @@ pub enum State {
 }
 
 pub struct View {
-    /// Opened by an update (the changes since the build before), not the button.
     pub after_update: bool,
     pub state: State,
-    /// Lines scrolled past.
     scroll: usize,
-    /// Lines that fit, and how many there are (as last drawn).
     shown: std::cell::Cell<(usize, usize)>,
 }
 
-/// Update notes stay in the background until there is something to show.
-/// Empty results and fetch failures must not interrupt startup with an automatic popup.
 pub fn poll_automatic(pending: &mut Option<View>) -> Option<View> {
     let view = pending.as_mut()?;
     view.poll();
@@ -49,13 +39,11 @@ pub fn poll_automatic(pending: &mut Option<View>) -> Option<View> {
 }
 
 impl View {
-    /// The changes from build `old` to this one.
     pub fn since(old: String) -> View {
         let new = crate::update::BUILD.unwrap_or_default().to_string();
         View::fetch(true, move || commits(&format!("compare/{old}...{new}")))
     }
 
-    /// The latest changes in this build (or its channel's, for a local build).
     pub fn recent(after_update: bool) -> View {
         let at = crate::update::BUILD
             .unwrap_or(crate::update::BUILD_CHANNEL.branch())
@@ -81,7 +69,6 @@ impl View {
         }
     }
 
-    /// Already loaded with `changes` (for tests).
     #[cfg(test)]
     pub fn loaded(changes: Vec<Change>) -> View {
         View {
@@ -112,7 +99,6 @@ impl View {
         }
     }
 
-    /// A key while it's open; true when it closes.
     pub fn key(&mut self, code: KeyCode) -> bool {
         let (fits, all) = self.shown.get();
         let page = fits.saturating_sub(2).max(1) as i32;
@@ -141,7 +127,6 @@ impl View {
     pub fn draw(&self, c: &mut Canvas) {
         let w = c.width;
         c.rect(0.0, 0.0, w, 480.0, rgba(0x000000, 0.72));
-        // Swallows clicks meant for what's underneath.
         c.hit(0.0, 0.0, w, 480.0, Hit::Overlay);
         let phone = crate::mobile::active();
         let pw = if phone { w } else { (w - 32.0).min(640.0) };
@@ -288,15 +273,11 @@ impl View {
 }
 
 enum Line {
-    /// A change's first line: its date and the start of its title.
     Head(String, String),
-    /// More of a long title.
     Title(String),
-    /// A line of one of its points (whether the point starts here).
     Point(bool, String),
 }
 
-/// The changes as lines that fit `width`.
 fn layout(changes: &[Change], width: f32) -> Vec<Line> {
     let indent = Canvas::text_width(6.0, "0000-00-00") + 14.0;
     let chars =
@@ -323,7 +304,6 @@ fn layout(changes: &[Change], width: f32) -> Vec<Line> {
     out
 }
 
-/// The changes a GitHub API call returns (`compare/...` or `commits?...`), newest first.
 fn commits(path: &str) -> Result<Vec<Change>, String> {
     #[derive(serde::Deserialize)]
     struct Author {
@@ -344,7 +324,6 @@ fn commits(path: &str) -> Result<Vec<Change>, String> {
     }
     let text = crate::update::api_get(path)?;
     let mut items: Vec<Item> = if path.starts_with("compare/") {
-        // Oldest first there.
         let mut c = serde_json::from_str::<Compare>(&text)
             .map_err(|e| format!("changes: {e}"))?
             .commits;
@@ -359,7 +338,6 @@ fn commits(path: &str) -> Result<Vec<Change>, String> {
         .collect())
 }
 
-/// A commit as a change, with explicit notes for Conventional Commits and legacy fallback.
 pub fn parse(message: &str, date: &str) -> Option<Change> {
     let entry = crate::changelog_entry::parse(message)?;
     Some(Change {

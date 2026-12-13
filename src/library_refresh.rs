@@ -1,8 +1,3 @@
-//! The song list kept up to date while the game runs: maps saved in the editor and sets put into
-//! a songs folder by hand join it without a restart. The songs folders are scanned again in the
-//! background; a set folder whose time hasn't changed comes from the scan's cache, so only new
-//! and rewritten sets are read (the editor saves through a rename, which touches its folder).
-
 mod install;
 mod scan;
 
@@ -12,15 +7,11 @@ use scan::{Completion, Reconciliation};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Coming back to the window looks again at most this often.
 const FOCUS_EVERY: Duration = Duration::from_secs(5);
 
 impl State {
-    /// Looks at the songs folders again in the background. `asked`: the player asked for it, and
-    /// is told what came of it.
     pub(crate) fn refresh_library(&mut self, asked: bool) {
         if self.scan.is_running() {
-            // One is running already: what it finds is what this would.
             if asked && !self.scan.request_report() {
                 self.toast(
                     tr!(
@@ -83,10 +74,6 @@ impl State {
         }
     }
 
-    /// The scan's list against the one up: what's new joins the end and what's changed takes its
-    /// place, so the indices handed out stay good. What's gone takes the list being rebuilt, which
-    /// waits for a next launch if anything could be holding on to one. A map the scan doesn't
-    /// cover (one opened by itself) stays while its file is there.
     pub(crate) fn check_library(&mut self, checked: Vec<Entry>, refreshing: Option<bool>) {
         // Nothing where there were maps: the folder can't be reached just now (a drive
         // unplugged), not every map deleted.
@@ -177,13 +164,11 @@ impl State {
         }
     }
 
-    /// Uses `dir` as taiko.rs's own custom maps folder from now on (scanned at the next look).
     pub(crate) fn set_custom_dir(&mut self, dir: PathBuf) {
         library::add_own_root(&dir);
         self.custom_dir = dir;
     }
 
-    /// What a library scan reads: the Songs folders, plus taiko.rs's own custom maps folder.
     pub(crate) fn scan_roots(&self) -> Vec<PathBuf> {
         library::with_custom(
             self.song_dirs.clone(),
@@ -192,7 +177,6 @@ impl State {
         )
     }
 
-    /// The window is in front again: sets may have been put into a songs folder meanwhile.
     pub(crate) fn focus_back(&mut self, now: Instant) {
         if !self.scene.is_select() || self.scan.recently_refreshed(now) {
             return;
@@ -200,8 +184,6 @@ impl State {
         self.refresh_library(false);
     }
 
-    /// Back from the editor: its maps are read again at once (what was saved a moment ago
-    /// included), then the songs folders in the background, which bring in new maps.
     pub(crate) fn left_editor_folder(&mut self, dir: &Path) {
         let (mut changed, mut gone) = (Vec::new(), Vec::new());
         for e in self.library.iter().filter(|e| e.path.parent() == Some(dir)) {
@@ -218,8 +200,6 @@ impl State {
         self.refresh_library(false);
     }
 
-    /// Library maps rewritten in place (index, path, modified, size): their star ratings and
-    /// map info are worked out again.
     pub(crate) fn maps_rewritten(&mut self, changed: Vec<(usize, PathBuf, u64, u64)>) {
         if changed.is_empty() {
             return;
@@ -233,7 +213,6 @@ impl State {
         }
     }
 
-    /// What a look again found, said when it matters: new maps always, the rest when asked.
     fn report_refresh(
         &mut self,
         refreshing: Option<bool>,
@@ -290,7 +269,6 @@ mod tests {
         )
     }
 
-    /// Song select over an empty list, its songs folder a fresh one of its own.
     fn menus(name: &str) -> (State, PathBuf) {
         let songs = std::env::temp_dir()
             .join(format!("taiko-rs-refresh-{name}-{}", std::process::id()))
@@ -299,7 +277,6 @@ mod tests {
         std::fs::create_dir_all(&songs).unwrap();
         let mut s = crate::layout_tests::state();
         s.play_when_scanned = false;
-        // The test state's own list first, then none.
         settle(&mut s);
         s.use_library(Vec::new(), None);
         s.scene = SongSelect::scene();
@@ -357,14 +334,12 @@ mod tests {
         settle(&mut s);
         assert_eq!(titles(&s), ["1 A"]);
         assert_eq!(toast(&s), "song list: 1 new");
-        // Put in by hand while the game was behind another window.
         put(&songs, "2 B", 5);
         s.focus_back(now + Duration::from_secs(1));
         assert!(!s.scan.is_running(), "not looked at again straight away");
         s.focus_back(now + FOCUS_EVERY * 2);
         settle(&mut s);
         assert_eq!(titles(&s), ["1 A", "2 B"], "the new one joins the end");
-        // Only song select looks: a song being played isn't disturbed.
         put(&songs, "3 C", 5);
         s.scene = crate::screens::settings::SettingsScreen::scene();
         s.focus_back(now + FOCUS_EVERY * 4);
@@ -378,7 +353,6 @@ mod tests {
         s.refresh_library(false);
         settle(&mut s);
         assert_eq!(s.library[0].meta.od, 5.0);
-        // Saved a moment before leaving: no wait for the folder watch.
         std::fs::write(&map, osu("1 A", 10)).unwrap();
         s.left_editor_folder(map.parent().unwrap());
         assert_eq!(s.library[0].meta.od, 10.0, "read again at once");
@@ -404,7 +378,6 @@ mod tests {
         settle(&mut s);
         assert_eq!(toast(&s), "song list: 1 gone");
         assert_eq!(titles(&s), ["1 A"]);
-        // The folder unplugged: the list stays as it was.
         let away = songs.with_file_name("Songs away");
         std::fs::rename(&songs, &away).unwrap();
         s.refresh_library(true);
@@ -420,7 +393,6 @@ mod tests {
         let (mut s, songs) = menus("hotkey");
         put(&songs, "1 A", 5);
         assert_eq!(s.cfg.hotkeys.get(Hotkey::RefreshSongs), None);
-        // Neither F5 (a preset key) nor Ctrl+R (restart) looks.
         s.key(KeyCode::F5, false, None, Instant::now(), None);
         s.modifiers_ctrl = true;
         s.key(KeyCode::KeyR, false, None, Instant::now(), None);
@@ -442,8 +414,6 @@ mod tests {
         );
     }
 
-    /// The hotkeys' list in settings: each group's heading over the first hotkey of its place,
-    /// however many hotkeys come before it.
     #[test]
     fn the_hotkey_headings_in_settings_stay_over_their_groups() {
         use crate::keys::{Hotkey, Place};
@@ -496,7 +466,6 @@ mod tests {
         );
         assert_eq!(s.preview.requested(), Some(0));
 
-        // In-place rewrite (e.g. saved in the editor): preview must forget the stale map.
         std::fs::write(&map, osu("1 A edited", 9)).unwrap();
         s.left_editor_folder(map.parent().unwrap());
         assert_eq!(
@@ -506,7 +475,6 @@ mod tests {
         );
         settle(&mut s);
 
-        // Reload preview at index 0, then replace library via use_library: preview must forget it.
         s.preview.update(
             now + Duration::from_secs(1),
             &s.library,

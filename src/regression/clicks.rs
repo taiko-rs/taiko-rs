@@ -1,12 +1,3 @@
-//! What a click does. On each screen, every clickable area is clicked in its middle, each on a
-//! fresh client, and where that leads is kept golden: the scene after the click, a message it
-//! shows, whether it quits, and which texts appeared on or went from the screen.
-//!
-//! These pin down the click routing (`crate::hit::Hit` → `State::click` and friends) so that
-//! reshaping it can't quietly send a button somewhere else. Clicks never start other programs
-//! or reach the internet (`crate::offline`).
-//!
-//! Linux only, like `screens`: other systems name keys, folders and renderers differently.
 #![cfg(target_os = "linux")]
 
 use super::harness::{self, *};
@@ -16,10 +7,8 @@ use super::snapshot::assert_snapshot;
 use crate::*;
 use std::fmt::Write as _;
 
-/// How many appeared/gone texts a line lists before it just counts the rest.
 const LIST: usize = 6;
 
-/// Draws until fades and background work settle; the texts on screen, without positions.
 fn settled_texts(s: &mut State, now: &mut Instant) -> Vec<String> {
     frame(s, *now);
     s.scene_since = *now - Duration::from_secs(5);
@@ -36,7 +25,6 @@ fn settled_texts(s: &mut State, now: &mut Instant) -> Vec<String> {
     texts
 }
 
-/// `a` minus `b`, as multisets of sorted texts.
 fn minus(a: &[String], b: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let (mut i, mut j) = (0, 0);
@@ -66,7 +54,6 @@ fn list(sign: char, texts: &[String]) -> String {
     out
 }
 
-/// A client on song select with `songs`, with `open` applied and drawn.
 fn on_screen(songs: &Songs, open: fn(&mut State, &mut Instant), now: &mut Instant) -> State {
     let mut s = state_with(harness::config(), songs.entries());
     ready(&mut s, now);
@@ -76,7 +63,6 @@ fn on_screen(songs: &Songs, open: fn(&mut State, &mut Instant), now: &mut Instan
     s
 }
 
-/// Presses and lets go of the left button at virtual `(x, y)`.
 fn click_at(s: &mut State, now: &mut Instant, x: f32, y: f32) {
     let k = s.window_h / render::VIRTUAL_HEIGHT;
     s.mouse_moved(f64::from(x * k), f64::from(y * k));
@@ -86,15 +72,12 @@ fn click_at(s: &mut State, now: &mut Instant, x: f32, y: f32) {
     s.mouse_button(false, None);
 }
 
-/// Clicks every clickable area of the screen `open` leads to and describes what each did.
 fn clicks(tag: &str, open: fn(&mut State, &mut Instant)) -> String {
     let songs = Songs::new(&format!("clicks-{tag}"), &[maps::basics()]);
     let mut now = Instant::now();
     let mut s = on_screen(&songs, open, &mut now);
     let before_texts = settled_texts(&mut s, &mut now);
     let before_scene = scene_name(&s);
-    // Each area once, by what a click in its middle actually reaches (a box under another one
-    // gives way to the one on top).
     let mut targets: Vec<(String, f32, f32)> = Vec::new();
     for h in s.hits.clone() {
         let [x, y, w, ht] = h.rect;
@@ -119,8 +102,6 @@ fn clicks(tag: &str, open: fn(&mut State, &mut Instant)) -> String {
         let quit = s.quit || s.quit_asked;
         s.toast = None;
         let mut after = settled_texts(&mut s, &mut now);
-        // Background work (a folder dialog that tests refuse) can answer with a toast only while
-        // the screen settles, on a slow runner: it's the same toast, not a text the click showed.
         if toast.is_none()
             && let Some(late) = s.toast.as_ref().map(|t| t.text.trim().to_string())
         {
@@ -209,7 +190,6 @@ fn clicks_in_the_playfield_editor() {
 
 #[test]
 fn clicks_in_the_guide() {
-    // Opened again by a player who has seen it: the first page doesn't hold them for a while.
     assert_snapshot(
         "clicks-guide",
         &clicks("guide", |s, _| {

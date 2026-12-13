@@ -1,5 +1,3 @@
-//! Gamepads and drum controllers: their buttons play the drum keys they're bound to, and are
-//! bound like those keys, in Settings and in the guide.
 use super::harness;
 use crate::pad::PadButton;
 use crate::settings::Item;
@@ -74,12 +72,10 @@ fn a_pad_button_pressed_while_binding_a_drum_becomes_its_button() {
     assert_eq!(s.cfg.pad_keys[2], Some(DRUM_BUTTON));
     assert_eq!(s.cfg.keys, keys, "the keyboard keys stay");
     assert_eq!(s.settings_ui.binding, None, "bound: not waiting any more");
-    // A button another drum has swaps with it, as keys do.
     bind_from_settings(&mut s, 0, now);
     s.pad_button(DRUM_BUTTON, true, now, None);
     assert_eq!(s.cfg.pad_keys[0], Some(DRUM_BUTTON));
     assert_eq!(s.cfg.pad_keys[2], pad::DEFAULT_KEYS[0]);
-    // Its release, and a press with nothing being bound, bind nothing.
     s.pad_button(DRUM_BUTTON, false, now, None);
     s.pad_button(L2, true, now, None);
     assert_eq!(s.cfg.pad_keys[0], Some(DRUM_BUTTON));

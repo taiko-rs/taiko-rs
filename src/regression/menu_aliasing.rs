@@ -44,7 +44,6 @@ fn menu_icons_share_whole_pixel_edges_without_rounding_text() {
     }
 }
 
-/// The left-to-right extent of everything drawn, in screen pixels.
 fn width(c: &Canvas, scale: f32) -> f32 {
     let (left, right) = c.shapes.iter().fold((f32::MAX, f32::MIN), |(l, r), shape| {
         (

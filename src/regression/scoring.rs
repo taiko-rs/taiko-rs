@@ -1,5 +1,3 @@
-//! Star rating, pp, letters, levels and the weighted pp total: the numbers players compare.
-
 use super::gameplay::{play, summary};
 use super::maps::{self, Player};
 use super::snapshot::{assert_snapshot, num};
@@ -8,10 +6,7 @@ use crate::{online, pp, stars};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-/// Writes `chart` into a folder of its own (stars and pp read map files).
 pub fn chart_file(chart: &maps::Chart) -> PathBuf {
-    // A folder per call: tests running side by side write the same chart, and one rewriting
-    // (truncating) the file while another reads it gave that one an empty map.
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
         "taiko-rs-regression-{}-{}-{}",
@@ -27,7 +22,6 @@ pub fn chart_file(chart: &maps::Chart) -> PathBuf {
 
 #[test]
 fn a_chart_written_again_leaves_the_earlier_file_alone() {
-    // Two tests reading the same chart at once each keep their own whole file.
     let chart = maps::rolls_and_swells();
     let first = chart_file(&chart);
     let second = chart_file(&chart);
@@ -92,15 +86,10 @@ fn pp_for_plays() {
             (Player::Skips(6), "HD"),
             (Player::Perfect, "WV,PY"),
             (Player::Perfect, "AT"),
-            // A mod being reworked: no pp.
             (Player::Perfect, "TC"),
-            // A mod taken out of the game counts x1; AC is in a capped group.
             (Player::Perfect, "BO,AC"),
-            // Hidden twice over: memory (HDFL), the game's own AC adds nothing.
             (Player::Perfect, "SU,FL,AC"),
-            // SV mods go into osu!'s formula as note speeds.
             (Player::Perfect, "SL,HR"),
-            // Maze: its lane as a note speed, and a tenth of what note speeds add.
             (Player::Perfect, "MZ,SL"),
         ] {
             let mods = Mods::parse(mods);
@@ -216,7 +205,6 @@ fn letters_levels_and_totals() {
 
 #[test]
 fn the_results_of_a_saved_replay_are_worked_out_again_the_same() {
-    // What the results screen does with a replay file: the same numbers as the play itself.
     let chart = maps::rolls_and_swells();
     let path = chart_file(&chart);
     let map = chart.beatmap();

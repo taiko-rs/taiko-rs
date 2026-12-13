@@ -1,8 +1,3 @@
-//! Song select's list logic (`ui::Select`), without drawing it: how a library is sorted and
-//! grouped into songs and headings, what each search finds, which maps converts and the
-//! keyboard reach, and what "recently played" and "date added" put first. The screen goldens
-//! only show the first rows of one library; this keeps the whole list for a varied one.
-
 use super::snapshot::assert_snapshot;
 use crate::beatmap::Meta;
 use crate::library::Entry;
@@ -10,10 +5,6 @@ use crate::ui::{Select, SortMode};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-/// The made-up library, a difficulty per row: its set's folder, artist, title, mapper, version,
-/// mode (1 taiko, 0 a convert), OD, HP, file size (orders a set's difficulties) and date added.
-/// Five sets: two artists starting alike, a convert-only set, a set mixing taiko and a convert,
-/// odd capitals and a non-Latin title.
 type Row = (
     &'static str,
     &'static str,
@@ -137,8 +128,6 @@ const MAPS: [Row; 9] = [
     ),
 ];
 
-/// `MAPS` as library entries, in the order the library scan hands them over (artist, title,
-/// folder, then file size), which the list relies on.
 fn library() -> Vec<Entry> {
     let mut maps: Vec<Entry> = MAPS
         .iter()
@@ -172,7 +161,6 @@ fn library() -> Vec<Entry> {
     maps
 }
 
-/// The library's difficulty named `version`.
 fn by_version(library: &[Entry], version: &str) -> usize {
     library
         .iter()
@@ -180,8 +168,6 @@ fn by_version(library: &[Entry], version: &str) -> usize {
         .unwrap()
 }
 
-/// A fresh list over `library` with nothing liked or played (whatever this machine's data
-/// folder holds).
 fn select(library: &[Entry]) -> Select {
     let mut s = Select::new(library);
     s.favourites.clear();
@@ -195,7 +181,6 @@ fn name(library: &[Entry], i: usize) -> String {
     format!("{} - {} [{}]", m.artist, m.title, m.version)
 }
 
-/// The list as headings, songs and their difficulties, in order.
 fn list(out: &mut String, s: &Select, library: &[Entry]) {
     let songs = s.songs();
     let mut at = 0;
@@ -228,7 +213,6 @@ fn song_select_sorts_groups_and_searches() {
     let _ = writeln!(out, "with converts:");
     list(&mut out, &s, &lib);
 
-    // Sorts that need no background analysis.
     for sort in [
         SortMode::Artist,
         SortMode::Title,
@@ -245,7 +229,6 @@ fn song_select_sorts_groups_and_searches() {
     list(&mut out, &s, &lib);
     s.set_headings(true, &lib);
 
-    // Recently played first.
     s.played
         .insert(lib[by_version(&lib, "Muzukashii")].path.clone(), 2_000);
     s.played

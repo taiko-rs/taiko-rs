@@ -1,6 +1,3 @@
-//! The taiko.rs logo: a glitched don note with "rs" on it, as pixel art (`assets/icon-*.png`).
-//! The window and taskbar use it as their icon, the top bar draws it pixel by pixel.
-
 use std::sync::OnceLock;
 
 use crate::hit::Canvas;
@@ -17,7 +14,6 @@ pub fn window_icon() -> Option<winit::window::Icon> {
 
 type PixelRun = (u32, u32, u32, [f32; 4]);
 
-/// The 32 px logo as horizontal runs of one colour: (x, y, length, colour).
 fn runs() -> &'static [PixelRun] {
     static RUNS: OnceLock<Vec<PixelRun>> = OnceLock::new();
     RUNS.get_or_init(|| {
@@ -78,7 +74,6 @@ pub fn draw_each(
     }
 }
 
-/// Draws the logo `size` units square with its top left at (`x`, `y`).
 pub fn draw(c: &mut Canvas, x: f32, y: f32, size: f32) {
     let px = size / 32.0;
     for &(rx, ry, len, col) in runs() {

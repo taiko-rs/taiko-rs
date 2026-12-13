@@ -1,26 +1,14 @@
-//! Watches one map folder for `.osu` and `.tko` files that appear, change or go, so a file dropped
-//! into the folder of the map being edited joins the library without a restart.
-//!
-//! It polls the folder listing (a set folder is flat and small) instead of using file system
-//! events, which behave differently on every platform. A file is reported once its size and
-//! modified time held still for two polls in a row: one still being copied in isn't read half
-//! done.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// How often the folder is looked at.
 const EVERY: Duration = Duration::from_millis(1000);
 
-/// Size and modified time (ns since 1970) of a file.
 type Sig = (u64, u64);
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Changes {
-    /// Map files that are new or were rewritten, and have settled.
     pub changed: Vec<PathBuf>,
-    /// Map files that are no longer there.
     pub gone: Vec<PathBuf>,
 }
 
@@ -32,15 +20,12 @@ impl Changes {
 
 pub struct Watch {
     folder: PathBuf,
-    /// What was last reported (or there at the start).
     known: HashMap<PathBuf, Sig>,
-    /// What changed at the last look, waiting to hold still.
     waiting: HashMap<PathBuf, Sig>,
     next: Instant,
 }
 
 impl Watch {
-    /// Starts watching `folder`; the maps in it now are the ones already known.
     pub fn new(folder: &Path, now: Instant) -> Watch {
         Watch {
             folder: folder.to_path_buf(),
@@ -94,7 +79,6 @@ impl Watch {
     }
 }
 
-/// The map files directly in `folder` with their size and modified time.
 fn listing(folder: &Path) -> HashMap<PathBuf, Sig> {
     let Ok(rd) = std::fs::read_dir(folder) else {
         return HashMap::new();
@@ -144,7 +128,6 @@ mod tests {
         let file = dir.join("b [Inner].tko");
         std::fs::write(&file, "one").unwrap();
         assert!(w.look().is_empty(), "seen once: maybe still being copied");
-        // Still growing: starts over.
         std::fs::write(&file, "one two").unwrap();
         assert!(w.look().is_empty());
         let got = w.look();

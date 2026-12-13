@@ -1,6 +1,3 @@
-//! The song preview's box on a `.tko` map: as tall as the lane on a plain map or a gimmick that
-//! stays on it, taller by as much as the map moves the playfield or puts its pictures off it.
-
 use crate::preview::{lane_reach, tko_reach};
 use crate::tko::gimmick::{FieldProp, Gimmick};
 use crate::tko::track::{Ease, Key};

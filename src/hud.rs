@@ -1,12 +1,3 @@
-//! The interface during play and what its toggle (Shift+Tab by default) hides: the player picks
-//! which parts go: everything but GREAT / OK / MISS (like osu!, which keeps judgements on with
-//! the HUD hidden) unless they choose otherwise.
-//!
-//! Also where the parts go: a `Layout` holds a `Place` for each part the player moved in the
-//! interface editor. A place hangs each axis on a `Target`, so a part attached to the playfield,
-//! its lane, the drum or the hit point follows them (and scales with them) as the playfield is
-//! moved and resized.
-
 use crate::game::{HIT_X, LANE_H, LANE_Y, NOTE_R, PANEL_W};
 use crate::layout::{Area, Guide};
 use crate::render::VIRTUAL_HEIGHT;
@@ -24,13 +15,9 @@ pub enum Part {
     OffsetHint,
     Judgements,
     HitAnimation,
-    /// A multiplayer match's scoreboard.
     Scoreboard,
-    /// The friends watching a solo play.
     Spectators,
-    /// The unstable rate so far.
     Ur,
-    /// How many 300s, 100s and misses so far.
     Counts,
 }
 
@@ -53,7 +40,6 @@ impl Part {
         Part::Counts,
     ];
 
-    /// The parts the interface editor places: all but the hit animation, which isn't anywhere.
     pub const PLACED: [Part; 14] = [
         Part::Score,
         Part::Accuracy,
@@ -71,7 +57,6 @@ impl Part {
         Part::Spectators,
     ];
 
-    /// For the settings list.
     pub fn label(self) -> &'static str {
         match self {
             Part::Score => tr!("Score", "スコア", "Счёт"),
@@ -108,7 +93,6 @@ impl Part {
         }
     }
 
-    /// Whether it has text to colour.
     pub fn has_text(self) -> bool {
         matches!(
             self,
@@ -124,7 +108,6 @@ impl Part {
         )
     }
 
-    /// For the config.
     fn key(self) -> &'static str {
         match self {
             Part::Score => "score",
@@ -150,8 +133,6 @@ impl Part {
     }
 }
 
-/// A set of interface parts.
-/// The parts a saved config's line may be older than.
 const NEWER: [Part; 5] = [
     Part::Pp,
     Part::Scoreboard,
@@ -177,7 +158,6 @@ impl Parts {
         self.0 ^= p.bit();
     }
 
-    /// The parts of both sets.
     pub fn with(self, other: Parts) -> Parts {
         Parts(self.0 | other.0)
     }
@@ -242,7 +222,6 @@ impl Parts {
     }
 }
 
-/// What one axis of a part is attached to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Screen,
@@ -260,9 +239,6 @@ impl Target {
         Target::Drum,
         Target::HitPoint,
     ];
-    /// The order snapping prefers them in when lines coincide, as the lane's sides do the
-    /// playfield's and the screen's: the lane first, the one that mods move too, so that a part
-    /// placed on a full screen still follows it when it's bent or made smaller.
     const SNAP_ORDER: [Target; 5] = [
         Target::Lane,
         Target::Drum,
@@ -291,7 +267,6 @@ impl Target {
         }
     }
 
-    /// One of what mods move about with the lane.
     fn on_the_lane(self) -> bool {
         matches!(self, Target::Lane | Target::Drum | Target::HitPoint)
     }
@@ -302,8 +277,6 @@ impl Target {
     }
 }
 
-/// One axis of a place: the part's `pivot` (a fraction of its size) sits `off` units from the
-/// point `at` (a fraction) of the target.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Axis {
     pub target: Target,
@@ -312,7 +285,6 @@ pub struct Axis {
     pub off: f32,
 }
 
-/// Against the screen's edge at `at`: the part's own edge there, `off` from it.
 pub const fn on_screen(at: f32, off: f32) -> Axis {
     Axis {
         target: Target::Screen,
@@ -339,7 +311,6 @@ pub struct Place {
     pub scale: f32,
 }
 
-/// How close to the lane (units) a dragged part has to be to go on it.
 const NEAR_LANE: f32 = 40.0;
 
 pub const MIN_SCALE: f32 = 0.25;
@@ -350,7 +321,6 @@ impl Place {
         Place { x, y, scale: 1.0 }
     }
 
-    /// On anything but the screen: it grows and shrinks with the playfield.
     pub fn follows_playfield(&self) -> bool {
         self.x.target != Target::Screen || self.y.target != Target::Screen
     }
@@ -386,8 +356,6 @@ pub struct Placed {
     pub k: f32,
 }
 
-/// Where mods have taken the lane, the drum and the hit point this frame: x, y, width, height in
-/// the playfield's own units.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct FieldBoxes {
     pub lane: [f32; 4],
@@ -395,7 +363,6 @@ pub struct FieldBoxes {
     pub hit: [f32; 4],
 }
 
-/// Where the targets are on a screen `w` wide with the playfield at `area` (x, y, width, height).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Frames {
     rects: [[f32; 4]; 5],
@@ -428,7 +395,6 @@ impl Frames {
         }
     }
 
-    /// With the lane, drum and hit point where mods put them, in the playfield `area`.
     pub fn with_field(mut self, area: Area, boxes: Option<FieldBoxes>) -> Frames {
         let Some(b) = boxes else { return self };
         let (ox, oy) = (area.x * self.w, area.y * VIRTUAL_HEIGHT);
@@ -444,7 +410,6 @@ impl Frames {
         self.rects[Target::ALL.iter().position(|&a| a == t).unwrap_or(0)]
     }
 
-    /// What `place`'s units come to on the screen.
     pub fn follow(&self, place: &Place) -> f32 {
         if place.follows_playfield() {
             self.k
@@ -477,8 +442,6 @@ impl Frames {
         }
     }
 
-    /// A place with these axes (their `off`s left to work out) that puts a box, `k` to the unit,
-    /// at `x`, `y` on the screen.
     fn placing(&self, x: Axis, y: Axis, b: Placed) -> Place {
         let mut p = Place::new(x, y);
         let f = self.follow(&p);
@@ -492,11 +455,6 @@ impl Frames {
         p
     }
 
-    /// `place`, whose box is `b`, dragged to `x`, `y`. With `snap`, each axis of the box catches
-    /// on a target's edges and centre within `tol` units, and is attached there; or on a line of
-    /// `snap`'s own (the other parts'). Close to the lane, a part goes on it, whatever it caught
-    /// on or if nothing, so that it goes where the lane does under mods. Away from it, nothing of
-    /// the lane catches it and it lets go of the lane. Without `snap` it stays attached as it was.
     pub fn dragged(
         &self,
         place: &Place,
@@ -542,14 +500,12 @@ impl Frames {
         (self.placing(ax, ay, to), guides)
     }
 
-    /// Whether `b` is over the lane, or this close above or under it.
     fn near_lane(&self, b: Placed) -> bool {
         let r = self.rect(Target::Lane);
         let reach = NEAR_LANE * self.k;
         b.y < r[1] + r[3] + reach && b.y + b.h > r[1] - reach
     }
 
-    /// Attached along the lane: by its left end, middle or right end, whichever `b` is nearest.
     fn along_lane(&self, b: Placed) -> Axis {
         let r = self.rect(Target::Lane);
         let middle = b.x + b.w / 2.0;
@@ -560,7 +516,6 @@ impl Frames {
         axis(Target::Lane, at, at, 0.0)
     }
 
-    /// Attached across the lane: over it from above its middle, else under it.
     fn off_lane(&self, b: Placed) -> Axis {
         let r = self.rect(Target::Lane);
         if b.y + b.h / 2.0 < r[1] + r[3] / 2.0 {
@@ -570,8 +525,6 @@ impl Frames {
         }
     }
 
-    /// The nearest line a box from `lo`, `len` long, catches on along one axis (`start`: 0 for
-    /// x, 1 for y): the line, and the axis that attaches to it if it's a target's.
     fn catch(
         &self,
         lo: f32,
@@ -610,8 +563,6 @@ impl Frames {
         best.map(|(_, line, on)| (line, on))
     }
 
-    /// `place` (box `b`) with one axis attached to `target` instead, where it is on the screen:
-    /// at the target's nearest edge or centre.
     pub fn attached(&self, place: &Place, b: Placed, horizontal: bool, target: Target) -> Place {
         let (start, lo, len, old) = if horizontal {
             (0, b.x, b.w, place.x)
@@ -632,7 +583,6 @@ impl Frames {
     }
 }
 
-/// `a`, or if it's on the lane the screen instead, by the side `at` (a fraction of it) is on.
 fn off_the_lane(a: Axis, at: f32) -> Axis {
     if a.target.on_the_lane() {
         on_screen((at * 2.0).round().clamp(0.0, 2.0) / 2.0, 0.0)
@@ -641,7 +591,6 @@ fn off_the_lane(a: Axis, at: f32) -> Axis {
     }
 }
 
-/// Of a box from `lo`, `len` long: which of its edges or centre lies on `line`.
 fn snap_pivot(line: f32, lo: f32, len: f32) -> f32 {
     [0.0, 0.5, 1.0]
         .into_iter()
@@ -653,15 +602,12 @@ fn snap_pivot(line: f32, lo: f32, len: f32) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// What a dragged part catches on, beside the targets.
 pub struct Snapping {
     pub tol: f32,
     pub xs: Vec<f32>,
     pub ys: Vec<f32>,
 }
 
-/// What the hit counter shows: which counts, and whether each has its title. Without titles, the
-/// counts' colours say which is which.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Counter {
     pub great: bool,
@@ -707,8 +653,6 @@ impl Counter {
     }
 }
 
-/// Where everything goes: a place for each part the player moved (the rest are where the game
-/// puts them), and the parts switched off.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Layout {
     places: [Option<Place>; Part::ALL.len()],
@@ -741,7 +685,6 @@ impl Layout {
         self.places[Layout::index(p)] = place;
     }
 
-    /// The colour the player picked for a part's text.
     pub fn colour(&self, p: Part) -> Option<u32> {
         self.colours[Layout::index(p)]
     }
@@ -771,7 +714,6 @@ impl Layout {
         out
     }
 
-    /// `format`'s text; what's not understood in it is left where the game puts it.
     pub fn parse(s: &str) -> Option<Layout> {
         let mut out = Layout::default();
         let mut sections = s.trim().split('|');
@@ -797,7 +739,6 @@ impl Layout {
     }
 }
 
-/// A saved layout's config line: `name: layout`.
 pub fn format_preset(name: &str, layout: &Layout) -> String {
     format!("{name}: {}", layout.format())
 }
@@ -808,12 +749,10 @@ pub fn parse_preset(s: &str) -> Option<(String, Layout)> {
     (!name.is_empty()).then(|| Layout::parse(layout).map(|l| (name.to_string(), l)))?
 }
 
-/// Makes a name fit for that line.
 pub fn clean_name(name: &str) -> String {
     name.replace([':', '#', '\n', '\r'], " ").trim().to_string()
 }
 
-/// The layouts that come with the game.
 pub fn builtin_presets() -> Vec<(&'static str, Layout)> {
     let default = Layout::default();
 
@@ -894,7 +833,6 @@ mod tests {
             Parts::parse_saved(&Parts::DEFAULT_HIDES.format()),
             Parts::DEFAULT_HIDES
         );
-        // The old default, which leaves the judgements out, takes in the newer parts too.
         let default = "score,accuracy,pp,combo,progress,health,mods,hit_error,offset_hint,hit_animation,scoreboard";
         assert_eq!(Parts::parse_saved(default), Parts::DEFAULT_HIDES);
     }
@@ -982,7 +920,6 @@ mod tests {
             xs: Vec::new(),
             ys: Vec::new(),
         };
-        // Just under the lane, and centred.
         let lane_bottom = LANE_Y + LANE_H / 2.0;
         let (moved, guides) = f.dragged(&p, b, (352.0, lane_bottom + 3.0), Some(&snap));
         assert_eq!(moved.y.target, Target::Lane);
@@ -992,7 +929,6 @@ mod tests {
         near(moved.x.off, 0.0);
         near(moved.y.off, 0.0);
         assert_eq!(guides.len(), 2);
-        // So a smaller playfield takes it along, centred under the smaller lane.
         let small = Frames::new(800.0, SMALL);
         let there = small.resolve(&moved, size, true);
         near(there.x + there.w / 2.0, 400.0);
@@ -1040,14 +976,12 @@ mod tests {
             ys: Vec::new(),
         };
         let to = (340.0, 400.0);
-        // Left where it was attached, off the lane...
         let p = Place::new(on_screen(0.0, 100.0), on_screen(0.0, 100.0));
         let (moved, _) = f.dragged(&p, f.resolve(&p, size, true), to, Some(&snap));
         assert_eq!(
             (moved.x.target, moved.y.target),
             (Target::Screen, Target::Screen)
         );
-        // ...and let go by the lane, staying where it's dropped and at its size.
         let on = Place::new(
             axis(Target::Lane, 0.5, 0.5, 0.0),
             axis(Target::Lane, 1.0, 0.0, 0.0),
@@ -1059,11 +993,9 @@ mod tests {
         near(there.x, to.0);
         near(there.y, to.1);
         near(there.w, b.w);
-        // Nothing of the lane catches it there, its ends in line with the screen's or not.
         let edge = (0.0, 400.0);
         let (moved, _) = f.dragged(&p, f.resolve(&p, size, true), edge, Some(&snap));
         assert_eq!(moved.x.target, Target::Playfield);
-        // Holding Shift leaves it attached as it was.
         let (moved, _) = f.dragged(&on, b, to, None);
         assert_eq!(
             (moved.x.target, moved.y.target),

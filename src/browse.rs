@@ -1,6 +1,3 @@
-//! Download tab: search the osu! mirrors for taiko sets, or the taiko.rs website for its custom
-//! ones, and download them into the Songs folder.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -12,37 +9,22 @@ use crate::hit::{Canvas, Hit};
 use crate::library::Entry;
 use crate::render::{accent, approach, rgba};
 
-/// Search this long after the last keystroke.
 const TYPE_DELAY: Duration = Duration::from_millis(450);
-/// Fetch the selected set's preview once the selection rests this long.
 const PREVIEW_DELAY: Duration = Duration::from_millis(250);
-/// A result card's height, with the gap under it.
 const ROW: f32 = 50.0;
-/// Where the result list starts, under the search box and the filter row.
 const LIST_TOP: f32 = 110.0;
-/// Where it ends at the most (the hints go under it).
 const LIST_BOTTOM: f32 = 436.0;
-/// Covers fetched at once.
 const COVER_FETCHES: usize = 4;
-/// Downloads the panel under the list shows at once.
 const PANEL_ROWS: usize = 3;
-/// How long a newly downloaded card holds its green "installed" state before sliding away.
 const EXIT_HOLD_MS: f32 = 420.0;
-/// How long the card slides right and fades out.
 const EXIT_SLIDE_MS: f32 = 260.0;
 const EXIT_SLIDE_END_MS: f32 = EXIT_HOLD_MS + EXIT_SLIDE_MS;
-/// How long the vacated slot smoothly collapses after the card has faded out.
 const EXIT_COLLAPSE_MS: f32 = 220.0;
-/// Cooldown after scrolling or clicking before vacated slots collapse, so rapid downloads never
-/// shift cards under the pointer.
 const COLLAPSE_SETTLE_MS: f32 = 550.0;
 
-/// Exit animation state for a map that finished downloading while `hide_installed` is on.
 #[derive(Clone, Copy, Debug, Default)]
 struct ExitAnim {
-    /// Elapsed ms through the hold and slide-out phases (`0..=EXIT_SLIDE_END_MS`).
     slide_ms: f32,
-    /// Elapsed ms through the vertical collapse phase (`0..=EXIT_COLLAPSE_MS`).
     collapse_ms: f32,
 }
 
@@ -97,7 +79,6 @@ fn set_key(set: &SetInfo) -> (u32, bool) {
     (set.id, set.custom.is_some())
 }
 
-/// The filter row's drop-down lists.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Menu {
     Status,
@@ -106,7 +87,6 @@ pub enum Menu {
     Language,
 }
 
-/// A result's cover in `download::covers_dir`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Cover {
     Fetching,
@@ -114,20 +94,13 @@ enum Cover {
     Missing,
 }
 
-/// (custom set, set id, beatmap id) of a previewed difficulty: a custom set's numbers are the
-/// website's, and its difficulties are numbered by their place in it.
 type DiffKey = (bool, u32, u32);
 
-/// A fetched preview: its difficulties (one from osu!, the whole set from the website), with
-/// the star rating worked out here for those the website doesn't rate.
 type Fetched = Result<Vec<(DiffKey, Entry, Option<f32>)>, String>;
 
-/// Where the tab looks for maps.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Source {
-    /// osu!'s maps, from the mirrors.
     Osu,
-    /// The taiko.rs website's custom maps.
     Ours,
 }
 
@@ -147,7 +120,6 @@ type SearchPage = Result<(Vec<SetInfo>, bool), String>;
 pub struct Browse {
     pub query: String,
     pub category: Category,
-    /// The category the other source had, for switching back to it.
     other_category: Category,
     pub sort: SortKey,
     pub desc: bool,
@@ -157,59 +129,36 @@ pub struct Browse {
     pub cursor: usize,
     scroll: f32,
     pub status: String,
-    /// The search on its way and the page (from 0) it fetches: 0 replaces the results, later
-    /// pages add to them.
     search: Option<(usize, Receiver<SearchPage>)>,
-    /// The last page shown, and whether the mirrors may have more.
     page: usize,
     more: bool,
     edited: Option<Instant>,
-    /// The set a `taiko-rs://` map link opened, while the list shows just it.
     opened: Option<SetInfo>,
-    /// The query the shown results are for (None: nothing searched yet).
     searched: Option<String>,
-    /// Previewable difficulties fetched so far (entries for the song select preview) and their keys.
     pub remote: Vec<Entry>,
     remote_keys: Vec<DiffKey>,
-    /// The remote entry being previewed.
     pub shown: Option<usize>,
-    /// Chosen difficulty per set (default: the hardest).
     diff_choice: HashMap<(bool, u32), usize>,
     wanted: Option<(DiffKey, Instant)>,
     fetching: Option<(DiffKey, Receiver<Fetched>)>,
     failed: HashSet<DiffKey>,
-    /// Star ratings of custom difficulties, worked out from their previews (the website has none).
     rated: HashMap<DiffKey, f32>,
-    /// The drop-down list that is open.
     pub menu: Option<Menu>,
-    /// Where the list scrolls to: kept on the selection unless the wheel moved it (`follow`).
     scroll_target: f32,
     follow: bool,
-    /// The list was scrolled near its end last frame (more results get fetched then).
     near_end: bool,
-    /// Covers by `download::cover_name`, and the fetches coming back.
     covers: HashMap<String, Cover>,
     cover_tx: Sender<(String, bool)>,
     cover_rx: Receiver<(String, bool)>,
-    /// Downloads that failed (the set and why), for the panel's Retry.
     pub failed_jobs: Vec<(SetInfo, String)>,
-    /// The osu! sets loved on the taiko.rs server (None: it hasn't said yet).
     loved_here: Option<HashSet<u32>>,
-    /// The loved list as it loads: the sets so far, and how many are done of how many.
     loved_progress: Option<Receiver<(Vec<SetInfo>, usize, usize)>>,
-    /// How many loved sets are done of how many, while they load.
     loved_count: Option<(usize, usize)>,
-    /// The osu! sets with a map marked EPIC on the taiko.rs server, and the custom sets marked.
     epic_sets: HashSet<u32>,
     epic_custom: HashSet<u32>,
-    /// Leave out the sets already installed (`Config::download_hide_installed`).
     pub hide_installed: bool,
-    /// The results looked at for that so far, by (set id, custom): sets already installed when
-    /// first seen are removed immediately; sets installed later animate out if visible.
     checked: HashSet<(u32, bool)>,
-    /// Visible results currently animating out after finishing a download.
     exiting: HashMap<(u32, bool), ExitAnim>,
-    /// Remaining ms to wait before collapsing faded-out slots after recent scrolling or clicks.
     collapse_hold_ms: f32,
 }
 
@@ -263,7 +212,6 @@ impl Default for Browse {
     }
 }
 
-/// What a result card shows on its right.
 pub enum RowState {
     Installed,
     Downloading(Option<f32>),
@@ -271,7 +219,6 @@ pub enum RowState {
 }
 
 impl Browse {
-    /// Whether a search, a previewed difficulty, a cover or the loved list is on its way.
     #[cfg(test)]
     pub fn is_busy(&self) -> bool {
         self.search.is_some()
@@ -280,7 +227,6 @@ impl Browse {
             || self.covers.values().any(|c| matches!(c, Cover::Fetching))
     }
 
-    /// Starts a search for the current query, category and order now.
     pub fn search_now(&mut self) {
         let query = self.query.trim().to_string();
         self.searched = Some(query.clone());
@@ -319,9 +265,7 @@ impl Browse {
         self.loved_progress = (category == Category::LovedHere).then_some(progress_rx);
         self.loved_count = None;
         std::thread::spawn(move || {
-            // The website and the loved list come all at once.
             let found = match (category, loved) {
-                // The osu! sets from the mirrors as the loved ones come, then the custom sets.
                 (Category::Epic, _) => {
                     epic_sets(&epic, &epic_custom, &query, sort, desc).map(|sets| (sets, false))
                 }
@@ -346,7 +290,6 @@ impl Browse {
         self.search = Some((page, rx));
     }
 
-    /// Fetches the next page of results, if there is one and nothing is on its way.
     pub fn load_more(&mut self) {
         if self.more
             && self.search.is_none()
@@ -357,7 +300,6 @@ impl Browse {
         }
     }
 
-    /// Fetches the next page of results once the selection gets near the end of the list.
     fn load_more_near_end(&mut self) {
         if self.more
             && self.search.is_none()
@@ -377,7 +319,6 @@ impl Browse {
         }
     }
 
-    /// The categories of the current source.
     pub fn categories(&self) -> &'static [Category] {
         match self.source() {
             Source::Osu => &Category::ALL,
@@ -385,8 +326,6 @@ impl Browse {
         }
     }
 
-    /// The orders the current category can list in (the loved sets are osu!'s, with all of
-    /// osu!'s details).
     pub fn sorts(&self) -> &'static [SortKey] {
         if self.category.is_custom() {
             &SortKey::OURS
@@ -395,8 +334,6 @@ impl Browse {
         }
     }
 
-    /// Takes the sets the taiko.rs server says are loved there, and shows them if the loved
-    /// list is open (it may have been waiting for them).
     pub fn set_loved_here(&mut self, sets: impl IntoIterator<Item = u32>) {
         let sets: HashSet<u32> = sets.into_iter().collect();
         if self.loved_here.as_ref() == Some(&sets) {
@@ -408,7 +345,6 @@ impl Browse {
         }
     }
 
-    /// Takes the maps the taiko.rs server marks EPIC: a set with any of them shows the mark.
     pub fn set_epic(&mut self, epic: &crate::ui::ServerEpic) {
         let sets: HashSet<u32> = epic.sets.keys().copied().collect();
         if sets == self.epic_sets && epic.custom == self.epic_custom {
@@ -421,7 +357,6 @@ impl Browse {
         }
     }
 
-    /// Whether `set` (or a difficulty of it) is marked EPIC on the taiko.rs server.
     pub fn is_epic(&self, set: &SetInfo) -> bool {
         match set.custom {
             Some(_) => self.epic_custom.contains(&set.id),
@@ -429,10 +364,6 @@ impl Browse {
         }
     }
 
-    /// Whether `set` is an osu! set loved on the taiko.rs server.
-    /// A set's status pill at (`x`, `y`), or the EPIC one in its place when an admin marked a map
-    /// of it EPIC: EPIC is a status of its own, as on the website and in the map feed. Returns its
-    /// width.
     pub(crate) fn status_pill(&self, c: &mut Canvas, set: &SetInfo, x: f32, y: f32) -> f32 {
         if self.is_epic(set) {
             return epic_pill(c, x, y);
@@ -449,7 +380,6 @@ impl Browse {
                 .is_some_and(|l| l.contains(&set.id))
     }
 
-    /// Shows `sets` instead, with the same set selected if it's still there.
     fn replace_keeping_selection(&mut self, sets: Vec<SetInfo>) {
         let selected = self
             .results
@@ -467,8 +397,6 @@ impl Browse {
             .unwrap_or(0);
     }
 
-    /// Drops the results of another list, so they don't stand in for this one while it loads
-    /// (or if it fails).
     fn forget_results(&mut self) {
         self.checked.clear();
         self.exiting.clear();
@@ -479,7 +407,6 @@ impl Browse {
         (self.scroll_target, self.follow) = (0.0, true);
     }
 
-    /// Keeps the order to one the current category has.
     fn fit_sort(&mut self) {
         if !self.sorts().contains(&self.sort) {
             self.sort = SortKey::Relevance;
@@ -487,7 +414,6 @@ impl Browse {
         }
     }
 
-    /// Switches to the osu! mirrors or the taiko.rs website, in the category it had last.
     pub fn set_source(&mut self, source: Source) {
         self.opened = None;
         if source == self.source() {
@@ -499,14 +425,10 @@ impl Browse {
         self.search_now();
     }
 
-    /// Opens drop-down `m`, or closes it if it's open.
     pub fn toggle_menu(&mut self, m: Menu) {
         self.menu = if self.menu == Some(m) { None } else { Some(m) };
     }
 
-    /// Flips the order's direction.
-    /// Shows or leaves out the sets already installed; shown again, they come back with a new
-    /// search.
     pub fn set_hide_installed(&mut self, hide: bool) {
         if hide == self.hide_installed {
             return;
@@ -520,15 +442,12 @@ impl Browse {
         }
     }
 
-    /// Postpones vertical slot collapse briefly while the player is actively scrolling or clicking.
     pub fn note_interaction(&mut self) {
         if self.hide_installed {
             self.collapse_hold_ms = COLLAPSE_SETTLE_MS;
         }
     }
 
-    /// Removes every installed set from the results immediately (used by layouts that don't run
-    /// the desktop card exit animation, such as phone download).
     pub fn drop_installed_now(&mut self, installed: &dyn Fn(&SetInfo) -> bool) {
         if !self.hide_installed {
             return;
@@ -550,12 +469,6 @@ impl Browse {
         self.cursor = self.cursor.min(self.results.len().saturating_sub(1));
     }
 
-    /// Synchronizes `results` with `installed` when `hide_installed` is on:
-    /// - sets already installed when first seen are removed immediately;
-    /// - sets newly installed off-screen are removed immediately, anchoring `scroll` when above
-    ///   the viewport so visible cards never jump;
-    /// - sets newly installed on-screen play a hold -> slide-out -> collapse animation, deferring
-    ///   collapse briefly while the player is actively scrolling or clicking.
     fn sync_installed(
         &mut self,
         installed: &dyn Fn(&SetInfo) -> bool,
@@ -668,7 +581,6 @@ impl Browse {
         }
     }
 
-    /// Picks an order; picking the current one again flips its direction.
     pub fn set_sort(&mut self, s: SortKey) {
         self.opened = None;
         self.menu = None;
@@ -717,15 +629,12 @@ impl Browse {
         self.search_now();
     }
 
-    /// Searches on first open.
     pub fn opened(&mut self) {
         if self.opened.is_none() && self.searched.is_none() {
             self.search_now();
         }
     }
 
-    /// Shows just `set` (a `taiko-rs://` map link's set): its source and nothing else, until
-    /// the player edits the search (`type_text`, `set_category`, ... put it back to normal).
     pub fn show_opened(&mut self, set: SetInfo) {
         let source = if set.custom.is_some() {
             Source::Ours
@@ -752,7 +661,6 @@ impl Browse {
         self.cursor = 0;
     }
 
-    /// The selected set's chosen difficulty.
     pub fn selected_diff(&self) -> Option<&Diff> {
         let set = self.selected()?;
         set.diffs.get(self.chosen_diff(set))
@@ -766,7 +674,6 @@ impl Browse {
             .unwrap_or(set.diffs.len().saturating_sub(1))
     }
 
-    /// Left/Right: preview another difficulty of the selected set.
     pub fn cycle_diff(&mut self, dir: i32) {
         let Some(set) = self.selected() else { return };
         let (key, n) = ((set.custom.is_some(), set.id), set.diffs.len());
@@ -778,7 +685,6 @@ impl Browse {
             .insert(key, (cur + dir).rem_euclid(n as i32) as usize);
     }
 
-    /// The selected difficulty's star rating: a custom one's once its preview came.
     pub fn selected_stars(&self) -> Option<f32> {
         let set = self.selected()?;
         let d = self.selected_diff()?;
@@ -788,7 +694,6 @@ impl Browse {
         }
     }
 
-    /// Fetches the preview for the selection once it rests (one fetch at a time).
     fn poll_preview(&mut self, now: Instant) {
         if let Some((key, rx)) = &self.fetching
             && let Ok(result) = rx.try_recv()
@@ -806,7 +711,6 @@ impl Browse {
                             self.remote_keys.push(k);
                         }
                     }
-                    // A difficulty the set turned out not to have isn't asked for again.
                     if !self.remote_keys.contains(&key) {
                         self.failed.insert(key);
                     }
@@ -830,7 +734,6 @@ impl Browse {
         };
         self.shown = self.remote_keys.iter().position(|&k| k == key);
         let due = now - since >= PREVIEW_DELAY;
-        // A fetch for another selection is abandoned (its files stay cached for later).
         let busy = self.fetching.as_ref().is_some_and(|(k, _)| *k == key);
         if self.shown.is_none() && due && !busy && !self.failed.contains(&key) && key.2 != 0 {
             let (tx, rx) = mpsc::channel();
@@ -859,14 +762,12 @@ impl Browse {
         {
             self.search_now();
         }
-        // The loved list fills in as it loads: the selection stays where it is.
         if let Some(rx) = &self.loved_progress
             && self.search.is_some()
             && let Some((sets, done, of)) = rx.try_iter().last()
         {
             self.loved_count = Some((done, of));
             if !sets.is_empty() {
-                // The count above the list says how far it got.
                 self.status.clear();
             }
             self.replace_keeping_selection(sets);
@@ -898,7 +799,6 @@ impl Browse {
                         (self.page, self.more) = (0, more);
                     }
                     Ok((sets, more)) => {
-                        // Sets that moved between pages meanwhile are listed once.
                         let known: HashSet<u32> = self.results.iter().map(|s| s.id).collect();
                         self.results
                             .extend(sets.into_iter().filter(|s| !known.contains(&s.id)));
@@ -906,7 +806,6 @@ impl Browse {
                     }
                     Err(e) if page == 0 => self.status = format!("search failed: {e}"),
                     Err(e) => {
-                        // No more paging until the next search.
                         self.status = format!("couldn't load more: {e}");
                         self.more = false;
                     }
@@ -920,7 +819,6 @@ impl Browse {
         }
     }
 
-    /// Asks for a result's cover, unless it's here, on its way or missing, or enough are.
     fn want_cover(&mut self, set: &SetInfo) {
         let name = download::cover_name(set);
         if self.covers.contains_key(&name) {
@@ -945,7 +843,6 @@ impl Browse {
         });
     }
 
-    /// The mouse wheel: scrolls the list without moving the selection.
     pub fn scroll_by(&mut self, notches: i32) {
         self.follow = false;
         self.scroll_target -= notches as f32 * ROW * 1.5;
@@ -993,8 +890,6 @@ impl Browse {
         self.results.get(self.cursor)
     }
 
-    /// Draws the search box and results in a column `col` wide from the left edge (the preview
-    /// panel goes to its right).
     pub fn draw(
         &mut self,
         c: &mut Canvas,
@@ -1021,7 +916,6 @@ impl Browse {
             },
         );
         let busy = self.search.as_ref().is_some_and(|s| s.0 == 0) || self.edited.is_some();
-        // Right of the search box: where to look, osu! or taiko.rs.
         let seg_w = Source::ALL
             .iter()
             .map(|s| Canvas::text_width(8.0, s.name()) + 16.0)
@@ -1078,7 +972,6 @@ impl Browse {
             rgba(0x3a3a4e, 1.0),
             1.0,
         );
-        // The query keeps clear of "searching..." on the right.
         let room = col
             - 20.0
             - if busy {
@@ -1113,7 +1006,6 @@ impl Browse {
         }
         let col = col_all;
 
-        // The filter row: status and order as drop-downs, the order's direction, the count.
         let fy = 84.0;
         let status_x = x0;
         let status_w = dropdown(
@@ -1166,7 +1058,6 @@ impl Browse {
             c.hit(dx, fy, dw, 20.0, Hit::DlSortDir);
             right_of_filters = dx + dw;
         }
-        // Whether the sets already installed are listed.
         {
             let label = "hide installed";
             let (hx, hw) = (
@@ -1243,7 +1134,6 @@ impl Browse {
             }
         }
 
-        // The downloads panel under the list, when something is downloading or failed.
         let shown_jobs = jobs.len().min(PANEL_ROWS);
         let shown_failed = self.failed_jobs.len().min(PANEL_ROWS - shown_jobs);
         let panel_rows = shown_jobs + shown_failed;
@@ -1258,11 +1148,9 @@ impl Browse {
         );
         self.sync_installed(installed, top, bottom, c.dt_ms);
         let view = bottom - top;
-        // A last row says whether more are coming.
         let content_h = self.content_height();
         let max_scroll = (content_h - view).max(0.0);
         if self.follow {
-            // Just far enough to keep the selection in view.
             let sel = self.row_offset(self.cursor);
             let sel_h = self
                 .results
@@ -1321,7 +1209,6 @@ impl Browse {
                 c.hit(x, y, col, card_h, Hit::DlRow(i));
             }
 
-            // The cover, cut to a square on the left.
             let th = card_h - 8.0;
             let (tx, ty) = (x + 4.0, y + 4.0);
             let name = download::cover_name(set);
@@ -1405,7 +1292,6 @@ impl Browse {
                 }
             }
 
-            // Title, artist and mapper, then the status, the difficulties and the stars.
             let tx2 = tx + th + 8.0;
             let room = bx - 8.0 - tx2;
             c.text(
@@ -1548,7 +1434,6 @@ impl Browse {
             );
         }
 
-        // The downloads panel: progress and Cancel, or why one failed and Retry.
         if panel_rows > 0 {
             let py = bottom + 4.0;
             c.round_rect(
@@ -1636,7 +1521,6 @@ impl Browse {
             &Canvas::fit(7.0, w - 48.0, &footer),
         );
 
-        // An open drop-down goes over everything; a click anywhere else closes it.
         if let Some(menu) = self.menu {
             c.hit(0.0, 0.0, w, 480.0, Hit::DlMenuClose);
             let (mx, items): (f32, Vec<(String, bool, Hit)>) = match menu {
@@ -1726,8 +1610,6 @@ impl Browse {
     }
 }
 
-/// A drop-down button of the filter row: a small `title`, then the `value` and a chevron.
-/// Returns its width.
 fn dropdown(c: &mut Canvas, x: f32, y: f32, title: &str, value: &str, hit: Hit, open: bool) -> f32 {
     let w = Canvas::text_width(6.0, title) + Canvas::text_width(8.0, value) + 32.0;
     let hover = c.hovered(x, y, w, 20.0);
@@ -1746,7 +1628,6 @@ fn dropdown(c: &mut Canvas, x: f32, y: f32, title: &str, value: &str, hit: Hit, 
     w
 }
 
-/// A small chevron centred on (`x`, `y`), `r` from its tip to its arms: pointing down, or up.
 pub(crate) fn chevron(c: &mut Canvas, x: f32, y: f32, r: f32, down: bool, color: [f32; 4]) {
     let dy = if down { -r * 0.25 } else { r * 0.25 };
     for side in [-1.0_f32, 1.0] {
@@ -1762,8 +1643,6 @@ pub(crate) fn chevron(c: &mut Canvas, x: f32, y: f32, r: f32, down: bool, color:
     }
 }
 
-/// A progress bar `w` wide at (`x`, `y`) with the percentage on it ("starting..." until the
-/// size is known).
 fn progress(c: &mut Canvas, x: f32, y: f32, w: f32, f: Option<f32>) {
     c.round_rect(
         [x, y],
@@ -1789,7 +1668,6 @@ fn progress(c: &mut Canvas, x: f32, y: f32, w: f32, f: Option<f32>) {
     c.text_centered(x + w / 2.0, y + 3.0, 6.0, rgba(0xffffff, 1.0), &label);
 }
 
-/// A small square button with an x, 16 wide at (`x`, `y`).
 fn close_button(c: &mut Canvas, x: f32, y: f32, hit: Hit) {
     let hover = c.hovered(x, y, 16.0, 15.0);
     c.round_rect(
@@ -1804,8 +1682,6 @@ fn close_button(c: &mut Canvas, x: f32, y: f32, hit: Hit) {
     c.hit(x, y, 16.0, 15.0, hit);
 }
 
-/// A set's status as a word and a colour: osu!'s, the website's for a custom set, or loved
-/// here (`loved_here`) whatever osu! says.
 fn status_look(set: &SetInfo, loved_here: bool) -> (&'static str, u32) {
     match &set.custom {
         Some(c) if c.approved => ("approved", 0x86E05A),
@@ -1824,7 +1700,6 @@ fn status_look(set: &SetInfo, loved_here: bool) -> (&'static str, u32) {
     }
 }
 
-/// A status pill at (`x`, `y`), 10 tall. Returns its width.
 fn pill(c: &mut Canvas, x: f32, y: f32, label: &str, color: u32) -> f32 {
     let w = Canvas::text_width(5.5, label) + 8.0;
     c.round_rect(
@@ -1839,8 +1714,6 @@ fn pill(c: &mut Canvas, x: f32, y: f32, label: &str, color: u32) -> f32 {
     w
 }
 
-/// The sets marked EPIC that match `query`: the osu! ones (`ids`) from the mirrors, then the
-/// custom ones (`custom`) from the website, each part in the order asked.
 fn epic_sets(
     ids: &[u32],
     custom: &HashSet<u32>,
@@ -1860,8 +1733,6 @@ fn epic_sets(
     Ok(sets)
 }
 
-/// The EPIC mark at (`x`, `y`), the size of the status pill: its word in the prism's shimmer,
-/// nothing moving round it (the list has many). Returns its width.
 fn epic_pill(c: &mut Canvas, x: f32, y: f32) -> f32 {
     let label = crate::epic::LABEL;
     let w = Canvas::text_width(5.5, label) + 8.0;
@@ -1878,8 +1749,6 @@ fn epic_pill(c: &mut Canvas, x: f32, y: f32) -> f32 {
     w
 }
 
-/// The library entries of a custom set's preview, keyed by the difficulties the website lists
-/// (matched by name: the archive's files are named by the mapper).
 fn custom_entries(set: &SetInfo, dir: &std::path::Path) -> Vec<(DiffKey, Entry, Option<f32>)> {
     crate::library::scan(
         &[dir.to_path_buf()],
@@ -1895,7 +1764,6 @@ fn custom_entries(set: &SetInfo, dir: &std::path::Path) -> Vec<(DiffKey, Entry, 
     .collect()
 }
 
-/// A library entry for a fetched preview: its `.osu`, with the music clip and cover next to it.
 fn make_entry(osu: &std::path::Path) -> Option<Entry> {
     let mut meta = crate::beatmap::read_meta_file(osu)?;
     let dir = osu.parent()?;
@@ -1960,7 +1828,6 @@ mod tests {
         };
         assert!(b.is_epic(&custom(5)));
         assert!(!b.is_epic(&custom(3)));
-        // A new list replaces the old.
         b.set_epic(&crate::ui::ServerEpic::default());
         assert!(!b.is_epic(&set(3)));
     }
@@ -1986,11 +1853,9 @@ mod tests {
         let (_, rx) = b.search.take().unwrap();
         let waited = rx.recv().unwrap();
         assert!(waited.is_err_and(|e| e.contains("hasn't said")));
-        // Nothing loved: no mirror is asked.
         b.set_loved_here([]);
         let (_, rx) = b.search.take().unwrap();
         assert_eq!(rx.recv().unwrap().map(|(sets, _)| sets.len()), Ok(0));
-        // The same answer again doesn't search again.
         b.set_loved_here([]);
         assert!(b.search.is_none());
     }
@@ -2002,7 +1867,6 @@ mod tests {
             sort: SortKey::Difficulty,
             ..Browse::default()
         };
-        // The loved sets are osu!'s: every osu! order works.
         b.fit_sort();
         assert_eq!(b.sort, SortKey::Difficulty);
         b.category = Category::Custom;
@@ -2020,11 +1884,9 @@ mod tests {
         assert_eq!(b.results[0].id, 7);
         assert_eq!(b.query, "");
         assert_eq!(b.status, "");
-        // Nothing searched, and opening the tab again doesn't start a search either.
         assert!(b.search.is_none());
         b.opened();
         assert!(b.search.is_none());
-        // A custom set shows in the website's list.
         let custom = SetInfo {
             custom: Some(download::CustomSet::default()),
             ..set(5)
@@ -2032,13 +1894,11 @@ mod tests {
         b.show_opened(custom.clone());
         assert_eq!(b.source(), Source::Ours);
         assert_eq!(b.results[0].id, 5);
-        // The first edit goes back to the normal search.
         b.type_text("a");
         assert!(b.opened.is_none());
         b.show_opened(custom);
         b.clear();
         assert!(b.opened.is_none());
-        // So does a category change (the same one: nothing searched).
         b.show_opened(set(7));
         b.set_category(b.category);
         assert!(b.opened.is_none());
@@ -2053,7 +1913,6 @@ mod tests {
             ..Browse::default()
         };
         b.set_hide_installed(true);
-        // Set 2 was already installed before first sight: removed immediately.
         b.sync_installed(&|s| s.id == 2, LIST_TOP, LIST_BOTTOM, 16.0);
         assert_eq!(
             b.results.iter().map(|s| s.id).collect::<Vec<_>>(),
@@ -2061,20 +1920,17 @@ mod tests {
         );
         assert_eq!(b.cursor, 1, "cursor stays on set 3");
 
-        // Set 1 finishes downloading while visible: starts exit animation at full height.
         b.sync_installed(&|s| s.id == 1 || s.id == 2, LIST_TOP, LIST_BOTTOM, 16.0);
         assert_eq!(b.results.len(), 2);
         assert!(b.exiting.contains_key(&(1, false)));
         assert_eq!(b.row_height(&b.results[0]), ROW);
 
-        // Advance through hold + slide: still at full height until collapse starts.
         for _ in 0..42 {
             b.sync_installed(&|s| s.id == 1 || s.id == 2, LIST_TOP, LIST_BOTTOM, 16.0);
         }
         assert!(b.exiting[&(1, false)].is_sliding());
         assert_eq!(b.row_height(&b.results[0]), ROW);
 
-        // Advance through collapse: height shrinks and set 1 is removed.
         for _ in 0..20 {
             b.sync_installed(&|s| s.id == 1 || s.id == 2, LIST_TOP, LIST_BOTTOM, 16.0);
         }
@@ -2094,9 +1950,7 @@ mod tests {
             ..Browse::default()
         };
         b.set_hide_installed(true);
-        // First pass marks all sets as seen.
         b.sync_installed(&|_| false, LIST_TOP, LIST_BOTTOM, 16.0);
-        // Sets 1 and 2 are strictly above the viewport (y = 0..100 < scroll = 200).
         b.sync_installed(&|s| s.id <= 2, LIST_TOP, LIST_BOTTOM, 16.0);
         assert_eq!(b.results.len(), 10);
         assert_eq!(b.results[0].id, 3);
@@ -2115,18 +1969,15 @@ mod tests {
         b.set_hide_installed(true);
         b.sync_installed(&|_| false, LIST_TOP, LIST_BOTTOM, 16.0);
 
-        // Set 1 finishes downloading while the player keeps clicking other rows.
         b.sync_installed(&|s| s.id == 1, LIST_TOP, LIST_BOTTOM, 16.0);
         for _ in 0..45 {
             b.note_interaction();
             b.sync_installed(&|s| s.id == 1, LIST_TOP, LIST_BOTTOM, 16.0);
         }
-        // Slide phase completed, but vertical collapse is deferred while active.
         assert!(b.exiting[&(1, false)].is_collapsing());
         assert_eq!(b.row_height(&b.results[0]), ROW);
         assert_eq!(b.results.len(), 2);
 
-        // Once the player pauses, settle expires and the slot collapses and disappears.
         for _ in 0..60 {
             b.sync_installed(&|s| s.id == 1, LIST_TOP, LIST_BOTTOM, 16.0);
         }

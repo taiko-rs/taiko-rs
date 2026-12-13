@@ -1,7 +1,3 @@
-//! Audio output. Songs are mixed by hand inside the device callback, so the callback itself is
-//! the master clock: every callback publishes "song frame N starts playing at instant T" and the
-//! game interpolates from that.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -13,13 +9,11 @@ use cpal::{FromSample, OutputCallbackInfo, SizedSample, StreamConfig};
 
 use crate::game;
 
-/// Interleaved stereo samples at the device sample rate.
 pub struct Track {
     pub samples: Vec<f32>,
     /// Playback rate the samples were prepared for (1.0 = original speed). One second of this
     /// track covers `rate` seconds of the beatmap.
     pub rate: f64,
-    /// A long song isn't in `samples`: it's played as it's decoded.
     pub stream: Option<Arc<crate::stream::Stream>>,
 }
 
@@ -45,22 +39,15 @@ pub enum Sfx {
     Kat,
     BigDon,
     BigKat,
-    /// A combo of 20 or more broken by a miss.
     ComboBreak,
-    /// Overtime's jumpscare.
     Scream,
-    /// A friend's message.
     Message,
-    /// A medal landing, by tier.
     MedalKantan,
     MedalFutsuu,
     MedalMuzukashii,
     MedalOni,
-    /// A secret medal.
     MedalUra,
-    /// The lobby calls for the player: everyone's ready (to the host), everyone waits for them.
     LobbyCall,
-    /// The lobby's match is starting.
     MatchStart,
     LastManTick,
     LastManGo,
@@ -93,41 +80,29 @@ impl From<crate::game::Sound> for Sfx {
     }
 }
 
-/// One sound per `Sfx`.
 pub type Sounds = [Arc<[f32]>; Sfx::LastManGo as usize + 1];
 
 pub(crate) enum Cmd {
-    /// `base`: the song frame the track's first sample belongs at (a partial decode).
     Play {
         track: Arc<Track>,
         start_frame: i64,
         base: i64,
         looping: bool,
     },
-    /// Replaces the playing track without moving the play position.
     Swap {
         track: Arc<Track>,
         base: i64,
     },
     Seek(i64),
-    /// Sent after each Play / Seek: the stamp describes the new position from here on.
     Epoch(u64),
     Pause(bool),
     Stop,
-    /// A sound and its gain (1 = as recorded; hits use the map's timing point volume).
     Sfx(Sfx, f32),
-    /// A sound to start when the stream gets to this song frame.
     SfxAt(i64, Sfx, f32),
-    /// Replaces the hitsounds (indexed by `Sfx`).
     Sounds(Arc<Sounds>),
-    /// The next Play fades the song playing out over the first count of frames, and its own
-    /// song in over the second, instead of cutting from one to the other.
     Crossfade(u32, u32),
 }
 
-/// Frees what the callback sends back on a thread of its own: dropping a song's samples (tens
-/// of megabytes) on the render thread, which used to do it each frame, is a frame-long stall on
-/// a slow machine.
 fn free_garbage_off_thread(garbage: Receiver<Garbage>) -> Option<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
         .name("audio garbage".into())
@@ -135,40 +110,27 @@ fn free_garbage_off_thread(garbage: Receiver<Garbage>) -> Option<std::thread::Jo
         .ok()
 }
 
-/// What the callback replaced, sent back so deallocation stays off the audio thread.
-#[allow(dead_code)] // only held to be dropped
+#[allow(dead_code)]
 enum Garbage {
     Track(Arc<Track>),
     Sounds(Arc<Sounds>),
 }
 
-/// What the callback last told us about playback position.
 #[derive(Clone, Copy)]
 struct Stamp {
     playing: bool,
-    /// Song frame written at the start of the last callback.
     frame: i64,
     at: Instant,
-    /// Delay from callback to the samples reaching the speakers.
     latency: Duration,
-    /// That delay as the stream reported it (`SteadyLatency`).
     reported: Duration,
-    /// `latency` is past the stream's start-up and won't change any more.
     settled: bool,
-    /// The last Play / Seek the callback had applied.
     epoch: u64,
 }
 
-/// Initial delay before retrying a failed audio stream rebuild.
 const RECOVERY_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
-/// Maximum delay between consecutive failed rebuild attempts.
 const RECOVERY_MAX_BACKOFF: Duration = Duration::from_secs(4);
-/// How long the audio callback must stay silent while polled in the foreground before assuming
-/// the stream silently stopped without firing an error callback.
 const CALLBACK_STALL_TIMEOUT: Duration = Duration::from_millis(750);
 
-/// Whether a cpal stream error means the output stream is dead and must be rebuilt.
-/// Non-fatal notices (`RealtimeDenied`, `Xrun`, `DeviceChanged`) leave the stream running.
 fn is_fatal_stream_error(kind: cpal::ErrorKind) -> bool {
     !matches!(
         kind,
@@ -176,7 +138,6 @@ fn is_fatal_stream_error(kind: cpal::ErrorKind) -> bool {
     )
 }
 
-/// Tracks stream health, stall detection, and exponential backoff for rebuilding a dead stream.
 struct StreamRecovery {
     needs_rebuild: bool,
     next_retry: Option<Instant>,
@@ -196,16 +157,12 @@ impl StreamRecovery {
         }
     }
 
-    /// Resets retry backoff and the stall timer when returning from background, so a stream that
-    /// died while suspended recovers on the first foreground frame.
     fn on_resume(&mut self) {
         self.next_retry = None;
         self.backoff = RECOVERY_INITIAL_BACKOFF;
         self.stalled_since = None;
     }
 
-    /// Advances health tracking for the current frame and returns true if the stream should be
-    /// rebuilt now.
     fn should_rebuild(&mut self, now: Instant, error_flagged: bool, callbacks: u64) -> bool {
         if error_flagged {
             self.needs_rebuild = true;
@@ -241,8 +198,6 @@ impl StreamRecovery {
     }
 }
 
-/// Shadow of the mixer's playback state, kept off the audio thread so a rebuilt stream can pick
-/// up the active song, position, pause state and custom hitsounds seamlessly.
 struct PlaybackState {
     track: Option<Arc<Track>>,
     base: i64,
@@ -269,7 +224,6 @@ impl PlaybackState {
     }
 }
 
-/// Song frame a rebuilt mixer should resume from at `now`.
 fn resume_frame(playback: &PlaybackState, stamp: Stamp, rate: u32, now: Instant) -> i64 {
     if playback.paused {
         return if stamp.epoch == playback.epoch {
@@ -289,7 +243,6 @@ fn resume_frame(playback: &PlaybackState, stamp: Stamp, rate: u32, now: Instant)
     base_frame + (since.as_secs_f64() * rate as f64).round() as i64
 }
 
-/// State seeded into a newly built `Mixer` when recovering from a lost stream.
 struct InitialMixer {
     track: Option<Arc<Track>>,
     base: i64,
@@ -354,7 +307,6 @@ fn open_output_stream(
             stamp.clone(),
             volume.clone(),
             callbacks.clone(),
-            // Prepared music, hitsounds and the game clock still use the original rate.
             preferred_rate.unwrap_or(config.sample_rate),
             channels,
             initial,
@@ -425,10 +377,8 @@ pub struct Engine {
     recovery: StreamRecovery,
     buffer_frames: u32,
     stamp: Arc<Mutex<Stamp>>,
-    /// The last change invalidating the callback's clock stamp.
     epoch: AtomicU64,
     volume: Arc<[AtomicU32; 3]>,
-    /// The sample rate of prepared audio and the game clock, kept across device changes.
     pub rate: u32,
     pub description: String,
     #[cfg(test)]
@@ -549,15 +499,10 @@ impl Engine {
             .send(cmd);
     }
 
-    /// Called when returning from background (e.g. Android `onResume`) so any stream lost while
-    /// suspended recovers on the first foreground frame without waiting out prior backoff.
     pub fn on_resume(&mut self) {
         self.recovery.on_resume();
     }
 
-    /// Checks whether the output stream has failed or silently stalled and rebuilds it with
-    /// exponential backoff, preserving the active track, position, pause state and hitsounds.
-    /// Returns true if a rebuild succeeded on this call.
     pub fn poll_recovery(&mut self, now: Instant) -> bool {
         #[cfg(test)]
         if self.test_output {
@@ -648,7 +593,6 @@ impl Engine {
         self.send(Cmd::Epoch(epoch));
     }
 
-    /// Swaps in another decode of the playing song (the full one for a part), seamlessly.
     pub fn swap(&self, track: Arc<Track>, base: i64) {
         {
             let mut p = self.playback.lock().unwrap_or_else(|e| e.into_inner());
@@ -685,14 +629,11 @@ impl Engine {
         self.send(Cmd::Epoch(epoch));
     }
 
-    /// The next song played fades in over `in_ms` while the one playing now fades out over
-    /// `out_ms` (a full decode; a streamed song is cut as usual).
     pub fn crossfade_next(&self, out_ms: f64, in_ms: f64) {
         let frames = |ms: f64| (ms.max(0.0) / 1000.0 * self.rate as f64).round() as u32;
         self.send(Cmd::Crossfade(frames(out_ms), frames(in_ms)));
     }
 
-    /// Freezes the song where it is (output goes silent; hitsounds still play).
     pub fn set_paused(&self, paused: bool) {
         {
             let mut p = self.playback.lock().unwrap_or_else(|e| e.into_inner());
@@ -712,7 +653,6 @@ impl Engine {
         self.sfx_at(s, 1.0);
     }
 
-    /// Plays a sound at `volume` times the hitsound volume (1 = as recorded, more boosts it).
     pub fn sfx_at(&self, s: Sfx, volume: f32) {
         self.send(Cmd::Sfx(s, volume));
     }
@@ -725,7 +665,6 @@ impl Engine {
         self.send(Cmd::SfxAt(frame, s, volume));
     }
 
-    /// Hands over prepared mono samples at the device rate without rebuilding them here.
     pub fn set_hitsounds(&self, sounds: Arc<Sounds>) {
         self.playback
             .lock()
@@ -754,8 +693,6 @@ impl Engine {
         )
     }
 
-    /// Whether `latencies_ms().0` is done changing for this stream (the first second or so of a
-    /// stream it moves about while it starts up).
     pub fn latency_settled(&self) -> bool {
         self.stamp.lock().unwrap_or_else(|e| e.into_inner()).settled
     }
@@ -824,18 +761,15 @@ struct Pending {
     volume: f32,
 }
 
-/// Room for sounds waiting on the audio thread (no allocating there).
 const PENDING_CAPACITY: usize = 64;
 
 struct Voice {
     sound: Sfx,
     pos: usize,
     volume: f32,
-    /// Frames left of its fade out once cut off (`SFX_CONCURRENCY`); 0 while it plays on.
     fade: usize,
 }
 
-/// Starts `sound`, fading out its oldest play if it already rings `SFX_CONCURRENCY` times.
 fn start_voice(voices: &mut Vec<Voice>, sound: Sfx, volume: f32) {
     let ringing = voices
         .iter()
@@ -859,20 +793,12 @@ fn start_voice(voices: &mut Vec<Voice>, sound: Sfx, volume: f32) {
     }
 }
 
-/// Callbacks left to a stream's start (about 0.6 s of WASAPI's), then to judge its latency by.
 const LATENCY_SETTLE: u32 = 64;
 const LATENCY_SAMPLES: usize = 64;
 
-/// The latency of a stream from what it held once settled. WASAPI's device position can't be
-/// relied on over a session: on a player's Realtek it slipped by whole engine periods every few
-/// minutes (multiples of 2), 130 ms over 78 minutes, while the sound itself came no later. They
-/// went on hitting the same spot in the music and the clock moved away from it, even with the
-/// game sat in a menu, down to 26% accuracy. What a stream holds doesn't grow: its buffer is
-/// always topped up, so only the frames it asks for say how late a callback came.
 struct SteadyLatency {
     callbacks: u32,
     seen: Vec<f64>,
-    /// Seconds of latency plus frames asked for: the same in every callback.
     total: Option<f64>,
 }
 
@@ -885,7 +811,6 @@ impl SteadyLatency {
         }
     }
 
-    /// The latency of a callback asked for `frames`, `reported` being what the stream says.
     fn of(&mut self, reported: Duration, frames: usize, rate: u32) -> Duration {
         let asked = frames as f64 / rate as f64;
         if let Some(total) = self.total {
@@ -915,30 +840,22 @@ struct Mixer {
     output_samples: [(f32, f32); 2],
     steady: SteadyLatency,
     track: Option<Arc<Track>>,
-    /// Song frame of the track's first sample.
     base: i64,
     looping: bool,
     frame: i64,
     epoch: u64,
     paused: bool,
-    /// A stream's next frames, read once a callback.
     stream_buf: Vec<f32>,
     voices: Vec<Voice>,
-    /// Sounds for song frames not written yet.
     pending: Vec<Pending>,
     sounds: Arc<Sounds>,
     limiter: Limiter,
-    /// The focus's share of the volume as heard now, on its way to `volume[2]`.
     focus: f32,
-    /// Frames the next Play fades the old song out and the new one in over (`Cmd::Crossfade`).
     fade_next: Option<(u32, u32)>,
-    /// The song before the playing one, fading out.
     outgoing: Option<Outgoing>,
-    /// Frames left of the playing song's fade in, and their whole count.
     fade_in: (u32, u32),
 }
 
-/// A song fading out under the next one (`Cmd::Crossfade`).
 struct Outgoing {
     track: Arc<Track>,
     base: i64,
@@ -947,13 +864,9 @@ struct Outgoing {
     total: u32,
 }
 
-/// How long the volume takes to fall all the way when the window loses the focus: slow, so
-/// a glance at another window doesn't cut the music.
 const FOCUS_FADE_OUT: f32 = 1.5;
-/// And to come back with the focus: quick, the player is back.
 const FOCUS_FADE_IN: f32 = 0.25;
 
-/// The focus's share of the volume `secs` later, from `at` towards `to`.
 fn focus_step(at: f32, to: f32, secs: f32) -> f32 {
     if to < at {
         (at - secs / FOCUS_FADE_OUT).max(to)
@@ -1025,8 +938,6 @@ impl Mixer {
                 self.fade_in = (0, 0);
                 if let Some(old) = self.track.replace(track) {
                     match fade {
-                        // A streamed song is read once a callback into one buffer: it can't
-                        // play beside another.
                         Some((out, into))
                             if out > 0 && !self.paused && !self.looping && old.stream.is_none() =>
                         {
@@ -1086,7 +997,6 @@ impl Mixer {
             Cmd::Crossfade(out, into) => self.fade_next = Some((out, into)),
             Cmd::Sfx(sound, volume) => start_voice(&mut self.voices, sound, volume),
             Cmd::SfxAt(frame, sound, volume) => {
-                // Nothing moving the song on (or no room to wait): now is the best there is.
                 if self.track.is_none()
                     || self.paused
                     || frame <= self.frame
@@ -1119,7 +1029,6 @@ impl Mixer {
         1.0 - left as f32 / total as f32
     }
 
-    /// This frame of the song fading out (silence once it's gone).
     fn outgoing_frame(&mut self, music_vol: f32) -> (f32, f32) {
         let Some(o) = &mut self.outgoing else {
             return (0.0, 0.0);
@@ -1139,8 +1048,6 @@ impl Mixer {
         out
     }
 
-    /// Does not advance fades or the outgoing track while paused, and holds `fade_in` until the
-    /// incoming track actually starts (`at >= 0`).
     fn mix_music_frame(
         &mut self,
         music_vol: f32,
@@ -1253,8 +1160,6 @@ impl Mixer {
         self.focus = focus_step(self.focus, focus_to, secs);
         let music_vol = f32::from_bits(self.volume[0].load(Ordering::Relaxed)) * self.focus;
         let fx_vol = f32::from_bits(self.volume[1].load(Ordering::Relaxed)) * self.focus;
-        // A stream's frames for this callback. Where they run out inside the song, the position
-        // holds, so that the music comes back still on the notes.
         let stream = self.track.as_ref().and_then(|t| t.stream.as_ref());
         let mut streamed_frames = 0;
         if let Some(s) = stream {
@@ -1340,9 +1245,6 @@ impl Mixer {
     }
 }
 
-/// The mix's ceiling. A hit landing on a loud chorus turns the whole mix down at once and lets it
-/// back up over ~150 ms, instead of bending the waveform (the soft clip this replaced did, and
-/// it's what made finishers, and every hit in a kiai, sound distorted).
 pub struct Limiter {
     gain: f32,
     release: f32,
@@ -1394,7 +1296,6 @@ impl crate::game::Audio for Engine {
     }
 
     fn play(&self, song: Arc<dyn crate::game::Song>, start_ms: f64) {
-        // The client's plays keep time to its own tracks.
         if let Ok(track) = song.into_any().downcast::<Track>() {
             Engine::play(self, track, start_ms);
         }
@@ -1425,8 +1326,6 @@ impl crate::game::Audio for Engine {
     }
 }
 
-/// The sound, as plays take it (borrowing only the `audio` field, so a play in the scene can be
-/// borrowed beside it).
 pub(crate) fn sound(audio: &Option<Engine>) -> Option<&dyn game::Audio> {
     audio.as_ref().map(|a| a as &dyn game::Audio)
 }
@@ -1502,7 +1401,6 @@ mod tests {
 
     #[test]
     fn a_loud_mix_is_turned_down_whole_not_bent() {
-        // A finisher (peak 1.56) on a chorus at full scale: 2.5 at the top of a sine.
         let mut lim = super::Limiter::new(48000);
         let wave: Vec<f32> = (0..9600).map(|i| 2.5 * (i as f32 * 0.0576).sin()).collect();
         let out: Vec<f32> = wave.iter().map(|&x| lim.apply(x, x).0).collect();
@@ -1510,7 +1408,6 @@ mod tests {
             out.iter()
                 .all(|y| y.abs() <= super::Limiter::CEILING + 1e-6)
         );
-        // Once it has caught the peak, the shape is the input's, only quieter.
         let ratios: Vec<f32> = wave
             .iter()
             .zip(&out)
@@ -1524,8 +1421,6 @@ mod tests {
         assert!(hi / lo < 1.02, "{lo}..{hi}");
     }
 
-    /// Losing the focus fades the volume over a second or so instead of cutting it; it comes
-    /// back quickly.
     #[test]
     fn the_volume_fades_out_slowly_without_the_focus_and_back_quickly() {
         let callback = 0.01;
@@ -1544,7 +1439,6 @@ mod tests {
         assert_eq!(after(1.0, 0.35, 1.5), 0.35);
         assert_eq!(after(0.35, 1.0, 0.25), 1.0);
         assert!(after(0.35, 1.0, 0.1) > 0.6);
-        // Never past where it's going.
         assert_eq!(after(0.36, 0.35, 1.0), 0.35);
         assert_eq!(after(0.99, 1.0, 1.0), 1.0);
     }
@@ -1605,16 +1499,13 @@ mod tests {
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         let mut r = StreamRecovery::new();
 
-        // Healthy callbacks advancing never trigger a rebuild.
         assert!(!r.should_rebuild(at(0), false, 1));
         assert!(!r.should_rebuild(at(100), false, 10));
         assert!(!r.should_rebuild(at(1000), false, 100));
 
-        // Fatal error triggers an immediate rebuild attempt.
         assert!(r.should_rebuild(at(1010), true, 100));
         r.on_rebuild_failed(at(1010));
 
-        // Exponential backoff: 100 ms, then 200 ms, then 400 ms... capped at 4 s.
         assert!(!r.should_rebuild(at(1099), true, 100));
         assert!(r.should_rebuild(at(1110), true, 100));
         r.on_rebuild_failed(at(1110));
@@ -1623,12 +1514,10 @@ mod tests {
         r.on_rebuild_failed(at(1310));
         assert!(!r.should_rebuild(at(1700), true, 100));
 
-        // Returning from background clears pending backoff so recovery runs immediately.
         r.on_resume();
         assert!(r.should_rebuild(at(1701), true, 100));
         r.on_rebuild_succeeded();
 
-        // After success, healthy stream does not rebuild again.
         assert!(!r.should_rebuild(at(1720), false, 1));
     }
 
@@ -1639,12 +1528,9 @@ mod tests {
         let mut r = StreamRecovery::new();
 
         assert!(!r.should_rebuild(at(0), false, 5));
-        // A long gap (e.g. device sleep) where the first wake frame sees the old count and the
-        // next frame sees callbacks advancing again must not trigger a rebuild.
         assert!(!r.should_rebuild(at(60_000), false, 5));
         assert!(!r.should_rebuild(at(60_016), false, 6));
 
-        // Genuine stall: callbacks stay stuck past CALLBACK_STALL_TIMEOUT.
         assert!(!r.should_rebuild(at(60_100), false, 6));
         assert!(!r.should_rebuild(at(60_849), false, 6));
         assert!(r.should_rebuild(at(60_850), false, 6));
@@ -1665,7 +1551,6 @@ mod tests {
             epoch: 3,
         };
 
-        // Paused mid-song (e.g. minimized during pause, headphones replugged): exact frame kept.
         let paused = PlaybackState {
             looping: false,
             track: Some(silence(rate as usize * 5)),
@@ -1678,14 +1563,12 @@ mod tests {
         };
         assert_eq!(resume_frame(&paused, stamp, rate, at(30_000)), 48_000);
 
-        // Playing when stream broke: advances by elapsed wall time from the last stamp.
         let playing_state = PlaybackState {
             paused: false,
             ..paused
         };
         assert_eq!(resume_frame(&playing_state, stamp, rate, at(250)), 60_000);
 
-        // Play/Seek issued while the stream was already dead (epoch mismatch): uses anchor.
         let unapplied = PlaybackState {
             looping: false,
             track: Some(silence(rate as usize * 5)),
@@ -1860,8 +1743,6 @@ mod tests {
         assert!(mixer.track.is_none());
     }
 
-    /// Runs the frames of a callback the way `render` does for sounds: the song frame each voice
-    /// starts on (None if it hasn't).
     fn run(m: &mut Mixer, frames: usize) -> Vec<i64> {
         let mut started = Vec::new();
         for _ in 0..frames {
@@ -1885,8 +1766,6 @@ mod tests {
         })
     }
 
-    /// A crossfade: the song playing goes on under the next one, fading out, while the next
-    /// fades in; then it's gone. Without one, the next song cuts in.
     #[test]
     fn a_crossfade_fades_the_old_song_out_under_the_new_one() {
         let mut m = mixer();
@@ -1909,7 +1788,6 @@ mod tests {
         let new: Vec<f32> = (0..3).map(|_| m.fade_in_gain()).collect();
         assert_eq!(new, vec![0.0, 0.5, 1.0]);
 
-        // Once only: the next Play cuts.
         m.apply(Cmd::Play {
             track: constant(48_000, 0.5),
             start_frame: 0,
@@ -1919,7 +1797,6 @@ mod tests {
         assert!(m.outgoing.is_none());
         assert_eq!(m.fade_in_gain(), 1.0);
 
-        // Stop drops a fade waiting and one under way.
         m.apply(Cmd::Crossfade(4, 2));
         m.apply(Cmd::Stop);
         m.apply(Cmd::Play {
@@ -1950,7 +1827,6 @@ mod tests {
             looping: false,
         });
         m.apply(Cmd::Crossfade(4, 2));
-        // Negative lead-in of 2 frames: fade-in must not burn out during silence before frame 0.
         m.apply(Cmd::Play {
             track: constant(48_000, 0.4),
             start_frame: -2,
@@ -1959,12 +1835,10 @@ mod tests {
         });
         m.apply(Cmd::Pause(true));
         let mut frames_read = 0;
-        // While paused, mix_music_frame outputs silence and freezes both outgoing and fade_in.
         assert_eq!(m.mix_music_frame(1.0, &mut frames_read, 0), (0.0, 0.0));
         assert_eq!(m.outgoing.as_ref().unwrap().left, 4);
         assert_eq!(m.fade_in.0, 2);
 
-        // Unpause: during the 2 negative lead-in frames, outgoing fades out while fade_in waits.
         m.apply(Cmd::Pause(false));
         let f0 = m.mix_music_frame(1.0, &mut frames_read, 0);
         let f1 = m.mix_music_frame(1.0, &mut frames_read, 0);
@@ -1972,7 +1846,6 @@ mod tests {
         assert!((f1.0 - 0.375).abs() < 1e-6);
         assert_eq!(m.fade_in.0, 2, "fade_in must wait until track frame >= 0");
 
-        // At frame 0 and 1, incoming track fades in (0.0 then 0.5 of 0.4) over outgoing (0.25, 0.125).
         let f2 = m.mix_music_frame(1.0, &mut frames_read, 0);
         let f3 = m.mix_music_frame(1.0, &mut frames_read, 0);
         assert!((f2.0 - 0.25).abs() < 1e-6);
@@ -1991,7 +1864,6 @@ mod tests {
         assert_eq!(run(&mut m, 256), Vec::<i64>::new());
         assert_eq!(run(&mut m, 256), vec![1300]);
         assert!(m.pending.is_empty());
-        // Never again.
         assert_eq!(run(&mut m, 1000), Vec::<i64>::new());
         assert_eq!(m.voices.len(), 1);
     }
@@ -2067,7 +1939,6 @@ mod tests {
                 .count()
         };
         assert_eq!((ringing(Sfx::BigDon), ringing(Sfx::Kat)), (2, 1));
-        // The two playing on are the newest.
         assert!(
             voices
                 .iter()
@@ -2078,7 +1949,6 @@ mod tests {
 
     #[test]
     fn built_in_hitsounds_decode() {
-        // don, kat, finisher, combo break (assets/hitsounds/synth.py): short, and not silent.
         for i in 0..BUILT_IN.len() {
             let s = built_in(i, 48_000);
             let peak = s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
@@ -2100,7 +1970,6 @@ mod tests {
             .collect()
     }
 
-    /// Dominant frequency from upward zero crossings of the left channel.
     fn frequency(samples: &[f32], sr: u32) -> f32 {
         let left: Vec<f32> = samples.iter().step_by(2).copied().collect();
         let crossings = left
@@ -2145,7 +2014,6 @@ mod tests {
 
     #[test]
     fn partial_decode_lines_up_with_full_decode() {
-        // A 6 s stereo WAV with a sweep, so any misalignment shows up as a difference.
         let sr = 44100u32;
         let frames = sr as usize * 6;
         let mut wav = Vec::new();
@@ -2186,7 +2054,6 @@ mod tests {
                 "only {} frames",
                 part.frames()
             );
-            // Away from the edges (where resampling clamps), the samples are the same.
             for i in 8..part.frames() - 8 {
                 let j = (base as usize + i) * 2;
                 assert!(
@@ -2200,31 +2067,24 @@ mod tests {
 
     #[test]
     fn a_slipping_device_position_leaves_the_latency_alone() {
-        // A player's stream: 448 frames asked per callback, 1429 frames (32.4 ms) reported.
         let rate = 44100;
         let frames = |n: usize| Duration::from_secs_f64(n as f64 / rate as f64);
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
         let mut steady = SteadyLatency::new();
-        // While it starts up, what it says goes.
         assert_eq!(steady.of(frames(0), 448, rate), frames(0));
         for _ in 1..LATENCY_SETTLE {
             steady.of(frames(700), 448, rate);
         }
         for k in 0..LATENCY_SAMPLES {
-            // A stray reading while judging it doesn't count.
             steady.of(frames(if k == 3 { 2000 } else { 1429 }), 448, rate);
         }
-        // Slipped either way, by whole periods: it's the position that moved, not the sound.
         for slipped in [1429 + 12 * 448, 1429 - 448, 1429 - 2 * 448] {
             assert!((ms(steady.of(frames(slipped), 448, rate)) - 32.4).abs() < 0.05);
         }
-        // A callback a period late is asked for a period more, and the buffer really is that low.
         let expected = (1429 - 448) as f64 / rate as f64 * 1000.0;
         assert!((ms(steady.of(frames(1429), 896, rate)) - expected).abs() < 0.05);
     }
 
-    /// `ogg` with the position of its `page`th page moved `by` frames (and the page's checksum put
-    /// right, or readers would skip it).
     fn with_ogg_position_moved(mut ogg: Vec<u8>, page: usize, by: i64) -> Vec<u8> {
         let mut at = 0;
         for _ in 0..page {
@@ -2261,8 +2121,6 @@ mod tests {
 
     #[test]
     fn a_wrong_position_on_an_ogg_page_loses_no_music() {
-        // Real maps' OGGs have such pages: Clublionx lost 412 frames at each of 27 of them, so its
-        // music ended 252 ms ahead of its notes and of BASS.
         let clean = include_bytes!("../assets/splash.ogg").to_vec();
         let bent = with_ogg_position_moved(clean.clone(), 2, 412);
         let decoded = |ogg: Vec<u8>| {
@@ -2280,17 +2138,15 @@ mod tests {
         assert_eq!(clean.samples, bent.samples);
     }
 
-    /// A silent MP3 of `frames` frames after an Info tag naming `encoder`, with `trim` in the tag's
-    /// delay and padding field (12 bits each).
     fn mp3_with_info_tag(encoder: &[u8; 9], trim: [u8; 3], frames: usize) -> Vec<u8> {
-        const HEADER: [u8; 4] = [0xFF, 0xFB, 0x90, 0x44]; // MPEG-1 layer III, 128 kb/s, 44100 Hz.
+        const HEADER: [u8; 4] = [0xFF, 0xFB, 0x90, 0x44];
         const FRAME: usize = 417;
-        const TAG: usize = 4 + 32; // Past the header and the stereo side information.
+        const TAG: usize = 4 + 32;
         let mut silent = vec![0; FRAME];
         silent[..4].copy_from_slice(&HEADER);
         let mut mp3 = silent.clone();
         mp3[TAG..TAG + 4].copy_from_slice(b"Info");
-        mp3[TAG + 7] = 1; // Flags: the number of frames comes next, and nothing else.
+        mp3[TAG + 7] = 1;
         mp3[TAG + 8..TAG + 12].copy_from_slice(&(frames as u32).to_be_bytes());
         mp3[TAG + 12..TAG + 21].copy_from_slice(encoder);
         mp3[TAG + 33..TAG + 36].copy_from_slice(&trim);
@@ -2300,8 +2156,6 @@ mod tests {
 
     #[test]
     fn the_delay_in_an_mp3_tag_is_cut_whoever_encoded_it() {
-        // Mythologia's End's own tag: 576 + 529 frames of delay, 2088 - 529 of padding. BASS (and
-        // so osu!, stable and lazer alike) cuts them; left in, its music came 25 ms late.
         let frames = |encoder: &[u8; 9], trim| {
             let mp3 = mp3_with_info_tag(encoder, trim, 20);
             decode_source(
@@ -2323,7 +2177,6 @@ mod tests {
             frames(b"GOGO\0\0\0\0\0", [0x24, 0x08, 0x28]),
             whole - 1105 - 1559
         );
-        // And what BASS doesn't cut, left alone: no name, or an empty field.
         assert_eq!(frames(b"\0ABCDEFGH", [0x24, 0x08, 0x28]), whole);
         assert_eq!(frames(b"SIT4.50.0", [0, 0, 0]), whole);
     }
@@ -2336,7 +2189,6 @@ mod tests {
         p
     }
 
-    /// Past a piece's end, where the reading crosses from one to the next.
     fn long_samples() -> Vec<f32> {
         (0..Pieces::SIZE * 2 + 5000)
             .map(|i| ((i as f32) * 0.37).sin())
@@ -2439,8 +2291,6 @@ mod tests {
         assert_eq!(copy.samples, shared.samples);
     }
 
-    /// Real files (paths in TAIKO_TEST_AUDIO, one per line in that file): a part decoded after a
-    /// seek must line up with the full decode. `cargo test -- --ignored --nocapture part_of_real`.
     #[test]
     #[ignore]
     fn part_of_real_files_lines_up() {
@@ -2493,8 +2343,6 @@ mod tests {
         }
     }
 
-    /// Music under the beats, for the stretch's search to lock on to: where the beats themselves
-    /// are too sparse to show it walking off its notes.
     #[test]
     fn keep_pitch_stays_on_the_beat_at_rates_close_to_1x() {
         let sr = 48000;
@@ -2533,8 +2381,6 @@ mod tests {
 
     #[test]
     fn keep_pitch_keeps_beats_on_time() {
-        // Clicks every 500 ms: after stretching, each must start where its time / rate says,
-        // or every DT/HT map would play off its notes.
         let sr = 48000;
         let input = stretch_click_track(sr, 500.0, 16, 1000.0);
         for rate in [0.75, 1.3, 1.5] {
@@ -2551,8 +2397,6 @@ mod tests {
             let mut sum = 0.0;
             for b in 2..14 {
                 let expected = b as f64 * 500.0 / rate;
-                // Where the click reaches half its peak: grains fade in, so its first faint
-                // sample can come early without being heard early.
                 let ms = |t: f64| (t / 1000.0 * sr as f64) as usize;
                 let (from, to) = (ms(expected - 40.0), ms(expected + 60.0));
                 let peak = (from..to)
@@ -2562,7 +2406,6 @@ mod tests {
                     .find(|&i| out.samples[i * 2].abs() >= peak * 0.5)
                     .unwrap();
                 let err = onset as f64 / sr as f64 * 1000.0 - expected;
-                // A click can straddle two grains: each lands within a few ms, on time on average.
                 assert!(err.abs() < 6.0, "rate {rate}: beat {b} off by {err:.1} ms");
                 sum += err;
             }
@@ -2633,7 +2476,6 @@ mod tests {
     }
 }
 
-/// Deterministic white noise so the metronome clicks are identical every run.
 struct Noise(u32);
 impl Noise {
     fn next(&mut self) -> f32 {
@@ -2644,20 +2486,15 @@ impl Noise {
     }
 }
 
-/// A skin's sounds as mono samples at the device rate; `None` keeps the built-in one.
 #[derive(Default)]
 pub struct Custom {
     pub don: Option<Vec<f32>>,
     pub kat: Option<Vec<f32>>,
-    /// Played on top of don / kat for big notes.
     pub finish: Option<Vec<f32>>,
     pub combobreak: Option<Vec<f32>>,
-    /// Overtime's scream (`overtime.wav`, from the skin of its own part).
     pub scream: Option<Vec<f32>>,
 }
 
-/// The built-in hitsounds, synthesized by `assets/hitsounds/synth.py` so none comes from
-/// someone else's skin.
 const BUILT_IN: [(&[u8], &str); 4] = [
     (include_bytes!("../assets/hitsounds/don.wav"), "wav"),
     (include_bytes!("../assets/hitsounds/kat.wav"), "wav"),
@@ -2682,8 +2519,6 @@ pub fn mono(track: &Track) -> Vec<f32> {
         .collect()
 }
 
-/// The sounds (indexed by `Sfx`) at `rate`: a skin's where given, else built-in. Like osu!, a
-/// big note is the normal hit with `finish` on top.
 pub fn hitsound_set(rate: u32, custom: Custom) -> Sounds {
     struct Builtin {
         sounds: Sounds,
@@ -2693,7 +2528,6 @@ pub fn hitsound_set(rate: u32, custom: Custom) -> Sounds {
     let cache = CACHE.get_or_init(Default::default);
     let cached = cache.lock().unwrap().get(&rate).cloned();
     let builtin = cached.unwrap_or_else(|| {
-        // Build outside the cache lock: different-rate preparation need not block a lookup.
         let don = built_in(0, rate);
         let kat = built_in(1, rate);
         let finish = built_in(2, rate);
@@ -2752,8 +2586,6 @@ pub fn hitsound_set(rate: u32, custom: Custom) -> Sounds {
     sounds
 }
 
-/// Overtime's scream, made up rather than sampled: detuned saws sweeping up with a fast
-/// wobble, ring-modulated, over noise, then driven into clipping.
 fn screech(rate: u32) -> Vec<f32> {
     use std::f32::consts::TAU;
     const LEN: f32 = 1.3;
@@ -2777,16 +2609,11 @@ fn screech(rate: u32) -> Vec<f32> {
         .collect()
 }
 
-/// A friend's message: two soft bell notes going up a fourth (E6, A6), made up rather than
-/// sampled.
 fn chime(rate: u32) -> Vec<f32> {
     bells(rate, &[(0.0, 1318.5), (0.09, 1760.0)], 0.6)
 }
 
-/// The lobby calling: a major triad going up (C6, E6, G6), brighter than a message's chime so
-/// it's heard as something to act on.
 const LOBBY_CALL: [(f32, f32); 3] = [(0.0, 1046.5), (0.08, 1318.5), (0.16, 1568.0)];
-/// A match starting: a low G, then the C an octave and a half up.
 const MATCH_START: [(f32, f32); 2] = [(0.0, 784.0), (0.14, 2093.0)];
 
 fn countdown_tick(rate: u32) -> Vec<f32> {
@@ -2799,7 +2626,6 @@ fn countdown_tick(rate: u32) -> Vec<f32> {
     tone
 }
 
-/// Soft bell notes, each (start in seconds, frequency in Hz), over `len` seconds.
 fn bells(rate: u32, notes: &[(f32, f32)], len: f32) -> Vec<f32> {
     use std::f32::consts::TAU;
     let sr = rate as f32;
@@ -2808,7 +2634,6 @@ fn bells(rate: u32, notes: &[(f32, f32)], len: f32) -> Vec<f32> {
         let from = (start * sr) as usize;
         for (i, o) in out[from..].iter_mut().enumerate() {
             let t = i as f32 / sr;
-            // A quick swell in, a bell-like fade out; a little of the octave for shimmer.
             let env = (t / 0.004).min(1.0) * (-t * 9.0).exp();
             *o += env * 0.22 * ((t * freq * TAU).sin() + 0.25 * (t * freq * 2.0 * TAU).sin());
         }
@@ -2824,7 +2649,6 @@ fn mix(a: &[f32], b: &[f32]) -> Vec<f32> {
     out
 }
 
-/// The loop and its chart share an integer number of samples per beat, so repetitions cannot drift.
 pub(crate) fn metronome_beat_frames(rate: u32, beat_ms: f64) -> usize {
     ((beat_ms * f64::from(rate) / 1000.0).round() as usize).max(1)
 }
@@ -2860,16 +2684,12 @@ pub(crate) fn metronome(rate: u32, beat_frames: usize) -> Track {
     }
 }
 
-/// What a job gives back when it's called off.
 const CANCELLED: &str = "cancelled";
 
 thread_local! {
-    /// Set on a thread preparing music nobody may want by the time it's done (`while_wanted`).
     static CALLED_OFF: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Decoding and stretching on this thread stop when `flag` is set: a long song takes gigabytes
-/// and a good while, and a player scrolling past it shouldn't pay for that.
 pub fn while_wanted(flag: Arc<AtomicBool>) {
     CALLED_OFF.with(|c| *c.borrow_mut() = Some(flag));
 }
@@ -2882,17 +2702,13 @@ fn called_off() -> bool {
     })
 }
 
-/// Only one song's music is prepared for a preview at a time: each can take gigabytes.
 static PREPARING: Mutex<()> = Mutex::new(());
 
-/// Holds the others back while a song's music is prepared. None: this job was called off waiting.
 pub fn prepare_alone() -> Option<std::sync::MutexGuard<'static, ()>> {
     let turn = PREPARING.lock().unwrap_or_else(|e| e.into_inner());
     (!called_off()).then_some(turn)
 }
 
-/// A track's samples to change: its own if nobody else has it, else a copy. A long song is
-/// gigabytes.
 pub fn owned(track: Arc<Track>) -> Track {
     Arc::try_unwrap(track).unwrap_or_else(|t| Track {
         samples: t.samples.clone(),
@@ -2901,9 +2717,6 @@ pub fn owned(track: Arc<Track>) -> Track {
     })
 }
 
-/// Samples as they're decoded, in pieces: the pieces can go one by one once they've been read,
-/// where a single buffer would stay whole, next to its resampled copy, until the end. A long song
-/// is gigabytes, and growing one buffer would also take twice its size at the worst moment.
 #[derive(Default)]
 struct Pieces {
     pieces: Vec<Vec<f32>>,
@@ -2911,7 +2724,6 @@ struct Pieces {
 }
 
 impl Pieces {
-    /// Samples to a piece: a whole number of frames, and a power of two to find them by.
     const SHIFT: usize = 22;
     const SIZE: usize = 1 << Self::SHIFT;
 
@@ -2935,7 +2747,6 @@ impl Pieces {
         }
     }
 
-    /// All the samples in one buffer, each piece going as it's moved.
     fn into_samples(self) -> Vec<f32> {
         let mut out = Vec::with_capacity(self.len);
         for piece in self.pieces {
@@ -2944,7 +2755,6 @@ impl Pieces {
         out
     }
 
-    /// `resample_from`, each piece going once it's behind the reading position.
     fn resampled(mut self, ratio: f64, phase: f64) -> Vec<f32> {
         let frames_in = self.len / 2;
         let frames_out = ((frames_in as f64 - phase) / ratio).floor().max(0.0) as usize;
@@ -2954,7 +2764,6 @@ impl Pieces {
             let pos = phase + n as f64 * ratio;
             let i = pos.floor() as isize;
             let t = (pos - i as f64) as f32;
-            // Frames are read from i - 1 on, from here on.
             let reading = ((i - 1).max(0) as usize * 2) >> Self::SHIFT;
             while gone < reading {
                 self.pieces[gone] = Vec::new();
@@ -3005,7 +2814,6 @@ fn decode_shared_with(
                 .unwrap()
                 .retain(|(_, _, s)| !Arc::ptr_eq(s, &slot));
         }
-        // Whoever it was that was decoding it no longer wanted it. We do.
         if !mine && result.as_ref().is_err_and(|e| e == CANCELLED) {
             in_flight
                 .lock()
@@ -3018,26 +2826,18 @@ fn decode_shared_with(
     }
 }
 
-/// Full decode like `decode`, but when another thread is already decoding the same file at the
-/// same rate it waits for that result instead of decoding it again (starting a song while its
-/// preview is still being decoded).
 pub fn decode_shared(path: &Path, rate: u32) -> Result<Arc<Track>, String> {
     static IN_FLIGHT: InFlight = Mutex::new(Vec::new());
     decode_shared_with(&IN_FLIGHT, path, rate, |p, r| decode(p, r).map(Arc::new))
 }
 
-/// `track` for a speed modifier (see `change_rate`); the same track at normal speed.
 pub fn with_rate(track: Arc<Track>, sample_rate: u32, rate: f64, keep_pitch: bool) -> Arc<Track> {
     if (rate - 1.0).abs() < 1e-6 {
         return track;
     }
-    // Read where it is: a copy of a long song is gigabytes.
     Arc::new(rate_changed(&track, sample_rate, rate, keep_pitch))
 }
 
-/// Decodes `len_ms` of audio starting at (or just before) `from_ms`, or the whole file with
-/// `None`. Also returns the device-rate frame the first sample belongs at: the samples are
-/// identical to the same stretch of a full decode, so one can be swapped for the other mid-song.
 pub fn decode_part(
     path: &Path,
     rate: u32,
@@ -3052,7 +2852,6 @@ pub fn decode_part(
     )
 }
 
-/// Decodes audio built into the binary (`ext`: its format's file extension).
 pub fn decode_bytes(bytes: &'static [u8], ext: &str, rate: u32) -> Result<Track, String> {
     decode_source(Box::new(std::io::Cursor::new(bytes)), Some(ext), rate, None)
         .map(|(track, _)| track)
@@ -3063,14 +2862,9 @@ pub(crate) struct Reader {
     decoder: Box<dyn symphonia::core::codecs::audio::AudioDecoder>,
     track_id: u32,
     time_base: Option<symphonia::core::units::TimeBase>,
-    /// The file's sample rate (0 until a packet's been decoded).
     pub src_rate: u32,
-    /// Source frame of the first decoded sample, once it's known (0 from the top).
     pub src_start: Option<i64>,
     packet_buf: Vec<f32>,
-    /// Frames to cut off the end of the song. Only the end: an OGG page whose position is a little
-    /// off has the reader cut the packet it ends on, mid-song. That's music, BASS plays it, and
-    /// everything after it would come that much early.
     pub tail: usize,
 }
 
@@ -3123,7 +2917,6 @@ impl Reader {
         })
     }
 
-    /// How long the file is (ms), going through its packets without decoding them.
     pub fn length_ms(&mut self) -> f64 {
         let Some(tb) = self.time_base else { return 0.0 };
         let mut ticks = 0i128;
@@ -3135,7 +2928,6 @@ impl Reader {
         ticks as f64 * f64::from(tb.numer.get()) / f64::from(tb.denom.get()) * 1000.0
     }
 
-    /// To (or just before) `from_ms`. The first sample's frame is worked out from what comes next.
     pub fn seek(&mut self, from_ms: f64) -> Result<(), String> {
         use symphonia::core::formats::{SeekMode, SeekTo};
         use symphonia::core::units::Time;
@@ -3155,7 +2947,6 @@ impl Reader {
         Ok(())
     }
 
-    /// Decodes the next packet, each stereo frame of it going to `frame`. False: the file's over.
     pub fn next(&mut self, frame: &mut dyn FnMut(f32, f32)) -> Result<bool, String> {
         use symphonia::core::errors::Error;
         loop {
@@ -3175,7 +2966,6 @@ impl Reader {
                 Err(Error::DecodeError(_)) => continue,
                 Err(e) => return Err(format!("decode: {e}")),
             };
-            // (A packet can ask to cut more than it holds: the rest of the padding, counted again.)
             self.tail = if cut == 0 {
                 0
             } else {
@@ -3183,10 +2973,6 @@ impl Reader {
             };
             self.src_rate = buf.spec().rate();
             if self.src_start.is_none() {
-                // After a seek, a decoder may give back less than the packet's frames (Vorbis's
-                // first packet decodes to nothing: it only primes the overlap). The part starts
-                // where the output does, not at the packet's timestamp, or it sits a packet
-                // (13-23 ms) early.
                 let out = buf.frames() as i128;
                 if out == 0 {
                     continue;
@@ -3251,7 +3037,6 @@ pub(crate) fn decode_source(
             src_start,
         ));
     }
-    // Resample on the same grid as a full decode: output frame n reads source position n * ratio.
     let ratio = src_rate as f64 / rate as f64;
     let first = (src_start as f64 / ratio).ceil() as i64;
     let samples = stereo.resampled(ratio, first as f64 * ratio - src_start as f64);
@@ -3265,9 +3050,6 @@ pub(crate) fn decode_source(
     ))
 }
 
-/// Speeds a track up (`rate` > 1) or slows it down. With `keep_pitch` the music is time-stretched
-/// so it sounds like the original, just faster (osu!'s DT/HT); otherwise it is resampled and the
-/// pitch moves with the speed (nightcore-style). Runs once at load time.
 pub fn change_rate(track: Track, sample_rate: u32, rate: f64, keep_pitch: bool) -> Track {
     if (rate - 1.0).abs() < 1e-6 || track.samples.is_empty() {
         return track;
@@ -3294,8 +3076,6 @@ fn rate_changed(track: &Track, sample_rate: u32, rate: f64, keep_pitch: bool) ->
     }
 }
 
-/// Like `change_rate`, for a speed that changes over the song (Wind Up / Down): output (song)
-/// time t plays the map at `speed.map(t)`. The track's `rate` is the starting speed.
 pub fn change_speed(
     track: Track,
     sample_rate: u32,
@@ -3307,7 +3087,6 @@ pub fn change_speed(
     }
     let sr = sample_rate as f64;
     let frames = track.samples.len() / 2;
-    // Output frame -> input frame, through map time.
     let in_of = |n: f64| speed.map(n / sr * 1000.0) / 1000.0 * sr;
     let out_frames = (speed.track(frames as f64 / sr * 1000.0) / 1000.0 * sr) as usize;
     let samples = if keep_pitch {
@@ -3322,12 +3101,9 @@ pub fn change_speed(
     }
 }
 
-/// The stretch's search works on a stereo copy decimated this many times, refined at full rate.
 pub(crate) const DEC: usize = 4;
-/// How much of each grain's error from `nominal` the search leans against (see `Grains::lean`).
 const LEAN: f64 = 0.15;
 
-/// `input` as the stretch's search wants it: interleaved stereo averaged `DEC` frames to a pair.
 pub(crate) fn coarse_of(input: &[f32]) -> Vec<[f32; 2]> {
     input
         .chunks(2 * DEC)
@@ -3343,8 +3119,6 @@ pub(crate) fn coarse_of(input: &[f32]) -> Vec<[f32; 2]> {
         .collect()
 }
 
-/// What a grain can read: some of the song's frames, from frame `base`, up to frame `frames`, and
-/// the coarse copy of them from value `coarse_base`. (All of the song, or a stretch of it.)
 pub(crate) struct Heard<'a> {
     pub input: &'a [f32],
     pub base: usize,
@@ -3358,8 +3132,6 @@ impl Heard<'_> {
         self.coarse_base + self.coarse.len()
     }
 
-    /// Dot product `sum(a * b)` and second-slice energy `sum(b * b)` accumulated across 4 lanes so
-    /// LLVM vectorizes both coarse and fine stereo correlation loops.
     fn dot_and_energy(a: &[f32], b: &[f32]) -> (f64, f64) {
         let (ac, ar) = a.as_chunks::<4>();
         let (bc, br) = b.as_chunks::<4>();
@@ -3379,7 +3151,6 @@ impl Heard<'_> {
         (sum, eng)
     }
 
-    /// Stereo dot product and second-window energy on the coarse copy.
     fn corr(&self, a: usize, b: usize, len: usize) -> (f64, f64) {
         let a_off = a - self.coarse_base;
         let b_off = b - self.coarse_base;
@@ -3389,7 +3160,6 @@ impl Heard<'_> {
         )
     }
 
-    /// Full-rate stereo dot product and second-window energy over every frame in the overlap.
     fn fine_corr(&self, a: usize, b: usize, len: usize) -> (f64, f64) {
         let a_off = (a - self.base) * 2;
         let b_off = (b - self.base) * 2;
@@ -3401,10 +3171,6 @@ impl Heard<'_> {
     }
 }
 
-/// WSOLA time stretch of interleaved stereo, a grain at a time: overlap-adds Hann-windowed ~40 ms
-/// grains, choosing each grain's source position within +-8 ms of the search centre (itself up to
-/// 8 ms from `nominal`, see `lean`) so its waveform lines up with the previous grain. `in_of` maps
-/// an output frame to the input frame that should sound there.
 pub(crate) struct Grains {
     pub win: usize,
     pub hop_out: usize,
@@ -3412,7 +3178,6 @@ pub(crate) struct Grains {
     window: Vec<f32>,
     prev: Option<usize>,
     lean: f64,
-    /// The next grain.
     pub k: usize,
 }
 
@@ -3433,16 +3198,11 @@ impl Grains {
         }
     }
 
-    /// Where the next grain should start in the input: grains are placed so their centres (where
-    /// the Hann window weighs most) land exactly where `in_of` says; anchoring their starts instead
-    /// would play the music ~win/2 * (rate - 1) late (about 7 ms at 1.5x), off its notes.
     pub fn nominal(&self, in_of: &dyn Fn(f64) -> f64) -> usize {
         let half = self.win as f64 / 2.0;
         (in_of((self.k * self.hop_out) as f64 + half) - half).max(0.0) as usize
     }
 
-    /// Adds the next grain to `out` (which starts at output frame `out_base`). False: there are no
-    /// more, the song or the `out_frames` of output being over.
     pub fn next(
         &mut self,
         heard: &Heard,
@@ -3458,7 +3218,6 @@ impl Grains {
         if nominal + win + search >= frames || out_pos + win > out_frames {
             return false;
         }
-        // Candidates nearest `nominal` first, so ties (silence) keep the grain on time.
         let around = |centre: usize, lo: usize, hi: usize| {
             let max_d = centre.saturating_sub(lo).max(hi.saturating_sub(centre));
             (0..=max_d)
@@ -3475,10 +3234,7 @@ impl Grains {
         let (chosen, similarity) = match self.prev {
             None => (nominal, 1.0f32),
             Some(p) => {
-                // Where the previous grain would naturally continue; find the candidate around
-                // `nominal` whose start looks most like it.
                 let target = (p + hop_out).clamp(heard.base, frames.saturating_sub(hop_out));
-                // The search leans against where grains have been landing (see `lean`).
                 let centre = (nominal as f64 + self.lean).max(heard.base as f64) as usize;
                 let lo = centre.saturating_sub(search).max(heard.base);
                 let hi = (centre + search).min(frames - win);
@@ -3516,22 +3272,15 @@ impl Grains {
                 (fine, fine_similarity as f32)
             }
         };
-        // The search reaches further than the check above allows for (it leans, and goes by the
-        // hop, not the window): near the end of the song a grain must still fit.
         let chosen = chosen.clamp(heard.base, frames - win);
         let (input, base) = (heard.input, heard.base);
         if self.prev.is_none() {
-            // No previous grain to crossfade from: copy the first half at unity gain so the track
-            // starts without a fade-in dip or a normalisation click.
             for i in 0..hop_out {
                 let (to, from) = ((out_pos + i - out_base) * 2, (chosen + i - base) * 2);
                 out[to] = input[from];
                 out[to + 1] = input[from + 1];
             }
         } else {
-            // Scale the overlap by the inverse expected RMS of the Hann crossfade for this
-            // grain's correlation: unity when perfectly aligned (r = 1), equal-power when
-            // uncorrelated (r = 0), avoiding 50 Hz amplitude modulation on dense music.
             let r = similarity.clamp(0.0, 1.0);
             let dip = 2.0 * (1.0 - r);
             for (i, &w) in self.window[..hop_out].iter().enumerate() {
@@ -3547,10 +3296,6 @@ impl Grains {
             out[to] += input[from] * weight;
             out[to + 1] += input[from + 1] * weight;
         }
-        // Near 1x the continuation sits just behind `nominal` every time, so grains picked by
-        // likeness alone walk to the edge of the search and stay there, up to 8 ms off the notes.
-        // Leaning the search against that keeps every grain free to fit, and them on time on
-        // average, at any rate.
         self.lean = (self.lean - LEAN * (chosen as f64 - nominal as f64))
             .clamp(-(search as f64), search as f64);
         self.prev = Some(chosen);
@@ -3559,8 +3304,6 @@ impl Grains {
     }
 }
 
-/// `Grains` over a whole song, `out_len` frames of it. (Nothing here is a full copy of the song
-/// but the output: for a long one that's gigabytes each.)
 fn time_stretch(
     input: &[f32],
     sample_rate: u32,
@@ -3591,13 +3334,10 @@ fn time_stretch(
     out
 }
 
-/// Cubic (Catmull-Rom) resampling of interleaved stereo by an arbitrary ratio: output frame n
-/// reads input position n * ratio. Done once at load time.
 fn resample_ratio(input: &[f32], ratio: f64) -> Vec<f32> {
     resample_from(input, ratio, 0.0)
 }
 
-/// Like `resample_ratio`, with output frame n reading input position `phase + n * ratio`.
 fn resample_from(input: &[f32], ratio: f64, phase: f64) -> Vec<f32> {
     let frames_out = ((input.len() / 2) as f64 - phase) / ratio;
     resample_by(input, frames_out.floor().max(0.0) as usize, |n| {
@@ -3605,7 +3345,6 @@ fn resample_from(input: &[f32], ratio: f64, phase: f64) -> Vec<f32> {
     })
 }
 
-/// Cubic resampling where output frame n reads input position `pos(n)`.
 fn resample_by(input: &[f32], frames_out: usize, pos: impl Fn(usize) -> f64) -> Vec<f32> {
     let frames_in = input.len() / 2;
     let mut out = Vec::with_capacity(frames_out * 2);
@@ -3624,7 +3363,6 @@ fn resample_by(input: &[f32], frames_out: usize, pos: impl Fn(usize) -> f64) -> 
     out
 }
 
-/// Catmull-Rom between `p1` and `p2`.
 #[inline]
 pub(crate) fn cubic(t: f32, p0: f32, p1: f32, p2: f32, p3: f32) -> f32 {
     p1 + 0.5
@@ -3636,7 +3374,6 @@ pub(crate) fn cubic(t: f32, p0: f32, p1: f32, p2: f32, p3: f32) -> f32 {
 mod stretch_end_tests {
     use super::*;
 
-    /// Random music that never settles, so grains are free to land anywhere the search lets them.
     fn noise(frames: usize, mut seed: u32) -> Vec<f32> {
         (0..frames * 2)
             .map(|_| {
@@ -3659,7 +3396,6 @@ mod stretch_end_tests {
         }
     }
 
-    /// Relative amplitude of the 50 Hz (and 100 Hz) grain-rate envelope ripple.
     fn grain_rate_buzz(samples: &[f32], sr: u32) -> f64 {
         let step = (sr / 1000) as usize;
         let frames = samples.len() / 2;
@@ -3705,8 +3441,6 @@ mod stretch_end_tests {
     fn keep_pitch_preserves_stereo_phase_without_buzz() {
         let sr = 48_000u32;
         let frames = sr as usize * 3;
-        // Anti-phase stereo harmonic tone: mono sum (L + R) is identically zero, so mono
-        // correlation cannot phase-align grains and causes severe 50 Hz cancellation buzz.
         let mut samples = Vec::with_capacity(frames * 2);
         for i in 0..frames {
             let t = i as f32 / sr as f32;
@@ -3746,8 +3480,6 @@ mod stretch_end_tests {
     fn keep_pitch_starts_and_ends_without_normalisation_clicks() {
         let sr = 48_000u32;
         let frames = sr as usize * 2;
-        // Cosine starts at +0.8 (like a mid-song preview snippet), exposing any start/end
-        // normalisation threshold cliff as a full-scale step click.
         let mut samples = Vec::with_capacity(frames * 2);
         for i in 0..frames {
             let t = i as f32 / sr as f32;
@@ -3779,8 +3511,6 @@ mod stretch_end_tests {
     fn keep_pitch_avoids_grain_rate_buzz_on_broadband_audio() {
         let sr = 48_000u32;
         let frames = sr as usize * 3;
-        // Low-passed stereo noise (simulating cymbals / reverb / dense mix) where linear Hann
-        // crossfade dips -3 dB every 20 ms without correlation-adaptive gain.
         let raw = noise(frames, 7);
         let mut samples = vec![0.0f32; frames * 2];
         let (mut bl, mut br) = (0.0f32, 0.0f32);
@@ -3876,8 +3606,6 @@ mod decode_shared_tests {
     fn cancelled_slot_still_in_flight_does_not_spin_or_recurse() {
         let in_flight: InFlight = Mutex::new(Vec::new());
         let path = Path::new("song.ogg");
-        // Simulate the race where the owner resolved its slot to Err(CANCELLED) but has not
-        // yet acquired IN_FLIGHT to remove it before a waiter wakes up.
         let cancelled: SharedSlot = Arc::default();
         let _ = cancelled.set(Err(CANCELLED.into()));
         in_flight

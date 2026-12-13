@@ -1,25 +1,9 @@
-//! Self-update from the rolling GitHub releases: `latest` from `worktree-taiko-client` and
-//! `dev-build` from `dev`. Switching channels installs the other channel's build.
-//!
-//! A build knows the commit it was built from (`GITHUB_SHA`, set by GitHub Actions) and the
-//! release says which commit it was built from, so different = newer. Local builds have no
-//! commit and never update themselves. Installing downloads this platform's archive, unpacks the
-//! binary next to the running one and swaps it in: Linux and macOS (where the binary is the one
-//! inside the .app, and the rest of the app stays as it is) rename over the running file; Windows
-//! can't overwrite a running exe but can rename it, so the old one becomes `taiko-rs.exe.old`
-//! (deleted on the next start). Then the game restarts itself.
-//!
-//! A build found by the check at launch installs by itself. One found later (a game left running,
-//! a switched channel) waits for the player, with a badge: it would otherwise restart the game
-//! under them.
-
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// The commit this binary was built from (CI builds only).
 pub const BUILD: Option<&str> = option_env!("GITHUB_SHA");
 const REPO: &str = match option_env!("GITHUB_REPOSITORY") {
     Some(r) => r,
@@ -37,10 +21,6 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 #[cfg(not(windows))]
 const MAX_TAR_BYTES: u64 = 512 << 20;
 const USER_AGENT: &str = concat!("taiko-rs/", env!("CARGO_PKG_VERSION"), " (updater)");
-/// Self-hosted release mirrors tried before GitHub API/Releases, so players whose ISP blocks
-/// GitHub (or who hit GitHub's unauthenticated API rate limit) still update reliably:
-/// 1. `dl.auneu.space` — PL VPS behind Cloudflare CDN.
-/// 2. `dl-kz.auneu.space:8444` — KZ mirror directly (bypasses Cloudflare blocks too).
 const MIRRORS: &[&str] = &["https://dl.auneu.space", "https://dl-kz.auneu.space:8444"];
 const MIRROR_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(windows)]
@@ -49,7 +29,6 @@ const ASSET: &str = "taiko-rs-windows-x64.zip";
 const ASSET: &str = "taiko-rs-macos.tar.gz";
 #[cfg(not(any(windows, target_os = "macos")))]
 const ASSET: &str = "taiko-rs-linux-x64.tar.gz";
-/// Where the binary is in that archive.
 #[cfg(target_os = "macos")]
 const ARCHIVED_BINARY: &str = "taiko-rs.app/Contents/MacOS/taiko-rs";
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -69,7 +48,6 @@ impl Channel {
         }
     }
 
-    /// The branch its builds come from.
     pub fn branch(self) -> &'static str {
         match self {
             Channel::Stable => "worktree-taiko-client",
@@ -77,8 +55,6 @@ impl Channel {
         }
     }
 
-    /// The release it's published as. Not "dev": a tag named like the `dev` branch made
-    /// `git fetch origin dev` and `git log dev` pick the tag instead of the branch.
     fn tag(self) -> &'static str {
         match self {
             Channel::Stable => "latest",
@@ -89,12 +65,9 @@ impl Channel {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
-    /// A local build, or checking is turned off.
     Off,
     Checking,
     UpToDate,
-    /// A newer build (or the other channel's): its commit, what it's called (`release_name`),
-    /// the archive's URLs (tried in order) and size.
     Available {
         commit: String,
         name: String,
@@ -102,25 +75,19 @@ pub enum Status {
         size: u64,
     },
     Downloading,
-    /// Swapped in: restart into it.
     Installed,
     Failed(String),
 }
 
 pub struct Updater {
     status: Arc<Mutex<Status>>,
-    /// The channel checked and installed from.
     channel: Arc<Mutex<Channel>>,
-    /// Download progress: bytes so far and in total.
     done: Arc<AtomicU64>,
     total: Arc<AtomicU64>,
-    /// When the last check started (startup counts, checked or not).
     last_check: Mutex<std::time::Instant>,
-    /// The check at launch hasn't settled yet: what it finds installs by itself.
     at_launch: AtomicBool,
 }
 
-/// Short form of a commit hash for display.
 pub fn short(commit: &str) -> &str {
     &commit[..commit.len().min(7)]
 }
@@ -130,10 +97,6 @@ pub fn this_build() -> Option<String> {
     BUILD.map(|commit| version_label(env!("CARGO_PKG_VERSION"), BUILD_CHANNEL, commit))
 }
 
-/// What a CI build of `version` (Cargo.toml's) from `commit` for `channel` is called: the
-/// version for a stable build (`1.0.0`), with `-dev` and the commit for a test build, which
-/// several builds of the same version are (`1.0.0-dev (abc1234)`). The release notes'
-/// `Version:` line says the same (release.yml).
 pub fn version_label(version: &str, channel: Channel, commit: &str) -> String {
     match channel {
         Channel::Stable => version.to_string(),
@@ -141,8 +104,6 @@ pub fn version_label(version: &str, channel: Channel, commit: &str) -> String {
     }
 }
 
-/// What a release is called (its notes' `Version:` line, release.yml), else, for one published
-/// before versions were named, its commit's short form.
 fn release_name(notes: &str, commit: &str) -> String {
     notes
         .lines()
@@ -153,7 +114,6 @@ fn release_name(notes: &str, commit: &str) -> String {
 }
 
 impl Updater {
-    /// Checks for a newer build in the background when `check` (and this is a CI build).
     pub fn new(check: bool) -> Updater {
         let u = Updater {
             status: Arc::new(Mutex::new(Status::Off)),
@@ -163,8 +123,6 @@ impl Updater {
             last_check: Mutex::new(std::time::Instant::now()),
             at_launch: AtomicBool::new(false),
         };
-        // An APK can't replace itself; Android installs updates. Local builds have no commit and
-        // never update themselves.
         if check && BUILD.is_some() && !cfg!(target_os = "android") {
             u.at_launch.store(true, Ordering::Relaxed);
             u.check();
@@ -190,13 +148,10 @@ impl Updater {
         )
     }
 
-    /// True while the launch-time update check can still auto-install before entering the game.
     pub fn is_at_launch(&self) -> bool {
         self.at_launch.load(Ordering::Relaxed)
     }
 
-    /// Drops the launch-time auto-install (e.g. player skipped or the startup check timed out).
-    /// Any update found later stays on the corner badge until the player chooses to restart.
     pub fn cancel_launch_install(&self) {
         self.at_launch.store(false, Ordering::Relaxed);
     }
@@ -205,24 +160,18 @@ impl Updater {
         *self.channel.lock().unwrap()
     }
 
-    /// Switches to `channel` and looks for its build (unless one is being installed).
     pub fn set_channel(&self, channel: Channel) {
         if matches!(self.status(), Status::Downloading | Status::Installed) {
             return;
         }
         *self.channel.lock().unwrap() = channel;
-        // Picking a channel only looks: installing it stays the player's call.
         self.at_launch.store(false, Ordering::Relaxed);
         if matches!(self.status(), Status::Checking) {
-            // The check under way is for the other channel; let it know it's stale.
             *self.status.lock().unwrap() = Status::Off;
         }
         self.check();
     }
 
-    /// Checks again once `every` has passed since the last check, so a game left running hears
-    /// about newer builds. An update already found stays as it is (a failed look must not hide
-    /// its badge).
     pub fn check_every(&self, every: Duration) {
         let found = matches!(self.status(), Status::Available { .. });
         if cfg!(target_os = "android") || found || self.last_check.lock().unwrap().elapsed() < every
@@ -258,7 +207,6 @@ impl Updater {
                 }
             });
             let mut status = status.lock().unwrap();
-            // The channel was switched meanwhile: that check reports instead.
             if *current.lock().unwrap() != channel {
                 return;
             }
@@ -269,8 +217,6 @@ impl Updater {
         });
     }
 
-    /// Starts installing what the check at launch found: what it's called, once, when it found one.
-    /// Call every frame the game could take it.
     pub fn install_at_launch(&self) -> Option<String> {
         if !self.at_launch.load(Ordering::Relaxed) {
             return None;
@@ -321,8 +267,6 @@ impl Updater {
     }
 }
 
-/// The running binary's path, looked up once at startup: after the swap, Linux reports the
-/// running file as deleted.
 fn exe_path() -> Result<PathBuf, String> {
     static EXE: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     EXE.get_or_init(|| {
@@ -348,7 +292,6 @@ pub fn cleanup() {
     }
 }
 
-/// Builds the command-line arguments for a relaunch, deduplicating `--skip-splash`.
 fn restart_args(
     args: impl IntoIterator<Item = std::ffi::OsString>,
     skip_splash: bool,
@@ -361,8 +304,6 @@ fn restart_args(
     out
 }
 
-/// Starts the (new) binary with the same arguments (plus `--skip-splash` when restarting from
-/// inside an already-running session). The caller then quits.
 pub fn restart(skip_splash: bool) -> Result<(), String> {
     let exe = exe_path()?;
     crate::offline::command(&exe)
@@ -412,8 +353,6 @@ struct MirrorManifest {
     assets: std::collections::HashMap<String, MirrorAsset>,
 }
 
-/// Parses a mirror's `<tag>.json` manifest and builds the ordered download URL list:
-/// responding mirror first, remaining mirrors next, GitHub release download URL last.
 fn parse_mirror_manifest(
     text: &str,
     primary_mirror: &str,
@@ -522,11 +461,6 @@ fn release_from_github(channel: Channel) -> Result<(String, String, Vec<String>,
     ))
 }
 
-/// The channel's release: its commit, what it's called (`release_name`) and this platform's
-/// archive (URLs, size).
-///
-/// Tries self-hosted mirrors (`MIRRORS`) first so players without GitHub API access still receive
-/// updates, then falls back to the GitHub Releases API.
 fn release(channel: Channel) -> Result<(String, String, Vec<String>, u64), String> {
     crate::offline::internet()?;
     for &mirror in MIRRORS {
@@ -538,8 +472,6 @@ fn release(channel: Channel) -> Result<(String, String, Vec<String>, u64), Strin
     release_from_github(channel)
 }
 
-/// Tries `attempt` on each URL in turn, twice round, until one works: the first error that
-/// isn't followed by a success is the one reported.
 fn first_working<T>(
     urls: &[String],
     mut attempt: impl FnMut(&str) -> Result<T, String>,
@@ -578,7 +510,6 @@ fn install(
     let new = sibling(&exe, ".new");
     let result = (|| {
         first_working(urls, |url| {
-            // A failed attempt may have counted some bytes already.
             done.store(0, Ordering::Relaxed);
             fetch(url, &download, done, total, DOWNLOAD_TIMEOUT)
         })?;
@@ -637,7 +568,6 @@ fn fetch(
     file.flush().map_err(|e| e.to_string())
 }
 
-/// The game binary out of the release archive.
 #[cfg(windows)]
 fn unpack(archive: &Path) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(archive).map_err(|e| e.to_string())?;
@@ -650,7 +580,6 @@ fn unpack(archive: &Path) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// The game binary out of the release archive (a gzipped tar).
 #[cfg(not(windows))]
 fn unpack(archive: &Path) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(archive).map_err(|e| e.to_string())?;
@@ -678,7 +607,6 @@ fn tar_body(body: usize, size: usize) -> Option<(std::ops::Range<usize>, usize)>
     Some((body..end, body.checked_add(padded)?))
 }
 
-/// A regular file's contents out of an (uncompressed, ustar) tar.
 #[cfg_attr(windows, allow(dead_code))]
 fn tar_file(tar: &[u8], wanted: &str) -> Option<Vec<u8>> {
     let mut at = 0usize;
@@ -720,7 +648,6 @@ fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Puts `new` where `exe` is while `exe` is running.
 fn swap(exe: &Path, new: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -737,7 +664,6 @@ fn swap(exe: &Path, new: &Path) -> Result<(), String> {
     std::fs::rename(new, exe).map_err(|e| format!("replacing {}: {e}", exe.display()))
 }
 
-/// Whether a CI binary was built from `commit`: it carries its `GITHUB_SHA` as text (`BUILD`).
 fn built_from(binary: &[u8], commit: &str) -> bool {
     !commit.is_empty() && binary.windows(commit.len()).any(|w| w == commit.as_bytes())
 }
@@ -835,7 +761,6 @@ mod tests {
             release_name("Version: 1.3.0-dev (0123456)\r\n\nTest build", commit),
             "1.3.0-dev (0123456)"
         );
-        // Published before versions were named, or with the line left empty.
         assert_eq!(
             release_name("Build of 0123456789abcdef.", commit),
             "0123456"
@@ -845,8 +770,6 @@ mod tests {
 
     #[test]
     fn tests_see_a_stable_build_whatever_channel_ci_builds() {
-        // The dev release job builds with TAIKO_CHANNEL=dev; the settings goldens show the
-        // channel, so they would differ there.
         assert_eq!(BUILD_CHANNEL, Channel::Stable);
         assert_eq!(Updater::new(false).channel(), Channel::Stable);
     }
@@ -857,7 +780,6 @@ mod tests {
         assert_eq!(REPO, expected);
     }
 
-    /// An updater whose check at launch is under way, whatever this build is.
     fn launching() -> Updater {
         let u = Updater::new(false);
         u.at_launch.store(true, Ordering::Relaxed);
@@ -869,7 +791,6 @@ mod tests {
         *u.status.lock().unwrap() = Status::Available {
             commit: "abc".into(),
             name: "1.0.1".into(),
-            // Nothing listens there: the install fails at once, without the network.
             urls: vec!["http://127.0.0.1:1/x".into()],
             size: 1,
         };
@@ -945,7 +866,6 @@ mod tests {
 
     #[test]
     fn finds_a_file_in_a_tar() {
-        // A tar with one directory entry and one file, built by hand.
         fn header(name: &str, size: usize, kind: u8) -> Vec<u8> {
             let mut h = vec![0u8; 512];
             h[..name.len()].copy_from_slice(name.as_bytes());
@@ -987,7 +907,6 @@ mod tests {
                 std::ffi::OsString::from("--skip-splash"),
             ]
         );
-        // Relaunching again doesn't stack duplicate --skip-splash flags, and false strips it.
         assert_eq!(super::restart_args(with.clone(), true), with);
         assert_eq!(
             super::restart_args(with, false),
@@ -1000,7 +919,6 @@ mod tests {
 
     #[test]
     fn parses_real_mirror_manifest_and_orders_download_urls() {
-        // Real response shape from https://dl.auneu.space/latest.json.
         let manifest = r#"{
           "commit": "365ea36e7962b896457fa1b98bbe31b5bd4b6731",
           "name": "1.5.2",
@@ -1033,7 +951,6 @@ mod tests {
         assert_eq!(commit, "365ea36e7962b896457fa1b98bbe31b5bd4b6731");
         assert_eq!(name, "1.5.2");
         assert!(size > 10_000_000);
-        // The responding mirror is first, followed by the other mirror, then GitHub fallback.
         assert_eq!(urls.len(), 3);
         assert!(urls[0].starts_with("https://dl-kz.auneu.space:8444/builds/365ea36"));
         assert!(urls[1].starts_with("https://dl.auneu.space/builds/365ea36"));

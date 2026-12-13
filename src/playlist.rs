@@ -1,44 +1,30 @@
-//! The music player's list: every song once, however many difficulties it has, in folders (its
-//! genres, the favourites), and what plays next (the queue, shuffle, repeat).
-
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 
 use crate::library::Entry;
 
 pub struct Track {
-    /// A difficulty of it, in the library.
     pub entry: usize,
     pub label: String,
-    /// What the search looks through.
     find: String,
-    /// Normalized `(artist, title)` used to collapse multiple mapsets of the same song.
-    /// `None` when the title is empty, so untitled charts deduplicate only by audio path.
     song_key: Option<(String, String)>,
     audio: PathBuf,
-    /// What favourites know this song by across all mapsets collapsed into this track.
     keys: Vec<String>,
     pub genres: u32,
 }
 
-/// A way of narrowing the list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Folder {
     All,
     Favourites,
-    /// `genres::GENRES[i]`.
     Genre(usize),
-    /// Tags that name no genre.
     Other,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Repeat {
-    /// Round the list.
     All,
-    /// This song again.
     One,
-    /// Stop at the end of the list.
     Off,
 }
 
@@ -54,24 +40,18 @@ impl Repeat {
 
 pub struct Playlist {
     pub tracks: Vec<Track>,
-    /// The tracks the search leaves, in order.
     pub shown: Vec<usize>,
     pub filter: String,
     pub folder: Folder,
     pub favourites: HashSet<String>,
-    /// The tracks of the folder: what plays in turn.
     scope: Vec<usize>,
     pub queue: VecDeque<usize>,
     pub repeat: Repeat,
-    /// The track playing.
     now: usize,
-    /// Tracks played before it, for going back.
     history: Vec<usize>,
-    /// The shuffled order and where in it we are.
     shuffled: Option<(Vec<usize>, usize)>,
 }
 
-/// A number from `seed`, which moves on (xorshift).
 fn roll(seed: &mut u64) -> u64 {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 7;
@@ -79,7 +59,6 @@ fn roll(seed: &mut u64) -> u64 {
     *seed
 }
 
-/// Normalized song identity `(artist, title)` for deduplicating identical songs across mapsets.
 fn song_key(artist: &str, title: &str) -> Option<(String, String)> {
     let title = title.trim();
     if title.is_empty() {
@@ -89,7 +68,6 @@ fn song_key(artist: &str, title: &str) -> Option<(String, String)> {
 }
 
 impl Playlist {
-    /// Every song of `library`, by name, on the one `entry` belongs to.
     pub fn new(library: &[Entry], entry: Option<usize>) -> Playlist {
         Self::with_favourites(library, entry, load_favourites())
     }
@@ -178,7 +156,6 @@ impl Playlist {
             .is_some_and(|t| t.keys.iter().any(|k| self.favourites.contains(k)))
     }
 
-    /// How many tracks a folder holds.
     pub fn count(&self, folder: Folder) -> usize {
         (0..self.tracks.len())
             .filter(|&i| self.holds(folder, i))
@@ -194,8 +171,6 @@ impl Playlist {
         }
     }
 
-    /// The folders worth showing: everything, the favourites, then the genres there are songs of,
-    /// biggest first, and what's left.
     pub fn folders(&self) -> Vec<(Folder, usize)> {
         let mut genres: Vec<(Folder, usize)> = (0..crate::genres::GENRES.len())
             .map(|i| (Folder::Genre(i), self.count(Folder::Genre(i))))
@@ -214,7 +189,6 @@ impl Playlist {
         all
     }
 
-    /// Narrows the list to `folder`. What's playing plays on; next comes from the folder.
     pub fn set_folder(&mut self, folder: Folder, seed: u64) {
         self.folder = folder;
         self.refresh(seed);
@@ -277,7 +251,6 @@ impl Playlist {
         self.filter = filter;
     }
 
-    /// Plays track `i` now.
     pub fn play(&mut self, i: usize) {
         if i >= self.tracks.len() || i == self.now {
             return;
@@ -299,7 +272,6 @@ impl Playlist {
         for i in (1..order.len()).rev() {
             order.swap(i, (roll(&mut seed) % (i as u64 + 1)) as usize);
         }
-        // What plays now stays the start of it.
         match order.iter().position(|&t| t == self.now) {
             Some(pos) => order.swap(0, pos),
             None => order.insert(0, self.now),
@@ -307,7 +279,6 @@ impl Playlist {
         self.shuffled = Some((order, 0));
     }
 
-    /// Moves on to what's next: the queue, then the list. False at the end with repeat off.
     pub fn next(&mut self) -> bool {
         let next = if let Some(queued) = self.queue.pop_front() {
             Some(queued)
@@ -317,7 +288,6 @@ impl Playlist {
                 .copied()
                 .filter(|_| self.repeat != Repeat::Off))
         } else {
-            // From a song outside the folder, its first.
             let after = self
                 .scope
                 .iter()
@@ -334,7 +304,6 @@ impl Playlist {
         true
     }
 
-    /// Back to what played before, or up the list.
     pub fn prev(&mut self) {
         let previous = self.history.pop().or_else(|| match &self.shuffled {
             Some((order, at)) => order.get(at.checked_sub(1)?).copied(),
@@ -356,7 +325,6 @@ impl Playlist {
     }
 }
 
-/// The favourites' file in the data folder.
 pub const FAVOURITES: &str = "favourite-songs.txt";
 
 fn favourites_file() -> Option<PathBuf> {
@@ -377,8 +345,6 @@ pub fn load_favourites() -> HashSet<String> {
         .unwrap_or_default()
 }
 
-/// Keeps the favourites, sorted, so the file only changes by what changed.
-/// What the favourites know the song of `e` by: its folder and audio file, wherever Songs is.
 pub fn favourite_key(e: &Entry) -> String {
     let folder = e
         .path
@@ -464,7 +430,6 @@ mod tests {
         let mut favs = HashSet::new();
         favs.insert("200 Reol - No title/song.ogg".into());
 
-        // Starting from the second mapset keeps `now` on that track and preserves its entry.
         let mut l = Playlist::with_favourites(&lib, Some(1), favs);
         assert_eq!(
             l.tracks.len(),

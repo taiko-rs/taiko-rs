@@ -1,4 +1,3 @@
-//! Reusable single-line text editing and drawing. Offsets are UTF-8 grapheme boundaries.
 use crate::{
     clipboard,
     render::{Canvas, rgba},
@@ -46,7 +45,6 @@ struct Checkpoint {
     anchor: usize,
 }
 
-/// The component owns editing state; callers bind it to their model using `sync` and `text`.
 #[derive(Clone, Default)]
 pub(crate) struct TextInput {
     pub text: String,
@@ -193,7 +191,6 @@ impl TextInput {
         self.remember();
         self.text.replace_range(range.clone(), &typed);
         let at = range.start + typed.len();
-        // Inserting a combining character can join the neighbouring grapheme.
         self.caret = self
             .text
             .grapheme_indices(true)
@@ -226,7 +223,6 @@ impl TextInput {
             self.place(range.start, false);
         }
     }
-    /// Returns false for submit, cancel, tab and other commands belonging to the surrounding UI.
     pub fn key(
         &mut self,
         code: KeyCode,
@@ -318,7 +314,6 @@ impl TextInput {
     }
 }
 
-/// Geometry of a rendered field, shared by click/drag placement and horizontal scrolling.
 #[derive(Clone)]
 pub(crate) struct Region {
     pub field: Field,
@@ -339,7 +334,6 @@ impl Region {
 }
 
 impl<H> Canvas<H> {
-    /// Draws a single-line input, keeping the caret visible and recording mouse placement stops.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn input(
         &mut self,

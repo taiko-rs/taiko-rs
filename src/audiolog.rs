@@ -1,17 +1,9 @@
-//! A running log of what the audio clock says, to find out why a player's offset moves over a
-//! session: dev builds on Windows (or when TAIKO_AUDIO_LOG is set), in audio-log.txt in the
-//! data folder. One line every 2 s, and one for each play, offset change and calibration.
-//!
-//! TAIKO_AUDIO_STALL=N also holds up the audio callback for 60 ms every N seconds: it makes the
-//! engine run dry on purpose, to see what the device position does through it.
-
 use std::io::Write;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 const EVERY_SECS: u64 = 2;
-/// A log past this starts over, the last one kept as audio-log.old.txt.
 const MAX_BYTES: u64 = 8 << 20;
 const STALL_MS: u32 = 60;
 
@@ -24,7 +16,6 @@ pub fn enabled() -> bool {
         || (cfg!(windows) && crate::update::BUILD_CHANNEL == crate::update::Channel::Dev)
 }
 
-/// Opens the log if this build keeps one. True if it's open.
 pub fn start() -> bool {
     if !enabled() {
         return false;
@@ -64,13 +55,11 @@ pub fn start() -> bool {
     true
 }
 
-/// Where plays write their line at their end (`Settings::log`): the log, once it's open.
 pub fn sink() -> Option<fn(&str)> {
     let open = LOG.lock().is_ok_and(|log| log.is_some());
     open.then_some(line as fn(&str))
 }
 
-/// A line, stamped with the seconds since the game started. Nothing if the log isn't open.
 pub fn line(text: &str) {
     if let Ok(mut log) = LOG.lock()
         && let Some((file, start)) = log.as_mut()
@@ -79,7 +68,6 @@ pub fn line(text: &str) {
     }
 }
 
-/// What cpal's clock said since the last time, on the line every 2 s.
 fn clock_fields(c: &cpal::taiko_clock::ClockLog, rate: u32) -> String {
     let ms = |us: u64| us as f64 / 1000.0;
     format!(
