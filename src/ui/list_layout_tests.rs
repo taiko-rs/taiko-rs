@@ -1,4 +1,4 @@
-use super::*;
+use super::list_layout::{ListLayout, Section};
 
 const SONG_H: f32 = 34.0;
 const HEAD_H: f32 = 20.0;
