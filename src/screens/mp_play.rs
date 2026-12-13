@@ -1,21 +1,12 @@
-//! A multiplayer match being played: the room's map with everyone's scores alongside, the
-//! intro skipped by vote, and Defense's shop. Its game is the one in `State::play`.
-
 use super::mp_results::MpResults;
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// The match up.
 pub(crate) struct MpPlay {
-    /// Esc was pressed once at this time: a second one soon after forfeits.
     quit_armed: Option<Instant>,
-    /// The library entry played in this match (picked freestyle difficulty or host map).
     pub(crate) entry: usize,
-    /// The map left the library while playing (e.g. library refreshed).
     pub(crate) gone: bool,
-    /// Map time the match started from (None: from the beginning).
     from: Option<f64>,
-    /// Defense co-op match (never ranked or saved).
     defense: bool,
 }
 
@@ -41,7 +32,6 @@ impl Screen for MpPlay {
         "multiplayer match"
     }
 
-    /// The match's own (`State::presence_text` asks `in_match`).
     fn presence(&self, _state: &State) -> Option<(String, String)> {
         None
     }
@@ -82,7 +72,6 @@ impl Screen for MpPlay {
             window,
             ..
         } = key;
-        // Drum keys during a match go straight to the game.
         if let Some(k) = state.drum_slot(code)
             && let Some(game) = state.play.as_deref_mut()
         {
@@ -142,7 +131,6 @@ impl Screen for MpPlay {
                         .into(),
                     );
                 }
-                // Asks the room to skip the intro: it's skipped once every player has asked.
                 KeyCode::Space => {
                     if game.can_skip()
                         && let Some(s) = &mut state.mp
@@ -150,7 +138,6 @@ impl Screen for MpPlay {
                         s.ask_to_skip();
                     }
                 }
-                // Defense: 1-5 buy for the team, T takes the turn over.
                 KeyCode::Digit1
                 | KeyCode::Digit2
                 | KeyCode::Digit3
@@ -221,7 +208,6 @@ impl Screen for MpPlay {
                     }
                 }
                 KeyCode::Escape => {
-                    // No pausing in a match; a second Esc forfeits.
                     if quit_armed.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
                         if let Some(s) = &state.mp {
                             s.client
@@ -360,7 +346,6 @@ impl Screen for MpPlay {
             }
             return None;
         }
-        // The intro is skipped once every player asks: how many have.
         if let Some(s) = mp.as_ref().filter(|s| {
             game.can_skip() && (!touch_controls || s.skip_asked || s.skip_votes.is_some())
         }) {
@@ -390,7 +375,6 @@ impl Screen for MpPlay {
                 }
             }
             if done {
-                // Failing (SD / PF) ends the match for you like forfeiting does.
                 let failed_early = game.failed_early();
                 s.client
                     .send(net::ClientMsg::Finished(multiplayer::final_from(

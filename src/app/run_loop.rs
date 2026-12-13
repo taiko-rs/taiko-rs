@@ -1,5 +1,3 @@
-//! The render thread's loop and the window thread's event handling (`App`).
-
 #[allow(unused_imports)]
 use crate::*;
 
@@ -9,9 +7,6 @@ use super::crash::{CRASH_CONTEXT, crash_report, send_crash_report};
 use super::gpu::{VULKAN, VULKAN_ON_AUTO, gpu_start};
 use super::shell::whats_new;
 
-/// Puts an F12 screenshot on the clipboard, saves it as the next free `taiko-rs-N.png` in the
-/// Screenshots folder, or both (`cfg.screenshot_to`), off the render thread (the encoding takes
-/// a moment), and says where it went.
 pub(super) fn save_screenshot(state: &Arc<Mutex<State>>, w: u32, h: u32, rgb: Vec<u8>) {
     let state = state.clone();
     {
@@ -63,15 +58,11 @@ pub(super) fn save_screenshot(state: &Arc<Mutex<State>>, w: u32, h: u32, rgb: Ve
 }
 
 pub(crate) fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
-    // A panic elsewhere shouldn't take the game down with a poisoned lock.
     state.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Sleeps until `deadline` with sub-100µs precision: coarse sleep, then spin the last stretch.
 pub(super) fn sleep_until(deadline: Instant) {
-    // std's sleep already waits on a high-resolution timer on Windows 10+, and the 1 ms timer
-    // period (`TimerPeriod`) tightens it on older systems: a longer spin would only burn CPU,
-    // which an APU takes from its GPU.
+    // A longer spin burns CPU, which an APU shares with its GPU.
     const SPIN: Duration = Duration::from_micros(500);
     loop {
         let now = Instant::now();
@@ -120,47 +111,32 @@ impl Drop for TimerPeriod {
     }
 }
 
-/// What the render thread tells the window thread.
 pub(crate) enum UserEvent {
-    /// The render thread stopped (quit requested or screenshot run finished).
     Stopped,
-    /// Gameplay wants the pointer hidden (it's been still a second) or back.
     HideCursor(bool),
     #[cfg_attr(target_os = "android", allow(dead_code))]
     Pad(pad::PadEvent),
-    /// Files dragged over the window, on Wayland (winit reports them itself elsewhere).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     FileDrag(FileDrag),
-    /// A window size was picked (`State::window_request`).
     WindowRequest,
-    /// The lobby called the player back (`State::want_attention`).
     Attention,
-    /// The first frame is built and about to be shown (or two seconds passed): show the window,
-    /// which starts hidden on Windows so it isn't a white box while the graphics card gets going.
     FirstFrame,
-    /// Android: the on-screen keyboard typed something (or came up or went away).
     #[cfg(target_os = "android")]
     Typed(android::Typed),
-    /// A `taiko-rs://` link opened while the game runs (`link::listen`).
     #[cfg_attr(target_os = "android", allow(dead_code))]
     Link(link::Link),
-    /// A map archive opened from the file manager while the game runs (`link::listen`).
     #[cfg_attr(target_os = "android", allow(dead_code))]
     Open(PathBuf),
-    /// The accent and animations frames are drawn with now: the window thread draws the pointer
-    /// in them and builds no frame of its own.
     Theme(render::Theme),
 }
 
-/// Files dragged over the window, or dropped on it.
 pub(crate) enum FileDrag {
     Hover,
     Left,
     Drop(Vec<PathBuf>),
 }
 
-/// The render loop. Order matters for latency: (under vsync) optionally delay, wait for the
-/// swapchain, and only then sample the clock and build the frame.
+// Under vsync, optionally delay, wait for swapchain, then sample clock and build frame.
 pub(super) fn render_loop(
     state: Arc<Mutex<State>>,
     mut renderer: Renderer,
@@ -176,31 +152,23 @@ pub(super) fn render_loop(
     let mut requested_present: Option<PresentChoice> = None;
     let mut pacer = clock::VsyncPacer::default();
     let mut frame_rate = clock::FrameRate::default();
-    // TAIKO_NO_PACE=1: draw notes for when each image was handed out, as before (to compare).
     let pace = std::env::var_os("TAIKO_NO_PACE").is_none();
     let mut waits = (0.0, 0.0, 0.0);
     let mut cursor_hidden = false;
     let mut first_frame_sent = false;
-    // What the window thread was last sent to draw with (`UserEvent::Theme`).
     let mut window_theme = render::Theme::DEFAULT;
-    // TAIKO_PROFILE=1: every 2 s, print where frame time goes (build = CPU under the state lock).
     let profile = std::env::var_os("TAIKO_PROFILE").is_some();
-    // The waits are only measured for the profile and the smoothness report: reading the clock
-    // can cost microseconds a time (HPET).
+    // Reading the clock can cost microseconds per call (HPET).
     let timing = profile || std::env::var_os("TAIKO_STATS").is_some();
-    // TAIKO_HITCH: every frame over 10 ms, split into where its time went.
     let hitch = std::env::var_os("TAIKO_HITCH").is_some();
     let mut h_end = Instant::now();
     let (mut prof_start, mut prof_n, mut prof_build, mut prof_submit, mut prof_shapes) =
         (Instant::now(), 0u32, 0.0f64, 0.0f64, 0usize);
     let (mut prof_acquire, mut prof_acquire_max) = (0.0f64, 0.0f64);
-    // TAIKO_LAYOUT=1: print each text that doesn't fit (once), see `debug::layout_problems`.
     canvas.audit = std::env::var_os("TAIKO_LAYOUT").is_some();
     let mut layout_seen = std::collections::HashSet::new();
     let mut frames = 0u32;
-    // How many frames a new background has waited behind pictures going up (`UPLOAD_BUDGET`).
     let mut bg_waited = 0u32;
-    /// A background waits behind pictures going up for at most this many frames.
     const BG_MAX_WAIT: u32 = 3;
     loop {
         frames = frames.saturating_add(1);
@@ -226,7 +194,6 @@ pub(super) fn render_loop(
         ) = {
             let mut s = lock(&state);
             if s.quit {
-                // In game.log: the game was closed on purpose, not lost.
                 eprintln!(
                     "closing: quit from the game ({})",
                     if s.quit_asked {
@@ -288,8 +255,6 @@ pub(super) fn render_loop(
             renderer.pixel_scale = pixel_scale;
             frame_rate.on_surface_change();
         }
-        // What goes up to the GPU this frame, for a new background to wait its turn behind
-        // (`UPLOAD_BUDGET`).
         let mut uploaded = 0;
         for (slot, rgba) in avatar_uploads {
             uploaded += rgba.len();
@@ -314,15 +279,13 @@ pub(super) fn render_loop(
         let h_top = Instant::now();
         let t0 = timing.then(Instant::now);
         let Some(frame) = renderer.acquire() else {
-            // In the background nothing is drawn, but the music is still looked after: the next
-            // song of the player comes from the frame. A few times a second is plenty.
+            // Advance music playback while backgrounded without drawing.
             let mut s = lock(&state);
             if s.backgrounded {
                 if s.music_goes_on() {
                     s.build_frame(&mut canvas, Instant::now(), renderer.virtual_width());
                 }
                 drop(s);
-                // Often enough that the media controls' presses feel immediate.
                 std::thread::sleep(Duration::from_millis(60));
             } else {
                 drop(s);
@@ -332,8 +295,6 @@ pub(super) fn render_loop(
         };
         let acquired = Instant::now();
         let now = acquired;
-        // With vsync the notes are drawn for this frame's place on the refresh grid; the game
-        // itself (and judging) runs on the real clock.
         let pace_shift_ms = if present == PresentChoice::Fifo && pace && compensate_vsync {
             let t = pacer.frame_time(acquired, refresh_hz);
             if t >= acquired {
@@ -345,7 +306,6 @@ pub(super) fn render_loop(
             pacer.reset();
             0.0
         };
-        // A video export renders offscreen for a while each UI frame (which shows its progress).
         let exporting = Instant::now();
         while exporting.elapsed() < Duration::from_millis(30) {
             let job = lock(&state).export_frame(&mut export_canvas);
@@ -385,7 +345,6 @@ pub(super) fn render_loop(
                 blend.reset();
                 break;
             };
-            // Motion blur: the frame is the average of its views.
             let px = if blended {
                 blend.add(&px);
                 if !last {
@@ -407,7 +366,6 @@ pub(super) fn render_loop(
         let (capture, clip, backdrop, background) = {
             let mut s = lock(&state);
             h_build = Instant::now();
-            // Video export frames above are drawn without the grid; the screen's frame with it.
             crate::system_font::set_pixel_scale(
                 renderer.game_size().1 as f32 / render::VIRTUAL_HEIGHT,
             );
@@ -421,7 +379,6 @@ pub(super) fn render_loop(
             let capture = s.build_frame(&mut canvas, now, renderer.virtual_width());
             h_built = Instant::now();
             if let Some([x, y, _, h]) = safe {
-                // The margins in the interface's units.
                 let (side, edge) = (x as f32, y as f32);
                 let k = render::VIRTUAL_HEIGHT / h.max(1) as f32;
                 canvas.bleed([side * k, edge * k, side * k, edge * k]);
@@ -436,7 +393,6 @@ pub(super) fn render_loop(
                     }
                 }
             }
-            // Picked from a scripted key or a frame: the window thread applies it.
             if s.window_request.is_some() {
                 let _ = proxy.send_event(UserEvent::WindowRequest);
             }
@@ -446,7 +402,6 @@ pub(super) fn render_loop(
             let hide = s.cursor_hidden(now);
             if hide != cursor_hidden {
                 cursor_hidden = hide;
-                // The pointer resting on an edge of the area goes away with its frame.
                 if hide {
                     s.hover = None;
                 }
@@ -461,8 +416,7 @@ pub(super) fn render_loop(
                 window_theme = theme;
                 let _ = proxy.send_event(UserEvent::Theme(theme));
             }
-            // A new background (3 MB and more) waits a frame or two while pictures are going up,
-            // so the two never land on the GPU in one frame.
+            // Defer large background upload while picture uploads are in flight.
             let background = match &s.preview.bg_upload {
                 Some(image) => {
                     let bytes = image.as_ref().map_or(0, render::BgImage::bytes);
@@ -484,7 +438,6 @@ pub(super) fn render_loop(
             renderer.bg_blur = s.background_blur();
             renderer.bg_pan = crate::screens::select::song_select::background_lean(&s);
             renderer.bg_arrive = crate::screens::select::song_select::background_arrive(&s);
-            // A new background cross-fades from the previous one.
             let fade = if s.on_menu() {
                 MENU_BACKGROUND_FADE_MS
             } else if renderer.bg_arrive > 0.0 {
@@ -506,7 +459,6 @@ pub(super) fn render_loop(
         if let Some(image) = background {
             renderer.set_background(image);
         }
-        // The playfield / preview clip (fractions) plus the lists' (virtual units).
         let vw = canvas.width.max(1.0);
         let to_fraction = |[x, y, w, h]: [f32; 4]| {
             [
@@ -542,7 +494,7 @@ pub(super) fn render_loop(
         renderer.disc = canvas.disc.map(|d| (d, vw));
         renderer.blur = canvas.blur.clone();
         renderer.glitch = canvas.glitch;
-        // Before the present, which may wait while the window is still hidden.
+        // Send before present, which may block while the window is still hidden.
         if !first_frame_sent {
             first_frame_sent = true;
             let _ = proxy.send_event(UserEvent::FirstFrame);
@@ -558,7 +510,6 @@ pub(super) fn render_loop(
         );
         if let (Some(t0), Some(t1)) = (t0, t1) {
             let presented = Instant::now();
-            // Clock-sample-to-next-refresh: approximates how stale the previous frame was when shown.
             let sample_age = last_sample
                 .map(|s| (acquired - s).as_secs_f64() * 1000.0)
                 .unwrap_or(0.0);
@@ -581,8 +532,6 @@ pub(super) fn render_loop(
                         .take_gpu_ms()
                         .map(|ms| format!("  gpu {ms:.2} ms"))
                         .unwrap_or_default();
-                    // Overdraw: the pixels this frame's quads cover, in screens (TAIKO_PROFILE=shapes
-                    // also lists the biggest).
                     let target_h = renderer.size().1;
                     let area = |sh: &render::Shape| render::shape_pixels(sh, target_h);
                     let screen = (renderer.size().0 * renderer.size().1).max(1) as f32;
@@ -649,7 +598,7 @@ pub(super) fn render_loop(
             }
             h_end = done;
         }
-        // After the present: changing the swapchain needs no image held.
+        // Called after present so swapchain recreation doesn't wait on a held image.
         if let Some(fast) = frame_rate.frame(
             acquired,
             present != PresentChoice::Fifo,
@@ -661,34 +610,26 @@ pub(super) fn render_loop(
         }
 
         if present != PresentChoice::Fifo && cap > 0 {
-            // Fixed grid so frames are evenly spaced; resync to now if we fell behind (not
-            // `late + period`, which slept an entire extra frame after a slight overrun).
+            // Resync to now on overrun instead of `late + period`, which would sleep an extra frame.
             let period = Duration::from_secs_f64(1.0 / cap as f64);
             let late = Instant::now();
             next_frame = clock::next_frame_deadline(next_frame, late, period);
             sleep_until(next_frame);
         }
     }
-    // Closed before the frames counted it: the start went fine all the same.
     gpu_start::going();
     let _ = proxy.send_event(UserEvent::Stopped);
 }
 
 pub(super) struct App {
     pub(super) state: Arc<Mutex<State>>,
-    /// Last cursor icon set, so it is only changed when the hover target changes.
     pub(super) cursor: CursorIcon,
-    /// The pixel pointer (None if the platform refused it: the system one is used).
     pub(super) cursors: Option<cursor::Cursors>,
-    /// The accent `cursors` were made in.
     pub(super) cursor_accent: u32,
     pub(super) cursor_hidden: bool,
     pub(super) window: Option<Arc<Window>>,
-    /// The window takes input methods (Japanese, ...): only while text is being typed, so a
-    /// song's keys never wait on one.
     #[cfg(not(target_os = "android"))]
     pub(super) ime_area: Option<[f64; 4]>,
-    /// Kept to make a surface for each new window (Android, after coming back from the background).
     pub(super) instance: Option<wgpu::Instance>,
     pub(super) render_thread: Option<JoinHandle<()>>,
     pub(super) proxy: EventLoopProxy<UserEvent>,
@@ -706,7 +647,6 @@ impl App {
 
 impl App {
     fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
-        // A new UI colour: the pointer is drawn in it too.
         if self.cursors.is_some()
             && self.cursor_accent != render::accent()
             && let Some(window) = &self.window
@@ -736,15 +676,13 @@ impl App {
                     lock(&self.state).key_released_at(code, at);
                     return;
                 }
-                // Synthetic presses are keys already held when the window gets focus (the Tab of
-                // an Alt+Tab back into the game): not real presses.
+                // Ignore synthetic presses (keys already held when regaining focus, e.g. Alt+Tab).
                 if event.state != ElementState::Pressed || is_synthetic {
                     return;
                 }
                 let code = match event.physical_key {
                     PhysicalKey::Code(code) => code,
-                    // Android's Back button / gesture has no key code, only this name; it does
-                    // what Escape does (pause, close, go back).
+                    // Android Back has no physical KeyCode, only BrowserBack.
                     _ if event.logical_key == Key::Named(NamedKey::BrowserBack) => KeyCode::Escape,
                     _ => return,
                 };
@@ -768,8 +706,6 @@ impl App {
                     winit::event::Ime::Preedit(text, _) => s.ime_preedit = text,
                     winit::event::Ime::Commit(text) => {
                         s.ime_preedit.clear();
-                        // Typed like the on-screen keyboard's text (Android): a key with no
-                        // meaning of its own, carrying each character.
                         let at = Instant::now();
                         if s.text_input_key(KeyCode::Lang1, Some(&text), false) {
                             return;
@@ -853,7 +789,6 @@ impl App {
                     self.cursor = icon;
                     self.set_cursor(icon);
                 }
-                // Moving brings a hidden pointer back at once, not a frame later.
                 if self.cursor_hidden && !lock(&self.state).cursor_hidden(Instant::now()) {
                     self.cursor_hidden = false;
                     if let Some(w) = &self.window {
@@ -872,9 +807,7 @@ impl App {
         }
     }
 
-    /// The screen the window is on: its size, modes and refresh. Read again as the window is
-    /// resized, moved or focused: on Wayland it isn't known until the window is on screen, and
-    /// the window can go to another one.
+    // Re-read on move/resize/focus because Wayland doesn't report monitor info until mapped.
     fn read_monitor(&self) {
         let Some(m) = self.window.as_ref().and_then(|w| w.current_monitor()) else {
             return;
@@ -900,22 +833,18 @@ impl App {
         }
     }
 
-    /// The window's new size (a resize event, or a size requested and granted at once).
     fn resized(&mut self, size: winit::dpi::PhysicalSize<u32>) {
         self.read_monitor();
         let mut s = lock(&self.state);
         s.want_size = Some((size.width, size.height));
         s.set_window(size.width as f32, size.height as f32);
         s.refresh_presets();
-        // Out of fullscreen, the size is remembered for the next start (saved once it stops
-        // changing: dragging an edge resizes many times a second).
         if !s.fullscreen && size.width > 0 && size.height > 0 {
             s.cfg.window_size = Some((size.width, size.height));
             s.window_resized_at = Some(Instant::now());
         }
     }
 
-    /// Lets input methods in while text is being typed, and keeps them out otherwise.
     #[cfg(not(target_os = "android"))]
     fn update_ime(&mut self) {
         let Some(window) = &self.window else { return };
@@ -938,7 +867,6 @@ impl App {
         self.ime_area = area;
     }
 
-    /// A window size picked in settings: out of fullscreen if need be, then that size.
     fn apply_window_request(&mut self) {
         let Some(window) = &self.window else { return };
         let mut s = lock(&self.state);
@@ -954,7 +882,7 @@ impl App {
         s.cfg.window_size = Some((w, h));
         s.cfg.save();
         drop(s);
-        // Granted at once (Wayland): no resize event comes for it.
+        // Granted immediately on Wayland without emitting a Resized event.
         if let Some(size) = granted {
             self.resized(size);
         }
@@ -964,7 +892,6 @@ impl App {
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(window) = &self.window {
-            // Back from the background (Android): the old window is gone, draw into the new one.
             let Some(instance) = &self.instance else {
                 return;
             };
@@ -1000,12 +927,10 @@ impl ApplicationHandler<UserEvent> for App {
             Some((w, h)) => attrs.with_inner_size(winit::dpi::PhysicalSize::new(w, h)),
             None => attrs.with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0)),
         };
-        // Windows paints a new window white until something draws into it, and setting up the
-        // graphics card takes a moment: keep it hidden until the first frame (`FirstFrame`).
+        // Keep hidden on Windows until the first frame to avoid a white flash.
         #[cfg(windows)]
         let attrs = attrs.with_visible(false);
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
-        // Shown anyway if the first frame never comes (the render thread died starting up).
         #[cfg(windows)]
         {
             let proxy = self.proxy.clone();
@@ -1033,8 +958,6 @@ impl ApplicationHandler<UserEvent> for App {
         }
         #[cfg_attr(not(windows), allow(unused_mut))]
         let mut api = lock(&self.state).cfg.graphics_api.clone();
-        // The last start crashed in the graphics driver: step to the next backend
-        // (`auto`/`dx12` -> `vulkan` -> `gl`, kept so the next start doesn't crash again).
         #[cfg(windows)]
         if gpu_start::failed_last_time()
             && let Some(next) = super::gpu::startup_crash_fallback(&api)
@@ -1048,8 +971,6 @@ impl ApplicationHandler<UserEvent> for App {
             s.cfg.graphics_api = api.clone();
             s.cfg.save();
         }
-        // The last run crashed in an overlay or capture hook while drawing with Vulkan: the
-        // same, they get along with DX12 (and it would crash again).
         #[cfg(windows)]
         if gpu_start::hook_crashed_last_time() && api == "auto" {
             eprintln!(
@@ -1064,7 +985,6 @@ impl ApplicationHandler<UserEvent> for App {
             event_loop.owned_display_handle(),
         ));
         desc.backends = graphics_backends(&api);
-        // WGPU_BACKEND still has the last word.
         let instance = wgpu::Instance::new(desc.with_env());
         gpu_start::starting();
         let present = lock(&self.state).cfg.present;
@@ -1072,7 +992,6 @@ impl ApplicationHandler<UserEvent> for App {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("failed to initialise GPU: {e}");
-                // Without a console the window just closed: say why.
                 #[cfg(windows)]
                 crash_box(&format!(
                     "taiko.rs couldn't start the graphics card, so it closed.\n\n{e}\n\nUpdating the graphics driver usually fixes this. If it doesn't, send this message in #bugs on the taiko.rs Discord."
@@ -1123,8 +1042,7 @@ impl ApplicationHandler<UserEvent> for App {
                 renderer.backend == wgpu::Backend::Vulkan && s.cfg.graphics_api == "auto",
                 Ordering::Relaxed,
             );
-            // What it could do, not what was asked: OpenGL on Linux has only vsync, and that
-            // mustn't become the setting (it stayed vsync after going back to Vulkan).
+            // Store actual rather than requested mode (e.g. Linux GL only supports vsync).
             s.present = renderer.present;
             s.present_modes = renderer.present_choices();
             s.refresh_hz = refresh_hz;
@@ -1144,7 +1062,6 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = proxy.send_event(UserEvent::Pad(event));
             });
         }
-        // Input only wakes this thread when there is something to do.
         event_loop.set_control_flow(ControlFlow::Wait);
         self.cursors = cursor::Cursors::new(event_loop, window.scale_factor());
         self.cursor_accent = render::accent();
@@ -1153,8 +1070,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.set_cursor(self.cursor);
     }
 
-    /// Android only: the window is about to be destroyed. The render thread must let go of its
-    /// surface first, so wait (briefly) until it has.
+    // Android: wait for the render thread to release its surface before window destruction.
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         {
             let mut s = lock(&self.state);
@@ -1232,12 +1148,10 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         lock(&self.state).quit = true;
-        // The Discord status goes with the game (dropping it clears it and says goodbye).
         let discord = lock(&self.state).discord.take();
         drop(discord);
         if let Some(t) = self.render_thread.take() {
-            // A vsync'd present can block indefinitely while the window is minimised; don't let
-            // that keep the game from closing.
+            // Vsync present can block indefinitely while minimized; don't hang exit.
             let deadline = Instant::now() + Duration::from_millis(750);
             while !t.is_finished() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(5));
@@ -1286,7 +1200,6 @@ impl State {
             && crash
                 .as_ref()
                 .is_some_and(|r| send_crash_report(&cfg.online_server, r));
-        // Pictures are on the website of our own server only (and kept on disk between runs).
         let own_server = online::is_official(&cfg.online_server);
         let avatars = avatars::Avatars::new(
             own_server.then(|| online::WEBSITE.to_string()),

@@ -1,13 +1,9 @@
-//! Starting the game: the command line (desktop), `android_main`, and `run`.
-
 #[allow(unused_imports)]
 use crate::*;
 
 use super::crash::log_crashes;
 use super::run_loop::App;
 
-/// Starts loading update notes in the background, and notes this build as started.
-/// The caller keeps the view pending until a nonempty list of changes is available.
 pub(super) fn whats_new(cfg: &mut Config) -> Option<changelog::View> {
     let build = update::BUILD?;
     if cfg.last_build == build {
@@ -24,8 +20,6 @@ pub(super) fn whats_new(cfg: &mut Config) -> Option<changelog::View> {
     }
 }
 
-/// Desktop entry point: the command line, then the game.
-/// `--recalc-pp`: see `taiko_recalc`.
 pub fn recalc_pp(args: &[String]) -> Result<(), String> {
     taiko_recalc::run(args)
 }
@@ -33,7 +27,6 @@ pub fn recalc_pp(args: &[String]) -> Result<(), String> {
 pub fn desktop_main() {
     let cfg = Config::load();
     config::set_data_folder(cfg.data_folder.clone());
-    // Only where a crash ends the game (release builds), as with panics.
     #[cfg(windows)]
     if cfg!(panic = "abort") {
         super::crash::native_crashes::install();
@@ -44,15 +37,11 @@ pub fn desktop_main() {
     args.retain(|a| a != "--auto");
     let skip_splash = args.iter().any(|a| a == "--skip-splash");
     args.retain(|a| a != "--skip-splash");
-    // A `taiko-rs://` link (a score's "Watch replay" button): the running game opens it, else
-    // this one does.
     let link = args.iter().find_map(|a| link::parse(&a.to_string_lossy()));
     args.retain(|a| link::parse(&a.to_string_lossy()).is_none());
     if link.is_some_and(link::forward) {
         return;
     }
-    // A `.rsz` opened from the file manager (some pass it as a file:// URL): imported, by the
-    // running game if there is one.
     for a in &mut args {
         if let Some(path) = link::file_url(&a.to_string_lossy()) {
             *a = path;
@@ -88,7 +77,6 @@ pub fn desktop_main() {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .expect("event loop");
-    // Scripted runs (tests) neither take links nor become their handler.
     if std::env::var_os("TAIKO_SHOTS").is_none() && std::env::var_os("TAIKO_INPUT").is_none() {
         let proxy = event_loop.create_proxy();
         link::listen(move |arrival| {
@@ -102,8 +90,6 @@ pub fn desktop_main() {
     run(cfg, args, auto, skip_splash, link, opens, event_loop);
 }
 
-/// Android entry point (the native activity's `android_main`): no command line, the app's own
-/// storage for settings and songs.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub(crate) fn android_main(app: winit::platform::android::activity::AndroidApp) {
@@ -118,8 +104,6 @@ pub(crate) fn android_main(app: winit::platform::android::activity::AndroidApp) 
     run(cfg, Vec::new(), false, false, None, Vec::new(), event_loop);
 }
 
-/// Scans the library, opens audio and runs the game until it quits. `args`: songs folders, map
-/// folders, .osz or a single .osu to play; empty = the usual song folders. `link`: a score to open.
 pub(crate) fn run(
     mut cfg: Config,
     args: Vec<PathBuf>,
@@ -137,14 +121,12 @@ pub(crate) fn run(
     tact::set(cfg.tact);
     od_override::set(cfg.od_override);
     multiverse::set_note_colours(cfg.note_colours);
-    // A custom set's update cut off between its two renames is finished (or undone) first.
     for s in custom::store::recover(&config::custom_dir()) {
         eprintln!("custom maps: recovered {}", s.folder.display());
     }
     let inputs = library::startup_inputs(&args, &cfg);
     let songs_dir = download_dir(&inputs);
     let songs_dirs_for_db: Vec<PathBuf> = inputs.iter().filter(|p| p.is_dir()).cloned().collect();
-    // A map or archive given on the command line is played or opened alone.
     let scan = if args.iter().any(|a| inputs.contains(a)) {
         start_scan(inputs)
     } else {
@@ -171,13 +153,10 @@ pub(crate) fn run(
     crate::online::set_install_id(cfg.install_id.clone());
     cfg.save();
 
-    // A single .osu on the command line goes straight into gameplay.
     let play_when_scanned = args.len() == 1
         && args[0]
             .extension()
             .is_some_and(|e| e == "osu" || e == "tko");
-    // No splash or warning before a map given on the command line, or in scripted runs
-    // (TAIKO_SPLASH=1 and TAIKO_WARNING=1 force them).
     let scripted =
         std::env::var_os("TAIKO_SHOTS").is_some() || std::env::var_os("TAIKO_INPUT").is_some();
     let want_splash = std::env::var_os("TAIKO_SPLASH").is_some()
@@ -228,7 +207,6 @@ pub(crate) fn run(
     event_loop.run_app(&mut app).expect("run");
 }
 
-/// `taiko-rs --info map.osu...`: prints what the converter produced, for checking maps headlessly.
 pub(crate) fn info(path: &std::path::Path) {
     let map = match beatmap::load(path) {
         Ok(m) => m,

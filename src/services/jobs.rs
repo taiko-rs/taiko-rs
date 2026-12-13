@@ -1,8 +1,3 @@
-//! Work on another thread whose one result a frame picks up (docs/client-refactor-next-steps.md,
-//! S3). A `Job` is idle until work starts, busy while it runs, and idle again once its result
-//! has been taken or its thread ended without one. Dropping or cancelling a job drops its
-//! receiving end: the thread runs to its end and its result goes nowhere.
-
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 pub(crate) struct Job<T> {
@@ -15,7 +10,6 @@ impl<T> Default for Job<T> {
     }
 }
 
-/// Work started elsewhere that sends its one result to the receiver.
 impl<T> From<Receiver<T>> for Job<T> {
     fn from(rx: Receiver<T>) -> Self {
         Self::from_receiver(rx)
@@ -23,7 +17,6 @@ impl<T> From<Receiver<T>> for Job<T> {
 }
 
 impl<T: Send + 'static> Job<T> {
-    /// Runs `work` on a thread of its own.
     pub(crate) fn spawn(work: impl FnOnce() -> T + Send + 'static) -> Self {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -34,7 +27,6 @@ impl<T: Send + 'static> Job<T> {
 }
 
 impl<T: Send + 'static> Job<T> {
-    /// `spawn` for work the game's own threads come before: the CPU left over after them.
     pub(crate) fn spawn_below_normal(work: impl FnOnce() -> T + Send + 'static) -> Self {
         Self::spawn(move || {
             super::workers::set_priority(super::workers::Priority::BelowNormal);
@@ -44,34 +36,27 @@ impl<T: Send + 'static> Job<T> {
 }
 
 impl<T> Job<T> {
-    /// No work.
     pub(crate) const fn idle() -> Self {
         Self { rx: None }
     }
 
-    /// Work started elsewhere that sends its one result to `rx`.
     pub(crate) fn from_receiver(rx: Receiver<T>) -> Self {
         Self { rx: Some(rx) }
     }
 
-    /// Whether no work is running: none was started, or its result was taken, or it ended
-    /// without one.
     pub(crate) fn is_idle(&self) -> bool {
         self.rx.is_none()
     }
 
-    /// Whether work is running and its result hasn't been taken.
     pub(crate) fn is_busy(&self) -> bool {
         self.rx.is_some()
     }
 
-    /// The result, once, when it has come; the job is idle after it.
     pub(crate) fn poll(&mut self) -> Option<T> {
         self.poll_ended().flatten()
     }
 
-    /// Like `poll`, but also says when the work ended without a result (its thread panicked):
-    /// `Some(None)` then. The job is idle after either.
+    // Returns Some(None) if the worker ended without sending a result; marks idle after.
     pub(crate) fn poll_ended(&mut self) -> Option<Option<T>> {
         let ended = match self.rx.as_ref()?.try_recv() {
             Ok(result) => Some(result),
@@ -82,14 +67,10 @@ impl<T> Job<T> {
         Some(ended)
     }
 
-    /// The result, waiting for it if the work is still running; None when it ended without
-    /// one or none was started. The job is idle after.
     pub(crate) fn wait(&mut self) -> Option<T> {
         self.rx.take()?.recv().ok()
     }
 
-    /// Every message sent so far, for work that sends several (a part, then the whole); the job
-    /// is idle once its thread has ended and they have all been taken.
     pub(crate) fn poll_all(&mut self) -> Vec<T> {
         let Some(rx) = &self.rx else {
             return Vec::new();
@@ -108,7 +89,6 @@ impl<T> Job<T> {
         got
     }
 
-    /// Stops waiting for the work: its result, if it still comes, is dropped.
     pub(crate) fn cancel(&mut self) {
         self.rx = None;
     }
@@ -119,7 +99,6 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    /// Polls `job` until it has something to say, for at most a few seconds.
     fn wait<T>(job: &mut Job<T>) -> Option<Option<T>> {
         let until = Instant::now() + Duration::from_secs(5);
         while Instant::now() < until {

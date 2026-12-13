@@ -1,16 +1,11 @@
-//! Song select itself, and the main menu over it (`State::on_menu`). What it shows is
-//! `State::select`, which the screens of its group (`Screen::song_select`) share.
-
 use super::super::lobby::Lobby;
 use super::super::screen::{Frame, Key, Screen};
 use crate::*;
 
 mod classic;
 
-/// Song select (and the main menu over it).
 pub(crate) struct SongSelect;
 
-/// The source tab Ctrl and a digit (1 to 4) go to, 0 first.
 fn source_digit(code: KeyCode) -> Option<usize> {
     [
         KeyCode::Digit1,
@@ -23,9 +18,6 @@ fn source_digit(code: KeyCode) -> Option<usize> {
 }
 
 impl State {
-    /// The song menu has every key while it's open: the arrows walk its items and Enter does the
-    /// one they're on; any other key only closes it, so nothing reaches the list under it (Enter
-    /// there would start the map).
     fn song_menu_key(&mut self, code: KeyCode, window: Option<&Window>) {
         if matches!(
             code,
@@ -172,7 +164,6 @@ impl Screen for SongSelect {
         }
         match () {
             () if state.modifiers_ctrl && code == KeyCode::KeyF => state.select.searching = true,
-            // In the search box the keys that have a job here otherwise (speed's [ and ]) type.
             () if state.select.searching
                 && !state.modifiers_ctrl
                 && matches!(code, KeyCode::BracketLeft | KeyCode::BracketRight) =>
@@ -191,7 +182,6 @@ impl Screen for SongSelect {
                 state.open_preview()
             }
             () if state.modifiers_ctrl && code == KeyCode::KeyD => state.open_download(),
-            // The sort and filter panel; with Shift, straight to the next sort.
             () if state.modifiers_ctrl && code == KeyCode::KeyS => {
                 if state.modifiers_shift {
                     state.cycle_sort(1);
@@ -213,7 +203,6 @@ impl Screen for SongSelect {
                     state.update_set(i);
                 }
             }
-            // `Hotkey::RefreshSongs`, on whatever key the player gave it.
             () if code == KeyCode::F13 => state.refresh_library(true),
             () if code == KeyCode::F4 && state.cfg.clear_lamps => {
                 state.select.clears_open = true;
@@ -249,18 +238,15 @@ impl Screen for SongSelect {
             {
                 state.browse_songs_folder();
             }
-            // The search and the filters.
             () if state.modifiers_ctrl && code == KeyCode::Backspace => {
                 state.select.filter.clear();
                 state.select.tabs.filters = ui::Filters::default();
                 state.select.refilter(&state.library);
             }
-            // In the search box Delete clears what's typed, as in the game's other boxes.
             () if code == KeyCode::Delete && state.select.searching => {
                 state.select.filter.clear();
                 state.select.refilter(&state.library);
             }
-            // The selected difficulty; with Shift, its whole set. Asked first.
             () if code == KeyCode::Delete => {
                 if let Some(i) = state.select.selected() {
                     state.ask_delete(i, state.modifiers_shift);
@@ -287,7 +273,6 @@ impl Screen for SongSelect {
     }
 
     fn draw(&mut self, state: &mut State, canvas: &mut Canvas, frame: &Frame) -> Option<Scene> {
-        // The camera between the menu and song select, a frame on.
         let dt = canvas.dt_ms;
         let shift = match state.menu_shift.as_mut() {
             Some(s) if menu_shift::animated() => s
@@ -298,8 +283,6 @@ impl Screen for SongSelect {
         if shift.is_none() {
             state.menu_shift = None;
         }
-        // Song select's routes drift on wherever they're drawn, and swell with a kiai as the
-        // menu's do; leaving, they clear off.
         state.song_routes.clock += dt;
         if !state.on_menu() {
             let kiai = state.cfg.kiai_effects && !state.music_paused && state.preview.kiai();
@@ -319,7 +302,6 @@ impl Screen for SongSelect {
         }
         match shift {
             Some((t, into, flying)) => {
-                // The camera carries the routes; the lean starts again from none once it's there.
                 state.select.parallax = [0.0; 2];
                 draw_shift(state, canvas, frame, t, into, flying)
             }
@@ -335,13 +317,8 @@ impl Screen for SongSelect {
                 );
                 draw_menu(state, canvas, frame, Layer::Whole);
             }
-            // 1.0's song select: nothing behind it but the map's picture.
             None if state.select.classic => classic::draw_songs_classic(state, canvas, frame),
             None => {
-                // The routes behind lean a little away from the pointer: sharp, as the main
-                // menu's, and calmed (`routes_brightness`) for the text over them.
-                // Over the map's picture, under the routes: the cold ground (the main menu's
-                // look on a computer).
                 if !state.select.legacy && !mobile::active() {
                     style::ground(canvas, 1.0);
                 }
@@ -355,7 +332,6 @@ impl Screen for SongSelect {
                 }
                 let routes = canvas.shapes.len();
                 draw_crowd(state, canvas, frame.now, true, 1.0, 1.0);
-                // A pointer off the window (or none) leans nothing.
                 let (mx, my) = canvas.mouse;
                 let pointer = (0.0..=canvas.width).contains(&mx)
                     && (0.0..=render::VIRTUAL_HEIGHT).contains(&my);
@@ -376,18 +352,13 @@ impl Screen for SongSelect {
     }
 }
 
-/// What of the main menu a frame draws.
 #[derive(Clone, Copy)]
 enum Layer {
-    /// All of it: the menu is up.
     Whole,
-    /// Only the routes behind it, which stay put while the camera moves.
     Routes,
-    /// The rest, moved by the camera (`cam` of a screen right), the note `away` left out.
     Front { cam: f32, away: Option<menu::Item> },
 }
 
-/// The main menu (or the music player over it), as much of it as `layer` says.
 fn draw_menu(state: &mut State, canvas: &mut Canvas, frame: &Frame, layer: Layer) {
     if matches!(layer, Layer::Whole) {
         state.board_rect = None;
@@ -468,34 +439,24 @@ fn draw_menu(state: &mut State, canvas: &mut Canvas, frame: &Frame, layer: Layer
             crate::last_man::draw_banner(canvas, countdown);
         }
     }
-    // The camera has moved on: the menu goes the other way.
     if let Layer::Front { cam, .. } = layer {
         let dx = render::snap_art_delta(-cam * canvas.width);
         canvas.transform_since(start, [0.0, 0.0], 1.0, dx, 0.0);
     }
 }
 
-/// The lane of actions under song select's preview in the main menu's look (all but Legacy):
-/// its height, and how much of the screen's width its Play end takes.
 const ACTIONS_H: f32 = crate::ui::FOOT_ROW_H;
 const PLAY_SHARE: f32 = 0.16;
-/// How long the die rolls when Random is pressed, a face to each `style::DICE_ROLL` step.
 pub(crate) const DICE_ROLL_MS: f32 = 300.0;
-/// The mods' badges on the lane of actions (`action_mod_badges`): their height, the least room
-/// they are drawn in, how many show at most (the rest counted on a `+N` chip), the room between
-/// two of them, and between the group and Random and Play.
 const MOD_BADGE_H: f32 = style::BADGE_ROW_H;
 const MOD_BADGES_MIN: f32 = 24.0;
 const MOD_BADGES_SHOWN: usize = 4;
 const MOD_BADGE_GAP: f32 = style::BADGE_ROW_GAP;
 const MOD_GROUP_GAP: f32 = 10.0;
-/// The least Play gets on a narrow column, for Mods and Random to keep their words.
 const PLAY_MIN_W: f32 = 90.0;
-/// How far the lane's buttons are in from its edges, and the room between two of them.
 const ACTIONS_INSET: f32 = crate::ui::FOOT_ROW_INSET;
 const ACTIONS_GAP: f32 = 6.0;
 
-/// How wide every mod's badge comes out side by side (`action_mod_badges` with room for all).
 fn all_badges_width(mods: mods::Mods) -> f32 {
     let size = style::text::CAPTION;
     let list: Vec<mods::Mod> = mods.iter().collect();
@@ -508,9 +469,6 @@ fn all_badges_width(mods: mods::Mods) -> f32 {
         + list.len().saturating_sub(1) as f32 * MOD_BADGE_GAP
 }
 
-/// The mods that are on as badges from `x` along `y` within `room` (the lane of actions), each
-/// in its mod select column's colour: at most `MOD_BADGES_SHOWN`, the rest (and any past the
-/// room) counted on a last `+N` chip. Hands back their width.
 fn action_mod_badges(c: &mut Canvas, x: f32, y: f32, mods: mods::Mods, room: f32) -> f32 {
     let chips: Vec<(&str, u32)> = mods
         .iter()
@@ -519,8 +477,6 @@ fn action_mod_badges(c: &mut Canvas, x: f32, y: f32, mods: mods::Mods, room: f32
     style::badge_row(c, [x, y], &chips, room, MOD_BADGES_SHOWN)
 }
 
-/// Over the lane of actions' mods (under the pointer), every mod that's on by name, above the
-/// badges at `[x, y]`.
 fn mods_tip(c: &mut Canvas, [x, y]: [f32; 2], mods: mods::Mods) {
     let size = style::text::CAPTION;
     let lines: Vec<String> = mods
@@ -551,7 +507,6 @@ fn mods_tip(c: &mut Canvas, [x, y]: [f32; 2], mods: mods::Mods) {
     }
 }
 
-/// The face Random's die shows `now`, pressed `at`: it rolls through a few, then rests on five.
 fn dice_face(at: Option<Instant>, now: Instant) -> &'static style::Icon {
     let rolled = at.map_or(f32::INFINITY, |at| {
         now.saturating_duration_since(at).as_secs_f32() * 1000.0 / DICE_ROLL_MS
@@ -563,9 +518,6 @@ fn dice_face(at: Option<Instant>, now: Instant) -> &'static style::Icon {
         [((rolled * style::DICE_ROLL.len() as f32) as usize).min(style::DICE_ROLL.len() - 1)]
 }
 
-/// How tall song select lays itself out (`render::Canvas::begin_space`): on a computer in the
-/// main menu's look, the interface's own space (720 at scale 1: a unit a pixel at 720p, 1.5 at
-/// 1080p); the Legacy layout and a phone keep the screen's 480.
 fn space_height(state: &State) -> f32 {
     if state.select.legacy || mobile::active() {
         render::VIRTUAL_HEIGHT
@@ -574,8 +526,6 @@ fn space_height(state: &State) -> f32 {
     }
 }
 
-/// The widest song select gets in its space: in the interface's own, a screen wider than 2:1
-/// (21:9) has it in its middle, the list and the panel no further apart than on 16:9's.
 fn space_width(state: &State) -> f32 {
     if space_height(state) == render::VIRTUAL_HEIGHT {
         f32::INFINITY
@@ -584,8 +534,6 @@ fn space_width(state: &State) -> f32 {
     }
 }
 
-/// How song select's text comes out in its space (`render::TextSizes`): bigger than the rest
-/// in the interface's own, so a caption stays as many pixels as it was.
 fn space_text(state: &State) -> render::TextSizes {
     if space_height(state) == render::VIRTUAL_HEIGHT {
         render::TextSizes::SAME
@@ -594,22 +542,15 @@ fn space_text(state: &State) -> render::TextSizes {
     }
 }
 
-/// What the right column shows of the selected map besides the library's entry.
 struct SplitShown<'a> {
     stars: Option<f32>,
     status: Option<(&'a str, u32)>,
     liked: Option<bool>,
-    /// The map the details show (the EPIC burst goes with it).
     path: Option<&'a std::path::Path>,
 }
 
-/// How far in from the column's sides the lines between its sections run: across all of it
-/// (the details' own lines run within their text's edges).
 pub(crate) const COLUMN_RULE_INSET: f32 = 0.0;
 
-/// The right column's sections in `rect`, top down: the details as tall as what's on them
-/// (`preview::compact_head`, the same for every map), the row of tabs, and the body under it,
-/// all the rest, for the tab shown (the preview, or the local or online leaderboard).
 pub(crate) fn column_sections([x, y, w, h]: [f32; 4]) -> [[f32; 4]; 3] {
     let gap = style::space::SECTION;
     let usable = (h - gap).max(0.0);
@@ -623,7 +564,6 @@ pub(crate) fn column_sections([x, y, w, h]: [f32; 4]) -> [[f32; 4]; 3] {
     ]
 }
 
-/// The tab the right column's body shows.
 fn column_tab(state: &State) -> ColumnTab {
     match (state.column_preview, state.board_online) {
         (true, _) => ColumnTab::Preview,
@@ -632,9 +572,6 @@ fn column_tab(state: &State) -> ColumnTab {
     }
 }
 
-/// The main menu's look: the right column in `rect` (`column_sections`): the map's details, the
-/// row of tabs, and under it all the rest for the tab shown: the autoplay with its drum and the
-/// map's density under it, or the leaderboard.
 fn draw_split_column(
     state: &mut State,
     canvas: &mut Canvas,
@@ -644,8 +581,6 @@ fn draw_split_column(
 ) {
     let [head, tabs, body] = column_sections(rect);
     let tab = column_tab(state);
-    // On the column's one panel (drawn by the caller), the details parted from the tabs by a
-    // line in the room between them, no box round each.
     let y = tabs[1] - style::space::SECTION / 2.0;
     style::rule(
         canvas,
@@ -681,8 +616,6 @@ fn draw_split_column(
     state.preview.hide_end = false;
     state.preview.split = None;
     state.preview.bare = false;
-    // An EPIC map: the music's spectrum round its pill, and on landing on it a glint across the
-    // details and sparks out of the pill.
     if let Some([ex, ey]) = state.preview.epic_at {
         let engine = state.audio.as_ref();
         let fx = &mut state.epic_fx;
@@ -702,7 +635,6 @@ fn draw_split_column(
         render::animations(),
     );
     fx.burst.draw(canvas, head, canvas.dt_ms);
-    // The details of the map before go out within the column.
     let [x, y, w, h] = rect;
     canvas.clip_since(start, x - 2.0, y - 2.0, w + 4.0, h + 4.0);
     let view = scope_view(state);
@@ -725,7 +657,6 @@ fn scope_view(state: &State) -> ScopeView {
     }
 }
 
-/// The friends' names and the player's own, which the Friends scope keeps.
 fn friend_names(state: &State) -> Vec<String> {
     let me = &state.cfg.online_user;
     state
@@ -737,7 +668,6 @@ fn friend_names(state: &State) -> Vec<String> {
         .collect()
 }
 
-/// What an empty board says when its scope left nothing.
 fn scope_note(state: &State, view: &ScopeView, online: bool) -> Option<String> {
     let logged_in = state
         .mp_menu
@@ -747,8 +677,6 @@ fn scope_note(state: &State, view: &ScopeView, online: bool) -> Option<String> {
     view.empty_note(online, logged_in, state.social.friends.len())
 }
 
-/// The selected map's leaderboard as the right column's body, `rect` (its tab shown): local or
-/// online, scrolled where it was, the player's best pinned at its bottom when not all of it fits.
 fn draw_board_section_for(
     state: &mut State,
     canvas: &mut Canvas,
@@ -764,7 +692,6 @@ fn draw_board_section_for(
         draw_board_section(canvas, rect, state.board_online, &shown);
         return;
     };
-    // Its hash is worked out off the frame (`known_hash_of`): no board for the moment until then.
     let Some(hash) = state.known_hash_of(i) else {
         let shown = BoardShown::Note(String::new());
         draw_board_section(canvas, rect, state.board_online, &shown);
@@ -775,9 +702,7 @@ fn draw_board_section_for(
         state.board_for = board_key;
         state.board_scroll = 0;
     }
-    // TJA charts have online boards only on a server with TJA boards.
     let online = state.board_online && state.has_online_board(&state.library[i]);
-    // Where the rows go and how many fit: with the best pinned under them where not all fit.
     let place = |total: usize| {
         let (_, all) = section_rows(rect, false);
         section_rows(rect, total > all)
@@ -850,7 +775,6 @@ fn draw_board_section_for(
                     best,
                 };
                 draw_board_section(canvas, rect, true, &shown);
-                // What the rows' clicks open: the rows shown, then the pinned best.
                 state.online_leaderboard = filtered
                     .iter()
                     .skip(first)
@@ -878,7 +802,6 @@ fn draw_board_section_for(
     state.board_rect = Some(space.rect_to_screen(rows_rect));
     let first = state.board_scroll;
     let shown_rows: Vec<&scores::ScoreRow> = all.iter().skip(first).take(fits).copied().collect();
-    // Every local play is the player's: their best is the board's first.
     let best = pinned.then(|| all[0]);
     let shown = BoardShown::Rows {
         rows: shown_rows
@@ -891,7 +814,6 @@ fn draw_board_section_for(
         best: best.map(|r| BoardLine::local(1, r)),
     };
     draw_board_section(canvas, rect, false, &shown);
-    // What the rows' clicks open: the rows shown, then the pinned best.
     state.leaderboard = shown_rows
         .iter()
         .chain(best.as_ref())
@@ -899,7 +821,6 @@ fn draw_board_section_for(
         .collect();
 }
 
-/// Play pressed (Enter, or a click on it): the map starts at once, in every layout.
 fn press_play(state: &mut State, i: usize) {
     state.start_loading(i);
 }
@@ -911,14 +832,10 @@ fn draw_songs(
     shift: Option<(menu_shift::Phases, bool)>,
     play_away: bool,
 ) {
-    // Song select lays itself out in a space of its own height, then maps it onto the screen.
-    // What it hands to others (where the Play note is, the mixer's floor, the leaderboard's rows)
-    // goes in the screen's units.
     let space = canvas.begin_space_in(space_height(state), space_text(state), space_width(state));
     let k = space.scale();
     state.select_scale = k;
     state.select_left = canvas.left;
-    // DT / HT show on the Mods button instead.
     state.select.rate_label =
         if (state.cfg.rate - 1.0).abs() > 1e-6 && state.cfg.mods.rate_override().is_none() {
             format!(
@@ -933,8 +850,6 @@ fn draw_songs(
         } else {
             String::new()
         };
-    // Each row's letter from the plays (worked out again only when they change), by the map
-    // hashes known: the ones not known yet are worked out off the frame.
     state.grades.refresh(&state.scores);
     state.select.clears.refresh(&state.scores);
     state.select.clear_lamps = state.cfg.clear_lamps;
@@ -945,14 +860,11 @@ fn draw_songs(
     state.select.list_share = state.cfg.song_list_share;
     state.select.banner = state.pick_to_edit || state.picking_lobby_map;
     let phone = mobile::active();
-    // Under the open sort and filter panel nothing lights up for the pointer: it's on the
-    // panel, drawn over all this.
     let pointer = canvas.mouse;
     if state.select.lens_ui.is_some() || state.select.clears_open {
         canvas.mouse = (f32::MIN, f32::MIN);
     }
     let left_start = canvas.shapes.len();
-    // On the way in from the menu the list's cards drop in one by one (the main menu's look).
     let cascade = shift
         .filter(|&(_, into)| into && !phone && !state.select.legacy)
         .map(|(ph, _)| ph.cascade);
@@ -976,9 +888,6 @@ fn draw_songs(
     }
     let lw = state.select.list_w(canvas.width);
     state.select.arriving = None;
-    // On the way from the menu: the search row comes on over the lane that folded into it,
-    // and the list's cards drop out of it one by one (`Select::draw`). On the way back the list
-    // goes up into it as one window, its bottom edge going up.
     if let Some((ph, _)) = shift {
         if cascade.is_some() {
             let [from, to] = state.select.list_shapes;
@@ -988,20 +897,14 @@ fn draw_songs(
             let [top, end] = state.select.frame_span();
             let bottom = top + ph.drop * (end - top);
             canvas.fade_since(left_start, ph.landed, 1.0);
-            // The list's window has no edge: its bottom is where the clip cuts it.
             canvas.clip_since(left_start, 0.0, 0.0, lw + 40.0, bottom);
         }
     }
-    // What's right of the list comes with the camera.
     let right_start = canvas.shapes.len();
-    // The panel beside the list: from `x`, `pw` wide, `panel_top` down to `panel_end`.
     let [x, panel_top, pw, panel_end] = if phone {
         state.mobile_select_panel(canvas.width)
     } else {
         let x = 24.0 + lw + style::space::PAD;
-        // Level with the list's frame (the Legacy layout keeps its own); in the main menu's look
-        // its top level with the search row's, the column one panel from there down to the
-        // list's bottom (unless the readout beside the search row has the place).
         let [top, end] = if state.select.legacy {
             [54.0, 436.0]
         } else if state.select.show_info {
@@ -1009,7 +912,6 @@ fn draw_songs(
         } else {
             [state.select.search_row(), state.select.frame_span()[1]]
         };
-        // Clear of the friends tab at the screen's right edge (17 of its units wide).
         let margin = if state.select.in_ui_space() {
             28.0
         } else {
@@ -1018,14 +920,12 @@ fn draw_songs(
         [x, top, canvas.width - x - margin, end]
     };
     state.board_rect = None;
-    // Always at full size (no longer dragged smaller).
     state.preview.size = preview::PREVIEW_SIZE.1;
     let selected_stars = state
         .select
         .selected()
         .and_then(|i| state.stars.get(i, rate));
     update_preview_pp(state, rate);
-    // The map the panel shows, and whether it's marked EPIC (its pill by the status).
     let shown_path = state
         .preview_target()
         .and_then(|i| state.library.get(i))
@@ -1051,20 +951,13 @@ fn draw_songs(
             .preview_target()
             .and_then(|i| state.library.get(i))
             .map(|e| state.select.is_liked(e));
-        // Two pages side by side, as on a phone: the preview, and the leaderboard
-        // the button slides to.
         let t = state.mob.slide_board(canvas.dt_ms);
         let step = pw + 24.0;
-        // The main menu's look (all but Legacy): no panel under the details, and the preview's
-        // lane runs on off the screen's right edge.
         let bare = !state.select.legacy;
-        // Under both pages: Legacy's one button, or the lane the menu's look puts the actions on.
         let actions_h = if bare { ACTIONS_H } else { PAGE_BUTTON_H };
         let panel_h = preview_panel_height(panel_top, panel_end, actions_h);
         let clip = [x - 2.0, panel_top - 2.0, pw + 4.0, panel_h + 4.0];
-        // The column leans against the pointer a little, the other way to what's behind: all of
-        // it as one, the actions' lane at its foot with the rest. What's under the pointer is
-        // worked out where it will be drawn (the pointer taken back by as much meanwhile).
+        // Shift mouse by inverse parallax so hit-testing matches drawn positions.
         let lean = if bare && shift.is_none() {
             state.select.parallax.map(|v| -v * DETAILS_LEAN / PARALLAX)
         } else {
@@ -1073,10 +966,7 @@ fn draw_songs(
         let mouse = canvas.mouse;
         canvas.mouse = (mouse.0 - lean[0], mouse.1 - lean[1]);
         let pages = canvas.shapes.len();
-        // The main menu's look: the details, the leaderboard and the preview, each a section of
-        // its own (no pages to slide between).
         if bare {
-            // One cold panel for the whole column, the actions' lane at its bottom under a line.
             style::cold_panel(canvas, [x, panel_top, pw, panel_end - panel_top]);
             let line_y = panel_top + panel_h + style::space::SECTION / 2.0;
             style::rule(
@@ -1096,8 +986,6 @@ fn draw_songs(
         }
         if t < 1.0 && !bare {
             let start = canvas.shapes.len();
-            // The way to the leaderboard is where the way back is on the board (its
-            // header's top right), so the mouse stays put going back and forth.
             let label = tr!("Leaderboard", "ランキング", "Рейтинг");
             let legacy_label = format!("{label} >");
             let bw = Canvas::text_width(7.0, &legacy_label) + 24.0;
@@ -1122,8 +1010,6 @@ fn draw_songs(
             state.preview.hide_end = false;
             state.preview.title_room = 0.0;
             state.preview.slid = 0.0;
-            // An EPIC map: the music's spectrum round its pill, and on landing on it a
-            // glint across the panel and sparks out of the pill.
             if let Some([ex, ey]) = state.preview.epic_at {
                 let engine = state.audio.as_ref();
                 let fx = &mut state.epic_fx;
@@ -1142,12 +1028,9 @@ fn draw_songs(
                 state.preview.epic_at,
                 render::animations(),
             );
-            // The panel as drawn: it shrinks to what it shows.
             let bottom = state.preview.panel_bottom.min(panel_top + panel_h);
             let panel = [x - t * step, panel_top, pw, bottom - panel_top];
             fx.burst.draw(canvas, panel, canvas.dt_ms);
-            // As the board's back button: 10 in from the frame, then the rows' scroll
-            // bar room (`board_tabs`, inside `pw - 28`).
             let (bx, by) = (x - t * step + pw - 18.0 - bw, panel_top + 10.0);
             canvas.button(
                 bx,
@@ -1183,29 +1066,18 @@ fn draw_songs(
         };
         let (by, bh) = (panel_end - actions_h, actions_h);
         if !bare {
-            // The Legacy layout keeps its one button.
             let label = Canvas::fit(8.0, panel_w - 12.0, play);
             let hit = hit::Hit::Key(KeyCode::Enter);
             canvas.button(panel_x, by, panel_w, bh, &label, 8.0, hit, true);
         } else {
-            // The main menu's look: a lane of its own from beside the list to the screen's
-            // margin, level with the panel's right edge (a raised surface, no lines round it),
-            // Mods and Random bare icons on it, and Play its end, filled with the accent.
             let w = canvas.width;
             let right = panel_x + panel_w;
-            // No strip round them: the buttons stand on their own.
-            // The volume mixer comes up above the lane, not over its buttons.
             state.volume.keep_above(by * k);
-            // Mods, Random and Play: blocks of one height inside the lane, on one middle line,
-            // as the main menu's music buttons sit by NOW PLAYING.
             let (inner_h, mid) = (bh - 2.0 * ACTIONS_INSET, by + bh / 2.0);
             let play_x = right - ACTIONS_INSET - (w * PLAY_SHARE).clamp(120.0, 200.0);
             let mods_word = tr!("Mods", "Mod", "Моды");
             let random = tr!("Random", "ランダム", "Случайная");
-            // A block button's rect starts 6 left of where it's put.
             let gx = panel_x + ACTIONS_INSET + 6.0;
-            // Mods and Random side by side at the left, always whole (their words never go):
-            // Play gives way for them on a narrow column, down to its least.
             let pair_w = style::icon_button_width(mods_word, None, 8.0)
                 + ACTIONS_GAP
                 + style::icon_button_width(random, None, 8.0);
@@ -1235,9 +1107,6 @@ fn draw_songs(
                 hit::Hit::Key(KeyCode::F2),
                 inner_h,
             );
-            // The mods that are on, each in its mod select column's colour, as a group in the
-            // room between Random and Play (a click on them opens the mod select too), followed
-            // by the speed stepper when no mod sets it and room allows.
             let from = rx + random_w + MOD_GROUP_GAP;
             let room = play_x - MOD_GROUP_GAP - from;
             draw_action_mods_and_rate(
@@ -1270,12 +1139,8 @@ fn draw_songs(
                 area.y += ly / canvas.height;
             }
         }
-        // The song list's right edge: the gap between the list's box (`ui`, ending
-        // at 28 + lw) and the panel (from 36 + lw), the grip in its middle.
         let dragging = matches!(state.split_drag, Some((hit::Hit::SplitList, ..)));
         if !phone {
-            // In the middle of the gap: the cards reach the list's edge in the interface's
-            // space (24 + lw), 4 short of it in the screen's.
             let gx = if state.select.in_ui_space() {
                 24.0 + lw + 2.0
             } else {
@@ -1345,8 +1210,6 @@ fn draw_songs(
         canvas.transform_since(right_start, [0.0, 0.0], 1.0, dx, 0.0);
     }
     canvas.mouse = pointer;
-    // The sort and filter panel hangs from the search row, in song select's units; the lists and
-    // a row's menu (where it was opened) go over everything, in the screen's.
     state.select.draw_lens_popup(canvas);
     canvas.end_space(space);
     state.select.draw_overlays(canvas, &state.library);
@@ -1404,7 +1267,6 @@ fn draw_board_page(
         state.board_for = board_key;
         state.board_scroll = 0;
     }
-    // TJA charts have online boards only on a server with TJA boards.
     let button = if state.board_online && state.has_online_board(&state.library[i]) {
         let friends = friend_names(state);
         let board = state.online_board(hash, relax).cloned().map(|res| {
@@ -1475,33 +1337,19 @@ fn draw_board_page(
     Some([x, top + BOARD_HEAD, pw + 18.0, fits as f32 * BOARD_ROW])
 }
 
-/// The routes behind song select past the menu's own (and those too, `base`) in the frame at
-/// `now`: `shown` of the way in, the camera `cam` of the way to song select, clearing off if it's
-/// leaving.
-/// How bright the menu's three note routes are behind song select: half, for its text to read
-/// over them (the menu is loud, song select is for reading). `cam` is how far the camera is
-/// towards song select, so they quieten as it gets there and come back on the way to the menu.
 const ROUTES_CALM: f32 = 0.5;
 
 fn routes_brightness(cam: f32) -> f32 {
     1.0 - (1.0 - ROUTES_CALM) * cam.clamp(0.0, 1.0)
 }
 
-/// How far the routes behind song select lean away from the pointer at most (virtual units),
-/// and how quickly they follow it (`render::approach`, ms).
 const PARALLAX: f32 = 6.0;
 const PARALLAX_TAU: f32 = 160.0;
-/// The map's picture behind leans the routes' way, less (it's further back): up to this much.
 const BG_LEAN: f32 = 3.0;
-/// The details lean the other way, a little (they're nearest).
 const DETAILS_LEAN: f32 = 2.0;
-/// A new map's picture behind song select comes in this much closer (0.04: 4%), easing back.
 const BG_ARRIVE: f32 = 0.04;
-/// How long a new map's picture behind song select fades in (ms).
 pub(crate) const BG_FADE_MS: f32 = 400.0;
 
-/// Song select in the main menu's look on a computer, animations on: its picture behind
-/// leans and arrives (`background_lean`, `background_arrive`).
 fn moving_backdrop(state: &State) -> bool {
     state.shot_view.is_none()
         && !state.select.legacy
@@ -1511,8 +1359,6 @@ fn moving_backdrop(state: &State) -> bool {
         && render::animations()
 }
 
-/// How the map's picture behind song select leans with the pointer (virtual units, the routes'
-/// way, `BG_LEAN` at most) and how far it can lean, which grows with the camera from the menu.
 pub(crate) fn background_lean(state: &State) -> [f32; 3] {
     if !moving_backdrop(state) {
         return [0.0; 3];
@@ -1526,8 +1372,6 @@ pub(crate) fn background_lean(state: &State) -> [f32; 3] {
     [dx, dy, BG_LEAN * there]
 }
 
-/// How much closer a new map's picture behind song select starts (`BG_ARRIVE`; none on the
-/// menu or elsewhere).
 pub(crate) fn background_arrive(state: &State) -> f32 {
     if moving_backdrop(state) && !state.on_menu() {
         BG_ARRIVE
@@ -1536,8 +1380,6 @@ pub(crate) fn background_arrive(state: &State) -> f32 {
     }
 }
 
-/// Where the routes lean to with the pointer at `(x, y)` (virtual units) on a `width` wide
-/// screen: away from it, `PARALLAX` at the screen's edges, none in its middle.
 pub(crate) fn parallax_target((x, y): (f32, f32), width: f32) -> [f32; 2] {
     let off = |v: f32, size: f32| -((v / size.max(1.0)) * 2.0 - 1.0).clamp(-1.0, 1.0) * PARALLAX;
     [off(x, width), off(y, render::VIRTUAL_HEIGHT)]
@@ -1577,7 +1419,6 @@ fn draw_crowd_routes(
         universe,
         kiai,
     } = state.song_routes;
-    // In a kiai each beat kicks them, as on the menu.
     let kick = state
         .preview
         .beat()
@@ -1601,10 +1442,6 @@ fn draw_crowd_routes(
     menu_notes::draw_more(canvas, &view, clock, universe, crowd);
 }
 
-/// A frame on the way between the menu and song select, `t` of the way to song select: the
-/// routes stay, the menu's lane folds up into the search row as the camera moves right, song
-/// select comes with the camera, the menu goes the other way, and the hit note (`flying`) flies
-/// to its button.
 fn draw_shift(
     state: &mut State,
     canvas: &mut Canvas,
@@ -1615,7 +1452,6 @@ fn draw_shift(
 ) {
     let w = canvas.width;
     let ph = menu_shift::phases(t);
-    // Song select's cold ground comes on with the camera (the main menu's look on a computer).
     if !state.select.legacy && !mobile::active() {
         style::ground(canvas, ph.cam);
     }
@@ -1625,7 +1461,6 @@ fn draw_shift(
     let shown = if into { (t * 2.0).min(1.0) } else { 1.0 };
     draw_crowd(state, canvas, frame.now, false, shown, ph.cam);
     if ph.landed < 1.0 {
-        // The search row where song select lays it out (`draw_songs`), on the screen.
         let h = space_height(state);
         state.select.height = h;
         state.select.list_share = state.cfg.song_list_share;
@@ -1636,8 +1471,6 @@ fn draw_shift(
         let strip_top = state.select.search_row() - ui::SEARCH_STRIP_PAD;
         let [x, y, rw, rh] = [20.0 + left, strip_top, lw + 8.0, top - strip_top];
         let row = [x * k, y * k, rw * k, rh * k];
-        // A kiai on the menu stays on its lane as the camera carries it off, going out as the
-        // lane folds into the search row.
         let (edge, fill) = state
             .menu_shift
             .as_ref()
@@ -1646,7 +1479,6 @@ fn draw_shift(
             .map_or((0.0, 0.0), menu::Menu::kiai_glow);
         let left = 1.0 - ph.fold;
         let kiai = (edge * left, fill * left);
-        // The search row comes on over it as it lands: it gives way as much (the same tone).
         let alpha = menu_shift::lane_alpha(ph.landed);
         menu_shift::draw_lane(canvas, &menu_shift::lane(t, w, row), alpha, kiai);
     }
@@ -1658,7 +1490,6 @@ fn draw_shift(
     let menu_hits = canvas.hits.len();
     let away = flying.filter(|_| flight > 0.0);
     draw_menu(state, canvas, frame, Layer::Front { cam: ph.cam, away });
-    // Only the screen being gone to takes clicks.
     if into {
         canvas.hits.truncate(menu_hits);
     } else {
@@ -1678,9 +1509,6 @@ fn draw_shift(
     }
 }
 
-/// Active mod badges (clicking opens mod select; hovering lists names) and the speed stepper
-/// (`- 1.00x +`, when no mod overrides speed and room allows) along a bottom action bar starting at
-/// `from`, vertically centred on `mid` within `room`.
 pub(crate) fn draw_action_mods_and_rate(
     canvas: &mut Canvas,
     from: f32,
@@ -1712,13 +1540,10 @@ pub(crate) fn draw_action_mods_and_rate(
     }
 }
 
-/// How wide `rate_stepper` comes out at text `size`.
 pub(crate) fn rate_stepper_width(size: f32) -> f32 {
     2.0 * (size + 10.0) + Canvas::text_width(size, "0.00x") + 12.0
 }
 
-/// The speed a play goes at, `rate`, between a - and a + button that step it as [ and ] do
-/// (Shift: five steps). Returns its width.
 pub(crate) fn rate_stepper(c: &mut Canvas, x: f32, y: f32, h: f32, rate: f64, size: f32) -> f32 {
     let bw = size + 10.0;
     let w = rate_stepper_width(size);
@@ -1758,8 +1583,6 @@ pub(crate) fn rate_stepper(c: &mut Canvas, x: f32, y: f32, h: f32, rate: f64, si
 }
 
 impl State {
-    /// One step of the speed up or down (Shift: five), as [ and ] and the speed's - and +
-    /// buttons do, kept in the config and told in a toast.
     pub(crate) fn step_rate(&mut self, up: bool) {
         let step = if up { 0.05 } else { -0.05 } * if self.modifiers_shift { 5.0 } else { 1.0 };
         self.cfg.rate =
@@ -1787,7 +1610,6 @@ mod tests {
             parallax_target((w, crate::render::VIRTUAL_HEIGHT), w),
             [-PARALLAX, -PARALLAX]
         );
-        // Off the screen it goes no farther.
         assert_eq!(parallax_target((-500.0, 2000.0), w), [PARALLAX, -PARALLAX]);
     }
 

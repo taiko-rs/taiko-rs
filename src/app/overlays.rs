@@ -1,55 +1,28 @@
-//! Overlays draw back to front and take input front to back.
-
 use crate::*;
 
-/// A layer over the screens that may take a key. Not every one is a panel: the window's own
-/// keys (volume, Ctrl+O) and the clipboard's sit between them, where they always have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Layer {
-    /// Smooth fade-out right before relaunching the binary.
     Restarting,
-    /// A screenshot being shown: any key closes it.
     Shot,
-    /// The launch-time update check / download gate (runs before the splash).
     StartupUpdate,
-    /// The exit question.
     Quit,
-    /// The crash report from the last run.
     Crash,
-    /// What the main menu's heart says before it opens Boosty.
     Support,
-    /// The question before a moderation action.
     Confirm,
-    /// The splash: any key skips it.
     Splash,
-    /// The guide's page asking for a drum key.
     GuideBinding,
-    /// The guide.
     Guide,
-    /// The window's own: the volume (Alt+arrows, Alt+wheel, the wheel over its notes),
-    /// Ctrl+O for the settings and F12 for a screenshot.
     WindowKeys,
-    /// The terms, to be agreed to.
     Terms,
-    /// What's new.
     Changelog,
-    /// A medal being earned: anything moves it on.
     Unlock,
-    /// The medals.
     Medals,
-    /// A player's profile.
     Profile,
-    /// Ctrl+V and Ctrl+C.
     Clipboard,
-    /// The friends overlay (F9), and the keyboard while it has it.
     Social,
-    /// Song select's customization tabs.
     Customization,
-    /// The mod select's question before a preset is deleted.
     PresetDeleting,
-    /// The mod select's preset name being typed.
     PresetNaming,
-    /// The mod select.
     ModSelect,
 }
 
@@ -171,7 +144,6 @@ impl State {
                 tr!("Same map + same seed = same colours. Retries keep the seed."),
             );
             if phone {
-                // Tapping the number brings up the keyboard.
                 canvas.hit(w / 2.0 - 220.0, 188.0, 440.0, 36.0, hit::Hit::TextField);
                 let (bw, bh, by) = (150.0, 46.0, 280.0);
                 let key = hit::Hit::Key;
@@ -295,7 +267,6 @@ impl State {
                         Some(s) => (Some(&s.chat[..]), s.chat_unread),
                         None => (None, 0),
                     };
-                    // The screen behind darkens, but not a play being watched.
                     let dim = !self.in_song() && !self.in_editor();
                     let animate = self.cfg.animations;
                     let tab = self
@@ -363,7 +334,6 @@ impl State {
                     view.draw(canvas);
                 }
             }
-            // A frame between a song starting and `tick` taking the medal off.
             Layer::Unlock if self.in_song() => {}
             Layer::Unlock => self.unlock.draw(canvas),
             Layer::Changelog => {
@@ -423,7 +393,6 @@ impl State {
         self.quit_asked || self.confirm.is_some() || self.crash_shown() || self.support_shown()
     }
 
-    /// Gives the left button to `layer`; true when it took it.
     fn layer_button(&mut self, layer: Layer, pressed: bool, window: Option<&Window>) -> bool {
         match layer {
             Layer::Restarting => return self.restarting.is_some(),
@@ -535,7 +504,6 @@ impl State {
                 if self.medals.is_none() {
                     return false;
                 }
-                // Its tabs, its Back button and the unknown medals' question marks.
                 if pressed {
                     let (vx, vy) = self.mouse_virtual();
                     if let Some(
@@ -551,7 +519,6 @@ impl State {
                 if self.profile.is_none() {
                     return false;
                 }
-                // Only its buttons.
                 if pressed {
                     let (vx, vy) = self.mouse_virtual();
                     if let Some(hit @ hit::Hit::Key(_)) = self.hit_at(vx, vy) {
@@ -563,7 +530,6 @@ impl State {
                 if self.mod_select.is_none() {
                     return false;
                 }
-                // Only the mod select's own chips and buttons; nothing under it.
                 if pressed {
                     self.mod_select_click(window);
                 }
@@ -573,8 +539,6 @@ impl State {
         true
     }
 
-    /// A click on the mod select (or the customization tabs, or a preset being named or
-    /// deleted over it): only their own chips and buttons take it.
     fn mod_select_click(&mut self, window: Option<&Window>) {
         let (vx, vy) = self.mouse_virtual();
         let hit = self.hit_at(vx, vy);
@@ -594,8 +558,6 @@ impl State {
                 )
             )
         } else if self.preset_naming.is_some() || self.preset_deleting.is_some() {
-            // Naming or deleting a preset: only the window's own buttons (Save or
-            // Delete is Enter, Cancel or Keep is Esc) take a click.
             matches!(hit, Some(hit::Hit::Key(KeyCode::Enter | KeyCode::Escape)))
         } else {
             use hit::Hit as H;
@@ -617,7 +579,6 @@ impl State {
             .any(|layer| self.layer_wheel(layer, notches))
     }
 
-    /// Gives the wheel to `layer`; true when it took it.
     fn layer_wheel(&mut self, layer: Layer, notches: i32) -> bool {
         match layer {
             Layer::Restarting => return self.restarting.is_some(),
@@ -634,8 +595,6 @@ impl State {
             Layer::Customization => return self.customization_tab().is_some(),
             Layer::PresetDeleting => return self.preset_deleting.is_some(),
             Layer::PresetNaming => return self.preset_naming.is_some(),
-            // Alt anywhere; with the pointer moved onto one of the volume's notes, also
-            // without Alt.
             Layer::WindowKeys => {
                 let in_editor = !self.social.open
                     && (self.scene.screen_is::<MapEditor>()
@@ -718,7 +677,6 @@ impl State {
             .any(|layer| self.layer_key(layer, code, repeat, text, at, window))
     }
 
-    /// Gives a key to `layer`; true when it took it.
     fn layer_key(
         &mut self,
         layer: Layer,
@@ -785,7 +743,6 @@ impl State {
                 let Some(s) = &mut self.splash else {
                     return false;
                 };
-                // Any key skips the splash and does nothing else.
                 if !repeat {
                     s.skip(at, self.audio.as_ref(), &format!("key {code:?}"));
                 }
@@ -854,7 +811,7 @@ impl State {
                     code,
                     KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::PageUp | KeyCode::PageDown
                 );
-                // A held key doesn't answer: Enter held from the form mustn't agree.
+                // Ignore key repeat so holding Enter from a form doesn't accept terms.
                 if (!repeat || scrolls)
                     && let Some(answer) = self.terms.as_mut().and_then(|v| v.key(code))
                 {
@@ -876,7 +833,6 @@ impl State {
                 }
             }
             Layer::Unlock => {
-                // A drum key in a song is the play's, whatever is still up.
                 if !self.unlock.showing() || self.in_song() {
                     return false;
                 }
@@ -901,7 +857,6 @@ impl State {
                 if self.profile.is_none() {
                     return false;
                 }
-                // A profile is over everything: any of these closes it, the rest do nothing.
                 if matches!(
                     code,
                     KeyCode::Escape | KeyCode::Backspace | KeyCode::Enter | KeyCode::NumpadEnter
@@ -959,8 +914,6 @@ impl State {
         true
     }
 
-    /// Alt+Left/Right picks what the volume turns, Alt+Up/Down turns it (held, it keeps
-    /// turning), Ctrl+O opens the settings; being typed or bound, they are just keys.
     fn window_key(&mut self, code: KeyCode, repeat: bool) -> bool {
         let free = self.settings_ui.binding.is_none() && self.settings_ui.editing.is_none();
         if !free {
@@ -993,8 +946,6 @@ impl State {
             }
             return true;
         }
-        // The screenshot, over the panels too (the mod select, its customization, a profile):
-        // they take every key, and they're what a player wants to show. A drum key stays one.
         if code == KeyCode::F12 && !self.cfg.keys.contains(&code) {
             if !repeat {
                 self.screenshot_due = true;
@@ -1004,8 +955,6 @@ impl State {
         false
     }
 
-    /// Ctrl+V types the clipboard's text into whatever takes text here; Ctrl+C copies what's
-    /// being typed, else what's picked.
     fn clipboard_key(
         &mut self,
         code: KeyCode,
@@ -1041,8 +990,6 @@ impl State {
         false
     }
 
-    /// The friends overlay: F9 anywhere outside songs; while open it takes the keyboard
-    /// (function keys still work).
     fn social_layer_key(
         &mut self,
         code: KeyCode,
@@ -1082,7 +1029,6 @@ impl State {
     }
 }
 
-/// The guide's own actions, wherever they come from (its keys, its buttons).
 impl State {
     pub(crate) fn guide_action(&mut self, action: guide::Action) {
         let Some(page) = self.guide.page else { return };
@@ -1093,7 +1039,6 @@ impl State {
         let closing =
             action == guide::Action::Close || (action == guide::Action::Next && next.is_none());
         match action {
-            // A new player doesn't leave without the page that says to calibrate.
             _ if closing && !self.cfg.guide_seen && !self.guide.read[guide::OFFSET_PAGE] => {
                 self.guide.page = Some(guide::OFFSET_PAGE)
             }
@@ -1111,14 +1056,12 @@ impl State {
                 self.start_calibration_as(false);
             }
         }
-        // Once closed, it doesn't come up by itself again.
         if self.guide.page.is_none() && !self.cfg.guide_seen {
             self.cfg.guide_seen = true;
             self.cfg.save();
         }
     }
 
-    /// A page counts as read once it is on screen, the splash out of the way.
     pub(crate) fn tick_guide(&mut self) {
         if let Some(p) = self.guide.page.filter(|_| !self.startup_blocking()) {
             self.guide.read[p] = true;
@@ -1126,13 +1069,10 @@ impl State {
     }
 }
 
-/// The exit question and the last run's crash report.
 impl State {
-    /// The crash question is up: after the splash, over everything but the exit question.
     pub(crate) fn crash_shown(&self) -> bool {
         self.crash.is_some() && !self.startup_blocking() && !self.quit_asked
     }
-    /// A key while "taiko.rs crashed last time" is up: copy the report, or not.
     pub(crate) fn crash_key(&mut self, code: KeyCode) {
         match code {
             KeyCode::Enter
@@ -1164,7 +1104,6 @@ impl State {
             _ => {}
         }
     }
-    /// "taiko.rs crashed last time": the report to copy and send in.
     pub(crate) fn draw_crash(&self, c: &mut Canvas) {
         if !self.crash_shown() {
             return;
@@ -1253,11 +1192,9 @@ impl State {
             false,
         );
     }
-    /// Behind the crash report and the exit question, like any other window over the menu.
     pub(crate) fn support_shown(&self) -> bool {
         self.support.is_some() && !self.crash_shown() && !self.quit_asked
     }
-    /// A key while the support note is up: on to Boosty, or back.
     pub(crate) fn support_key(&mut self, code: KeyCode) {
         match code {
             KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Digit1 | KeyCode::Numpad1 => {
@@ -1357,13 +1294,10 @@ impl State {
             false,
         );
     }
-    /// The exit question over everything, sliding down from above the screen.
     pub(crate) fn draw_quit(&self, c: &mut Canvas, now: Instant) {
         if !self.quit_asked {
             return;
         }
-        // The main menu's look: one panel, the two answers as notes on it (Exit a don, Stay a kat),
-        // the selector on the one Enter picks, or on the one under the pointer.
         let w = c.width;
         c.hit(0.0, 0.0, w, render::VIRTUAL_HEIGHT, hit::Hit::Overlay);
         let slide = self.quit_slide(now);
@@ -1427,7 +1361,7 @@ impl State {
                     rgba(0, 0.0),
                     0.0,
                 );
-                // Its easing would trail behind the panel: until that's still, it just stays on.
+                // Selector easing trails the sliding panel, so keep it static until settled.
                 let around = [ox - 3.0, oy - 3.0, button + 6.0, 46.0];
                 if slide < 1.0 {
                     style::brackets(c, around, 1.0);
@@ -1455,7 +1389,6 @@ impl State {
             );
         }
     }
-    /// A key while "Exit taiko.rs?" is up: yes, no, or nothing. 1 and 2 answer like osu!'s.
     pub(crate) fn quit_key(&mut self, code: KeyCode) {
         match code {
             KeyCode::Enter
@@ -1473,7 +1406,6 @@ impl State {
         }
     }
 
-    /// Launch-time update screen (before the splash and main menu).
     pub(crate) fn draw_startup_update(&self, c: &mut Canvas, now: Instant) {
         let Some(up) = &self.startup_update else {
             return;
@@ -1482,7 +1414,7 @@ impl State {
         let h = render::VIRTUAL_HEIGHT;
         c.hits.clear();
         c.hit(0.0, 0.0, w, h, hit::Hit::Overlay);
-        // Same dark ground as the splash, so handing off to it never flashes.
+        // Same dark ground as the splash to avoid flashing on handoff.
         c.rect(0.0, 0.0, w, h, rgba(0x0b0b10, 1.0));
         match &up.phase {
             StartupUpdatePhase::Checking { started } => {
@@ -1553,7 +1485,6 @@ impl State {
                     );
                 }
 
-                // Progress bar.
                 let p = self.updater.progress().clamp(0.0, 1.0);
                 let (done, total) = self.updater.bytes();
                 let bar_x = x + 22.0;
@@ -1581,7 +1512,6 @@ impl State {
                     );
                 }
 
-                // Percentage and MB readout.
                 let pct = format!("{:.0}%", p * 100.0);
                 c.text(
                     bar_x,
@@ -1606,7 +1536,6 @@ impl State {
                     &size_text,
                 );
 
-                // Skip button: drops back into the game while the download finishes in the background.
                 let skip = tr!("Skip (Esc)", "スキップ (Esc)", "Пропустить (Esc)");
                 let skip_w = (Canvas::text_width(8.0, skip) + 28.0).max(110.0);
                 c.button(
@@ -1623,7 +1552,6 @@ impl State {
         }
     }
 
-    /// Smooth fade-out overlay shown right before relaunching the binary.
     pub(crate) fn draw_restarting(&self, c: &mut Canvas, now: Instant) {
         let Some(r) = &self.restarting else {
             return;
@@ -1672,15 +1600,12 @@ impl State {
 mod tests {
     use super::*;
 
-    /// Each layer is walked once: a key can't reach one layer twice, or skip one because it was
-    /// left out of both lists.
     #[test]
     fn every_layer_is_walked_once() {
         let all = LAYERS;
         for (i, layer) in all.iter().enumerate() {
             assert!(!all[i + 1..].contains(layer), "{layer:?} is walked twice");
         }
-        // A new layer makes this match fail to compile until it's counted (and placed above).
         let counted = |l: Layer| match l {
             Layer::Restarting
             | Layer::Shot
@@ -1708,8 +1633,6 @@ mod tests {
         assert_eq!(all.iter().map(|&l| counted(l)).sum::<usize>(), 22);
     }
 
-    /// The overlays don't know which screen is under them: what differs by screen is asked of
-    /// `State` (docs/client-refactor-next-steps.md, S4).
     #[test]
     fn overlays_do_not_name_the_screens() {
         let scene = ["Scene", "::"].concat();

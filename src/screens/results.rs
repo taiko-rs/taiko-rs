@@ -1,26 +1,14 @@
-//! The results screen, and its work: its title, whether the map gives pp, submitting the
-//! score and fetching a replay to show.
-
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// A play's results: the score, its numbers, and keys to play again, watch the replay or
-/// make a video of it. Also a score opened from a leaderboard or a link (`results.opened`).
 pub(crate) struct ResultsScreen {
     pub(crate) results: Box<Results>,
     pub(crate) submit_key: Option<String>,
-    /// The map played.
     pub(crate) entry: usize,
-    /// The map is no longer in the library (e.g. Songs folder changed in Settings).
     pub(crate) gone: bool,
-    /// The map time the play started from (played again from there).
     pub(crate) from: Option<f64>,
-    /// Optional practice end timestamp (played again up to there).
     pub(crate) to: Option<f64>,
-    /// Journey's Non-stop holds on these results: the player is reading them.
     pub(crate) held: bool,
-    /// When Non-stop's countdown last started over: a medal being shown holds it, and it
-    /// counts from the medal's going (else from when the results came up).
     pub(crate) count_from: Option<Instant>,
 }
 
@@ -157,7 +145,6 @@ impl Screen for ResultsScreen {
             return;
         }
         let results = &mut self.results;
-        // Non-stop: looking through the results holds them up; Esc stops the run of maps.
         if !matches!(
             code,
             KeyCode::Enter
@@ -215,7 +202,6 @@ impl Screen for ResultsScreen {
                     state.open_video_editor(&file);
                 }
             }
-            // A leaderboard score's results: Enter watches it too.
             _ if results.replay.is_some()
                 && (code == KeyCode::KeyR
                     || (results.opened.is_some()
@@ -225,7 +211,6 @@ impl Screen for ResultsScreen {
                     state.watch_replay(&file);
                 }
             }
-            // Back to song select, the music playing on.
             _ if results.opened.is_some() => {
                 if matches!(code, KeyCode::Escape | KeyCode::Backspace) {
                     state.scene = SongSelect::scene();
@@ -243,8 +228,6 @@ impl Screen for ResultsScreen {
                 }
             }
             KeyCode::Escape => {
-                // The map was played: leaving its results goes on with Journey, as Next does,
-                // so it isn't left up to be skipped.
                 if state.playing_journey() {
                     state.journey_next_from_results(results.failed);
                 } else {
@@ -264,7 +247,6 @@ impl Screen for ResultsScreen {
     fn draw(&mut self, state: &mut State, canvas: &mut Canvas, frame: &Frame) -> Option<Scene> {
         let results = &mut self.results;
         results.poll();
-        // Back to the preview point when the song ends, like osu!.
         if let (Some((track, again)), Some(a)) = (&results.music, &state.audio) {
             let end = track.frames() as f64 / a.rate as f64 * 1000.0;
             if a.position_ms(frame.now).is_some_and(|p| p > end - 30.0) {
@@ -288,7 +270,6 @@ impl Screen for ResultsScreen {
                     version: e.meta.version.clone(),
                     creator: e.meta.creator.clone(),
                     level: e.meta.level,
-                    // The played mods' and speed's, once the breakdown has them.
                     stars: results
                         .breakdown
                         .map(|b| b.stars as f32)
@@ -306,8 +287,7 @@ impl Screen for ResultsScreen {
             && !self.held
             && results.opened.is_none()
         {
-            // A medal earned by the play is shown whole before the next map: started over it,
-            // the map had it hiding the notes and taking the drum keys.
+            // Wait for earned medal display to finish before starting the next map.
             if state.unlock.busy() {
                 self.count_from = Some(frame.now);
             }
@@ -353,7 +333,6 @@ impl Screen for ResultsScreen {
     }
 }
 
-/// How long Journey's Non-stop shows a play's results before the next map.
 const NONSTOP_RESULTS: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub(crate) enum Sent {
@@ -402,8 +381,6 @@ impl Submission {
 
 const PLAY_MARK_WAIT: Duration = Duration::from_secs(5);
 
-/// Sends a play to the online leaderboards on a background thread, with a key of its own so
-/// it can go again should the server not answer.
 pub(crate) fn submit_score(
     mut unsent: score_outbox::Unsent,
     token: String,
@@ -464,7 +441,6 @@ fn send_play(unsent: score_outbox::Unsent, token: String) -> Receiver<Sent> {
 
 pub(crate) fn results_title(m: &beatmap::Meta, from: Option<f64>, to: Option<f64>) -> String {
     let part = results_part(from, to).map_or_else(String::new, |p| format!("  {p}"));
-    // A TJA chart says so: its scores stay on this computer.
     let tja = if matches!(m.windows, beatmap::WindowSource::Arcade { .. }) {
         "  · TJA"
     } else {
@@ -473,7 +449,6 @@ pub(crate) fn results_title(m: &beatmap::Meta, from: Option<f64>, to: Option<f64
     format!("{} - {} [{}]{part}{tja}", m.artist, m.title, m.version)
 }
 
-/// The part of a map practised, from `from` to `to` (None: all of it).
 pub(crate) fn results_part(from: Option<f64>, to: Option<f64>) -> Option<String> {
     match (from, to) {
         (Some(f), Some(t)) => Some(format!("{} - {}", fmt_time(f), fmt_time(t))),
@@ -483,9 +458,6 @@ pub(crate) fn results_part(from: Option<f64>, to: Option<f64>) -> Option<String>
     }
 }
 
-/// Whether plays on library map `e` give pp (only ranked, approved and loved ones do, as on
-/// osu!): the online server's verdict (`pp_verdict`), else from the mirrors' status, else
-/// osu!.db's; None when it isn't known.
 pub(crate) fn map_gives_pp(
     e: &Entry,
     pp_verdict: &std::collections::HashMap<u32, bool>,
@@ -496,7 +468,6 @@ pub(crate) fn map_gives_pp(
     let Some(set) = e.set_id() else {
         return Some(false);
     };
-    // Loved on the online server (the set, or this difficulty): it gives pp there.
     if ui::loved_here(server_loved, e) {
         return Some(true);
     }
@@ -555,7 +526,6 @@ pub(crate) fn results_job(
     rx
 }
 
-/// Gets an online score's replay from the server and keeps it as a replay file of our own.
 fn fetch_replay(
     server: &str,
     score: &online::OnlineScore,
@@ -578,7 +548,7 @@ fn fetch_replay(
     let got = match online::call(server, online::Request::Replay { id: score.id }) {
         Ok(online::Reply::Replay(r)) => *r,
         Ok(_) => return Err(crate::lang::odd_reply()),
-        // Servers from before replays don't know the request.
+        // Older servers reject the replay request with "bad request".
         Err(e) if e == "bad request" => {
             return Err(tr!(
                 "the server doesn't hand out replays yet",

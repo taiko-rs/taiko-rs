@@ -1,12 +1,7 @@
-//! The playfield area's editor: drag, resize or scale where the play goes on the screen,
-//! opened from settings.
-
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// The playfield area's editor up.
 pub(crate) struct LayoutEdit {
-    /// Where it was opened from, and goes back to.
     back: Scene,
 }
 
@@ -68,7 +63,6 @@ impl Screen for LayoutEdit {
         let code = key.code;
         let a = state.cfg.playfield_area;
         let step = 0.01;
-        // Arrows move; Shift+arrows resize from the bottom-right, like a window.
         let resize = |dx: f32, dy: f32| {
             layout::drag(
                 a,

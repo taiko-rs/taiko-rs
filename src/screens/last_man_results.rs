@@ -91,7 +91,6 @@ impl Screen for Finale {
             frame.now.saturating_duration_since(since)
         } else {
             let eliminated = event.is_eliminated(local_id);
-            // Who plays on waits for the next round on its card, not in the lobby.
             let between_rounds = || {
                 if eliminated || room.me().is_none_or(|p| p.spectator) {
                     Lobby::scene()

@@ -1,12 +1,8 @@
-//! The map editor's front door: a new map from a song, or one to go on with.
-
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// The editor's front door up.
 pub(crate) struct EditorHome {
     pub(crate) home: editor::home::Home,
-    /// What its last frame asked for, done once the frame is drawn.
     pub(crate) out: Option<editor::home::Out>,
 }
 
@@ -17,14 +13,12 @@ impl EditorHome {
 }
 
 impl State {
-    /// The editor's front door: make a map from a song, or go on with one.
     pub(crate) fn open_editor_home(&mut self) {
         self.stop_audio();
         let creator = self.mp_menu.account.clone().unwrap_or_default();
         self.scene = EditorHome::scene(editor::home::Home::new(&self.cfg.editor_recent, &creator));
     }
 
-    /// What the front door asked for.
     pub(crate) fn home_out(&mut self, out: editor::home::Out) {
         use editor::home::Out;
         match out {
@@ -58,7 +52,6 @@ impl State {
                 }
             }
             Out::Create(plan) => {
-                // A map made here is taiko.rs's, so it goes into taiko.rs's own folder.
                 let _ = std::fs::create_dir_all(&self.custom_dir);
                 let made = editor::new_map::create(&plan, &self.custom_dir).inspect(|file| {
                     if let Some(dir) = file.parent() {

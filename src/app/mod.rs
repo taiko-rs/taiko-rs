@@ -1,5 +1,3 @@
-//! The app shell: starting the game, its loop, the graphics' start and crash reports.
-
 pub(crate) mod confirm;
 pub(crate) mod crash;
 pub(crate) mod gpu;
@@ -10,7 +8,6 @@ pub(crate) mod shell;
 
 #[cfg(test)]
 mod tests {
-    /// The shell's pieces stay in their own files: lib.rs is the game's state and screens.
     #[test]
     fn the_app_shell_lives_in_app() {
         let lib = include_str!("../lib.rs");
@@ -36,8 +33,6 @@ mod tests {
         }
     }
 
-    /// lib.rs is the game's state and its methods: every free function lives with the module it
-    /// serves (docs/client-refactor-next-steps.md, S2).
     #[test]
     fn lib_rs_has_no_free_functions() {
         let free: Vec<&str> = include_str!("../lib.rs")
@@ -57,8 +52,6 @@ mod tests {
         assert!(free.is_empty(), "free functions back in lib.rs: {free:?}");
     }
 
-    /// What only the shell uses is the shell's own: the rest of the game can't reach the loop,
-    /// the app's window state or the crash window.
     #[test]
     fn the_shell_keeps_its_loop_and_crash_window_to_itself() {
         for (file, pieces) in [

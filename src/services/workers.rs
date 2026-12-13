@@ -1,20 +1,9 @@
-//! A few threads for the pictures the screens ask for (song select's card strips and banner, a
-//! map's own pictures, the download tab's covers), so reading them never takes more of the
-//! machine than it can spare: one thread on a computer of one or two cores, two on the rest.
-//! Each read used to get a thread of its own, and flying through the list started one for every
-//! set passing by, all decoding at once next to the game on a two-core CPU.
-//!
-//! A piece of work can come with a `Ticket`: called off (the card scrolled away, the banner
-//! isn't the selection's any more), the work is skipped when its turn comes instead of being
-//! read for nothing.
-
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, Once};
 
 type Task = Box<dyn FnOnce() + Send>;
 
-/// How many threads read pictures on a machine of `cores`: the rest is the game's.
 pub(crate) fn threads_for(cores: usize) -> usize {
     if cores <= 2 { 1 } else { 2 }
 }
@@ -30,7 +19,6 @@ static POOL: LazyLock<Pool> = LazyLock::new(|| Pool {
 });
 static STARTED: Once = Once::new();
 
-/// Runs `task` on one of the picture threads, after the work given before it.
 pub(crate) fn run(task: impl FnOnce() + Send + 'static) {
     STARTED.call_once(|| {
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
@@ -50,7 +38,6 @@ pub(crate) fn run(task: impl FnOnce() + Send + 'static) {
 }
 
 fn work() {
-    // Below the game's threads: what's on screen is drawn first, pictures come in after.
     set_priority(Priority::BelowNormal);
     loop {
         let task = {
@@ -67,7 +54,6 @@ fn work() {
     }
 }
 
-/// Whether a piece of work is still wanted: `cancel` it and the thread skips it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ticket(Arc<AtomicBool>);
 
@@ -81,17 +67,12 @@ impl Ticket {
     }
 }
 
-/// How much of the CPU a thread takes before others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Priority {
-    /// Work for what's on screen (the pictures being read): after the game's threads.
     BelowNormal,
-    /// Work made ahead (the library's picture copies): only what's left over.
     Lowest,
 }
 
-/// Puts the calling thread at `priority` (Linux: its nice value; Windows: the thread's
-/// priority). A failure leaves it as it was.
 pub(crate) fn set_priority(priority: Priority) {
     #[cfg(target_os = "linux")]
     {
@@ -154,7 +135,6 @@ mod tests {
     fn work_runs_on_the_picture_threads_and_a_called_off_piece_is_skipped() {
         let (tx, rx) = mpsc::channel();
         let ticket = Ticket::default();
-        // Held up behind work that waits, it's called off before its turn.
         let (go, wait) = mpsc::channel::<()>();
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
         let gate = std::sync::Arc::new(std::sync::Mutex::new(wait));
@@ -190,7 +170,6 @@ mod tests {
 
     #[test]
     fn a_thread_can_be_put_below_the_game() {
-        // On its own thread, so the test runner's threads keep their priority.
         std::thread::spawn(|| {
             set_priority(Priority::BelowNormal);
             set_priority(Priority::Lowest);
