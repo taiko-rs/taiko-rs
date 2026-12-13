@@ -1,6 +1,3 @@
-//! The menu bar: every command in a menu with its key beside it, so nothing has to be found by
-//! guessing.
-
 use super::chrome::{DIM, EDGE};
 use super::cmd::{Cmd, Mode};
 use super::{Btn, View};
@@ -143,7 +140,6 @@ pub const MENUS: &[Menu] = &[
 const ROW: f32 = 13.0;
 
 impl View {
-    /// The open menu, drawn over everything else.
     pub(super) fn draw_menu_drop(&mut self, c: &mut Canvas) {
         let Some(open) = self.menu else { return };
         let Some(menu) = MENUS.get(open) else { return };

@@ -1,17 +1,3 @@
-//! How the Effects pages' buttons look, by what they are for, so a glance tells a page from a
-//! choice from a thing that happens:
-//!
-//! - page tabs are text, the current one underlined in the accent;
-//! - sub-tabs (the shelf's categories, Motion's tabs) are a bar of joined segments;
-//! - choices (when, which notes, a path, a pace) are rounded chips, the chosen one in the accent;
-//! - actions are solid grey buttons, the one a screen is for solid accent, and the ones that
-//!   delete red;
-//! - toggles have a box that is ticked;
-//! - numbers sit in a sunken field with - and + beside it, and menus have a caret;
-//! - ready-made effects are cards with their category's colour down the side.
-//!
-//! Buttons of the other modes keep the plain look.
-
 use super::clips::FxAct;
 use super::keys::KAct;
 use super::motion::MAct;
@@ -20,47 +6,29 @@ use super::{Btn, Field, View};
 use crate::hit::Canvas;
 use crate::render::{accent, rgba};
 
-/// The size of a button's text.
 pub(super) const TEXT: f32 = 7.0;
-/// Text that doesn't ask to be read first.
 pub(super) const SOFT: u32 = 0xb4b4c6;
-/// Section headings and their rule.
 const HEAD: u32 = 0x7c7c96;
 const RULE: u32 = 0x2a2a38;
-/// Deleting.
 pub(super) const DANGER: u32 = crate::style::DANGER;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Look {
-    /// The look of the other modes.
     Plain,
-    /// A page: text, underlined when it is the one shown.
     Tab,
-    /// One of a bar of joined segments: a sub-page or a category.
     Segment,
-    /// A choice among others, the chosen one filled.
     Chip,
-    /// Does something.
     Action,
-    /// The one thing a screen is for.
     Primary,
-    /// Deletes or clears.
     Danger,
-    /// Goes back or puts something back: just text.
     Ghost,
-    /// On or off, with a box ticked when on.
     Toggle,
-    /// A number or text to type.
     Field,
-    /// Opens a menu.
     Drop,
-    /// Steps a value: - and +, < and >.
     Step,
-    /// A ready-made effect, with its category's colour down its side.
     Card(u32),
 }
 
-/// What `b` looks like.
 pub(super) fn look_of(b: Btn) -> Look {
     match b {
         Btn::GPage(_) => Look::Tab,
@@ -151,7 +119,6 @@ fn motion_look(a: MAct) -> Look {
     }
 }
 
-/// How wide a button of `look` with `label` is.
 pub(super) fn width(look: Look, label: &str) -> f32 {
     let text = Canvas::text_width(TEXT, label);
     match look {
@@ -164,7 +131,6 @@ pub(super) fn width(look: Look, label: &str) -> f32 {
     }
 }
 
-/// The gap after a button of `look` before one of `next`: none inside a bar of segments.
 pub(super) fn gap(look: Look, next: Look) -> f32 {
     match (look, next) {
         (Look::Segment, Look::Segment) => 0.0,
@@ -173,7 +139,6 @@ pub(super) fn gap(look: Look, next: Look) -> f32 {
     }
 }
 
-/// Mixes `a` toward `b` by `k` (0 is `a`).
 fn mix(a: u32, b: u32, k: f32) -> u32 {
     let ch = |s: u32| {
         let (x, y) = (((a >> s) & 0xff) as f32, ((b >> s) & 0xff) as f32);
@@ -183,7 +148,6 @@ fn mix(a: u32, b: u32, k: f32) -> u32 {
 }
 
 impl View {
-    /// Draws button `b` as `look` and makes it clickable.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn styled(
         &mut self,
@@ -257,7 +221,6 @@ impl View {
             Look::Action | Look::Step => {
                 let bg = if hover { 0x40405a } else { 0x2f2f40 };
                 c.round_rect([x, y], [w, h], 2.0, rgba(bg, 1.0), rgba(0x4a4a62, 1.0), 1.0);
-                // A lit top edge: it stands up off the panel.
                 c.rect(x + 2.0, y + 1.0, w - 4.0, 1.0, rgba(0xffffff, 0.06));
                 centred(c, 0xffffff);
             }
@@ -360,7 +323,6 @@ impl View {
                     rgba(0xffffff, 1.0),
                     &Canvas::fit(TEXT, w - 18.0, label),
                 );
-                // The caret: a small V.
                 let (cx, cy) = (x + w - 8.0, y + h / 2.0);
                 for i in 0..3 {
                     let k = i as f32;
@@ -393,12 +355,10 @@ impl View {
         }
     }
 
-    /// A section's heading: small capitals and a rule to the right. Returns the y under it.
     pub(super) fn heading(&mut self, c: &mut Canvas, x: f32, y: f32, w: f32, text: &str) -> f32 {
         self.heading_note(c, x, y, w, text, "")
     }
 
-    /// A heading with a note after it in plain letters. Returns the y under it.
     pub(super) fn heading_note(
         &mut self,
         c: &mut Canvas,
@@ -445,7 +405,6 @@ mod tests {
         assert_eq!(look_of(Btn::Fx(FxAct::Keep)), Look::Toggle);
         assert_eq!(look_of(Btn::Fx(FxAct::Menu(1))), Look::Drop);
         assert_eq!(look_of(Btn::M(MAct::UseSelection)), Look::Primary);
-        // The other modes keep theirs.
         assert_eq!(look_of(Btn::Resnap), Look::Plain);
         assert_eq!(look_of(Btn::C(Cmd::Save)), Look::Plain);
         assert_eq!(look_of(Btn::Dec(Field::Bpm)), Look::Plain);

@@ -1,8 +1,6 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-/// Whether an archive is a taiko.rs custom set's: it has the website's marker
-/// (`custom::SIDECAR`) or a `.tko` chart (which only taiko.rs plays).
 pub fn is_custom_archive(archive: &Path) -> bool {
     let Some(mut zip) = std::fs::File::open(archive)
         .ok()
@@ -22,8 +20,6 @@ pub fn is_custom_archive(archive: &Path) -> bool {
     })
 }
 
-/// The manifest (`custom::SIDECAR`) an archive brings, if it has one: the website's archives of
-/// its sets do.
 pub fn archive_manifest(archive: &Path) -> Option<crate::custom::Manifest> {
     let file = std::fs::File::open(archive).ok()?;
     let mut zip = zip::ZipArchive::new(file).ok()?;
@@ -37,13 +33,9 @@ pub fn archive_manifest(archive: &Path) -> Option<crate::custom::Manifest> {
     crate::custom::Manifest::parse(&text)
 }
 
-/// Raw bytes per transfer message (well under the room's line limit once base64-encoded).
+/// Raw bytes per transfer message (fits under the room's line limit after base64).
 pub const PART_BYTES: usize = 96 * 1024;
 
-/// Packs a map set folder into an `.osz` (stored, not compressed: audio and images already
-/// are). Refuses absurdly large folders. Only a set's own kinds of file go in
-/// ([`is_set_file`]), and links aren't followed: what a host sends is the map, never other files
-/// that happen to be next to it.
 pub fn pack_folder(dir: &Path) -> Result<Vec<u8>, String> {
     const LIMIT: u64 = 300 << 20;
     let mut files = Vec::new();
@@ -72,8 +64,6 @@ pub fn pack_folder(dir: &Path) -> Result<Vec<u8>, String> {
     zip_files(dir, &files, size)
 }
 
-/// `files` (all in `dir` or below, `size` bytes together) zipped as they are, by their paths
-/// from `dir`.
 fn zip_files(dir: &Path, files: &[PathBuf], size: u64) -> Result<Vec<u8>, String> {
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::with_capacity(
         size as usize + 4096,
@@ -92,13 +82,9 @@ fn zip_files(dir: &Path, files: &[PathBuf], size: u64) -> Result<Vec<u8>, String
     Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
-/// What a lobby host answers for its TJA chart when the server doesn't list
-/// `online::TJA_LOBBY_FILES_FEATURE`; a player told it doesn't look on the mirrors.
 pub const TJA_NOT_PASSED: &str = "this server doesn't pass TJA charts on";
 
-/// A TJA chart file as a lobby host sends it: the `.tja` and the music and pictures it names
-/// (`tja_maps::files_named`: beside it or below, never above), not the rest of its folder,
-/// which can be a pack of other songs. With the name of the folder it goes into.
+/// Packs a `.tja` and its referenced media; returns `(folder_name, zip_bytes)`.
 pub fn pack_tja(file: &Path) -> Result<(String, Vec<u8>), String> {
     const LIMIT: u64 = 300 << 20;
     let dir = file.parent().ok_or("the chart has no folder")?;
@@ -116,7 +102,6 @@ pub fn pack_tja(file: &Path) -> Result<(String, Vec<u8>), String> {
     if size > LIMIT {
         return Err(format!("the chart is too big to send ({} MB)", size >> 20));
     }
-    // The chart's own folder, unless it lies loose in the TJA folder: then its name.
     let folder = Some(dir)
         .filter(|d| !crate::tja_maps::is_root(d))
         .and_then(Path::file_name)
@@ -126,9 +111,6 @@ pub fn pack_tja(file: &Path) -> Result<(String, Vec<u8>), String> {
     Ok((folder, zip_files(dir, &files, size)?))
 }
 
-/// Whether `folder` is a set folder a lobby host may send: inside one of `roots` (the Songs
-/// folders), and not one of them. A map lying loose in a Songs folder, or opened from anywhere
-/// else (Downloads, the desktop), would otherwise send everything in the folder it's in.
 pub fn is_set_folder(folder: &Path, roots: &[PathBuf]) -> bool {
     let real = |p: &Path| std::fs::canonicalize(p).ok();
     let Some(folder) = real(folder) else {
@@ -140,9 +122,7 @@ pub fn is_set_folder(folder: &Path, roots: &[PathBuf]) -> bool {
         .any(|r| folder != r && folder.starts_with(&r))
 }
 
-/// A file's kind (its extension, lowercase) as Windows reads its name: without trailing dots and
-/// spaces, since "x.exe." is saved as x.exe there. None for a name with a `:`, which on Windows
-/// writes an NTFS stream ("x.exe:y.png" makes x.exe).
+// Strip trailing dots/spaces (Windows normalizes them away) and reject ':' (NTFS alternate data streams).
 fn kind_of(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_string_lossy();
     if name.contains(':') {
@@ -157,9 +137,6 @@ fn kind_of(path: &Path) -> Option<String> {
     )
 }
 
-/// What a map set is made of: its maps and storyboard, and the music, sounds, images and videos
-/// they use, and a taiko.rs custom set's number (`custom::SIDECAR`). A set from a lobby host is
-/// sent and unpacked with only these.
 pub fn is_set_file(path: &Path) -> bool {
     const KINDS: &[&str] = &[
         "osu", "osb", "tko", "mp3", "ogg", "wav", "flac", "jpg", "jpeg", "png", "gif", "webp",
@@ -170,9 +147,6 @@ pub fn is_set_file(path: &Path) -> bool {
         || kind_of(path).is_some_and(|k| KINDS.contains(&k.as_str()))
 }
 
-/// Programs, scripts and shortcuts: no map set or skin needs one, and a double click on it in a
-/// file manager would run it. No archive is unpacked with them (nor with Windows's folder
-/// settings files, which can point Explorer elsewhere).
 fn is_runnable(path: &Path) -> bool {
     const KINDS: &[&str] = &[
         "exe",
@@ -277,7 +251,6 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// A folder name from another machine, made safe to create here.
 pub fn safe_folder_name(name: &str) -> String {
     let clean: String = name
         .chars()
@@ -302,9 +275,6 @@ pub fn safe_folder_name(name: &str) -> String {
     }
 }
 
-/// The difficulties in an `.osz`: each `.osu`'s header and content hash (the same hash as
-/// `Entry::hash`), to tell whether the set is already in the list before unpacking it.
-/// Whether the archive has the map with this content hash.
 pub(super) fn holds_map(archive: &Path, map: u64) -> Result<(), String> {
     if archive_maps(archive)?.iter().any(|(_, hash)| *hash == map) {
         Ok(())
@@ -313,8 +283,6 @@ pub(super) fn holds_map(archive: &Path, map: u64) -> Result<(), String> {
     }
 }
 
-/// The hashes (`Entry::hash`) of the TJA courses in an archive's `.tja` files: none for a map
-/// set, or one that can't be read.
 pub(super) fn archive_tja_courses(archive: &Path) -> Vec<u64> {
     let Ok(f) = std::fs::File::open(archive) else {
         return Vec::new();
@@ -350,9 +318,6 @@ pub(super) fn archive_tja_courses(archive: &Path) -> Vec<u64> {
     hashes
 }
 
-/// A TJA chart from the lobby host, unpacked into a folder of its own in the TJA folder `tja`
-/// (with only its chart, music and pictures) once it's the lobby's: one of its `courses` is
-/// `map`.
 pub(super) fn unpack_tja(
     archive: &Path,
     courses: &[u64],
@@ -372,7 +337,6 @@ pub(super) fn unpack_tja(
     Ok(dest)
 }
 
-/// `name` in `songs`, or with a number if that's taken.
 pub(super) fn free_folder(songs: &Path, name: &str) -> PathBuf {
     let dest = songs.join(name);
     if !dest.exists() {
@@ -384,30 +348,24 @@ pub(super) fn free_folder(songs: &Path, name: &str) -> PathBuf {
         .unwrap_or(dest)
 }
 
-/// Where `dest` is unpacked to first. Added to the name, not replacing its end: a set called
-/// "A.B" shouldn't share this with "A.C".
 pub fn partial_of(dest: &Path) -> PathBuf {
+    // Append rather than replacing the extension so "A.B" and "A.C" don't collide.
     let mut name = dest.file_name().unwrap_or_default().to_os_string();
     name.push(".partial");
     dest.with_file_name(name)
 }
 
-/// Biggest archive taken from a lobby host: more than a host sends (`pack_folder`).
 pub const MAX_HOST_MAP: u64 = 512 << 20;
 
-/// Most an archive may unpack to, and the most files in it: sets and skins are far under
-/// these, and a few bytes of zip can claim to be (or turn out to be) any size.
 const MAX_UNPACKED: u64 = 2 << 30;
 const MAX_ENTRIES: usize = 20_000;
 
-/// Unpacks a zip into `to`, which is gone again if it fails. Entries that would land outside
-/// `to` fail it (zip-slip), links aren't made, and programs and shortcuts are left out
-/// ([`is_runnable`]).
+/// Unpacks a zip into `to` (deleted on failure), skipping symlinks and executables and rejecting
+/// path traversal.
 pub fn unpack(archive: &Path, to: &Path) -> Result<(), String> {
     unpack_keeping(archive, to, &not_runnable)
 }
 
-/// [`unpack`] with only the files `keep` takes.
 fn unpack_keeping(archive: &Path, to: &Path, keep: &dyn Fn(&Path) -> bool) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(to);
     let result = unpack_within(archive, to, MAX_UNPACKED, keep);
@@ -450,7 +408,6 @@ pub(super) fn unpack_within(
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         let mut out = std::fs::File::create(&path).map_err(|e| e.to_string())?;
-        // One byte past what's left tells a file that fits exactly from one that doesn't.
         let written = std::io::copy(&mut entry.by_ref().take(left + 1), &mut out)
             .map_err(|e| e.to_string())?;
         if written > left {
@@ -470,7 +427,6 @@ pub fn archive_maps(archive: &Path) -> Result<Vec<(crate::beatmap::Meta, u64)>, 
         if !entry.is_file()
             || !entry.name().is_ok_and(|n| {
                 let n = n.to_ascii_lowercase();
-                // `.tko` is a map with the client's effects (custom maps made in the editor).
                 n.ends_with(".osu") || n.ends_with(".tko")
             })
         {
@@ -490,14 +446,10 @@ pub fn archive_maps(archive: &Path) -> Result<Vec<(crate::beatmap::Meta, u64)>, 
     Ok(maps)
 }
 
-/// Unpacks an `.osz` into `dest` (via a temporary folder, so a half-extracted set never shows up).
-/// A set that is already there gets the archive's files on top: what else is in its folder (a
-/// difficulty of your own) stays.
 pub(super) fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
     extract_keeping(archive, dest, &not_runnable)
 }
 
-/// [`extract`] with only the files `keep` takes.
 pub(super) fn extract_keeping(
     archive: &Path,
     dest: &Path,
@@ -506,8 +458,6 @@ pub(super) fn extract_keeping(
     extract_adding(archive, dest, keep, &[])
 }
 
-/// [`extract_keeping`], with files of its own (`add`: name, contents) put in the set's folder
-/// next to the archive's.
 pub(super) fn extract_adding(
     archive: &Path,
     dest: &Path,
@@ -531,7 +481,6 @@ pub(super) fn extract_adding(
     result.map_err(|e| e.to_string())
 }
 
-/// The suffix of the first backup of a chart replaced by an import.
 pub const SET_ASIDE: &str = "replaced";
 
 fn is_chart_file(path: &Path) -> bool {
@@ -609,7 +558,6 @@ fn merge_preserving_charts(new: &Path, folder: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Moves everything in `from` into `into`, replacing files of the same name.
 fn merge(from: &Path, into: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
@@ -626,8 +574,6 @@ fn merge(from: &Path, into: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The beatmap set ID a library folder or map belongs to: "123456 Artist - Title" folders, as
-/// osu! names them.
 pub fn set_id_of_folder(path: &Path) -> Option<u32> {
     let name = path.file_name()?.to_str()?;
     let digits: String = name.chars().take_while(|c| c.is_ascii_digit()).collect();

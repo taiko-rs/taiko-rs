@@ -1,7 +1,3 @@
-//! A mapping session played out in memory: a fake server that orders ops like the real one
-//! (refusals, deduplication by join and client sequence, a log with snapshots) and games that
-//! edit through the real editor, with random interleavings of edits, sends and deliveries.
-
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 
@@ -16,7 +12,6 @@ use super::super::setup::Key;
 use super::super::state::Editor;
 use super::*;
 
-/// A small deterministic generator (xorshift), so a failing interleaving can be replayed.
 struct Rng(u64);
 
 impl Rng {
@@ -39,11 +34,9 @@ enum Msg {
 
 struct Server {
     state: SessionState,
-    /// The latest snapshot and the seq it is at; `log` holds every op after it.
     base: (u64, SnapshotData),
     log: Vec<Sequenced>,
     next_seq: u64,
-    /// The last client sequence taken from each join (in order: one connection at a time).
     done: HashMap<u32, u64>,
     inbox: Vec<VecDeque<Msg>>,
 }
@@ -93,7 +86,6 @@ impl Server {
         }
     }
 
-    /// Shortens the log with a game's snapshot of its confirmed state.
     fn compact(&mut self, seq: u64, data: SnapshotData) {
         if seq > self.base.0 {
             self.log.retain(|s| s.seq > seq);
@@ -101,7 +93,6 @@ impl Server {
         }
     }
 
-    /// Every difficulty as the log makes it, from the snapshot.
     fn replayed(&self) -> Vec<Chart> {
         let mut docs: Vec<Chart> = self.base.1.docs.iter().map(|d| load(d).unwrap()).collect();
         for s in &self.log {
@@ -122,7 +113,6 @@ struct Game {
     me: u32,
     epoch: u32,
     online: bool,
-    /// Sent, not yet at the server (lost if the connection drops).
     wire: VecDeque<MapUp>,
 }
 
@@ -166,7 +156,6 @@ impl Game {
     fn resume(&mut self, server: &Server) {
         let (seq, data) = &server.base;
         let done = server.done.get(&self.epoch).copied().unwrap_or(0);
-        // A new connection: nothing of the old one arrives any more.
         self.wire.clear();
         self.sync
             .resync(&mut self.ed, data, *seq, &server.log, done)
@@ -175,8 +164,6 @@ impl Game {
     }
 }
 
-/// A chart as compared: the file it writes and each thing's id.
-/// The file, then each timing point's and object's id and line.
 type Canon = (String, Vec<(u64, String)>, Vec<(u64, String)>);
 
 fn canon(c: &Chart) -> Canon {
@@ -197,8 +184,6 @@ fn participant(id: u32, role: Role) -> Participant {
     }
 }
 
-/// Host 1; mappers 2 and 3 own the first and second half of "Oni" (collab); 2 owns "Muzukashii"
-/// whole (a guest difficulty).
 fn session() -> SessionState {
     SessionState {
         session: 1,
@@ -255,7 +240,6 @@ fn files() -> Vec<(String, String)> {
     ]
 }
 
-/// One random edit through the editor, as a player makes them.
 fn edit(g: &mut Game, rng: &mut Rng) {
     let ed = &mut g.ed;
     let pick = |ed: &Editor, rng: &mut Rng| -> Option<u64> {
@@ -275,7 +259,6 @@ fn edit(g: &mut Game, rng: &mut Rng) {
             }
         }
         4 => {
-            // A drag: several steps, one undo.
             if let Some(id) = pick(ed, rng) {
                 ed.selection = [id].into();
                 for _ in 0..3 {
@@ -311,7 +294,6 @@ fn edit(g: &mut Game, rng: &mut Rng) {
             }
         }
         _ => {
-            // A BPM change: the host's goes to every difficulty, anyone else's is refused.
             let red = ed.chart.timing.iter().find(|p| p.is_red()).map(|p| p.id);
             if let Some(id) = red {
                 let beat = 300.0 + rng.below(5) as f64 * 50.0;
@@ -321,8 +303,6 @@ fn edit(g: &mut Game, rng: &mut Rng) {
     }
 }
 
-/// Plays a session of `steps` random events and checks every game ends with the same charts as
-/// the server's log makes.
 fn play(seed: u64, steps: usize, opens: [u32; 3]) {
     let mut rng = Rng(seed);
     let data = host_snapshot(&files()).unwrap();
@@ -338,7 +318,6 @@ fn play(seed: u64, steps: usize, opens: [u32; 3]) {
             0..=3 => edit(&mut games[i], &mut rng),
             4..=5 => games[i].flush(now),
             6..=7 => {
-                // Offline, what the game sends goes nowhere.
                 if let Some(up) = games[i].wire.pop_front()
                     && games[i].online
                 {
@@ -354,7 +333,6 @@ fn play(seed: u64, steps: usize, opens: [u32; 3]) {
                 }
             }
             10 => {
-                // The connection drops: what was on its way either way is lost.
                 if games[i].online && rng.below(4) == 0 {
                     games[i].online = false;
                     games[i].wire.clear();
@@ -364,7 +342,6 @@ fn play(seed: u64, steps: usize, opens: [u32; 3]) {
                 }
             }
             _ => {
-                // The server shortens its log with an up-to-date game's snapshot.
                 if games[i].online && server.inbox[i].is_empty() && rng.below(3) == 0 {
                     let data = games[i].sync.snapshot().unwrap();
                     server.compact(games[i].sync.last_seq(), data);
@@ -372,7 +349,6 @@ fn play(seed: u64, steps: usize, opens: [u32; 3]) {
             }
         }
     }
-    // Everyone back online, everything sent and delivered.
     for g in &mut games {
         if !g.online {
             g.resume(&server);
@@ -413,7 +389,6 @@ fn play(seed: u64, steps: usize, opens: [u32; 3]) {
 #[test]
 fn random_interleavings_end_with_the_same_charts_everywhere() {
     for seed in 1..=40 {
-        // The host and both collab mappers on Oni; then the guest on their own difficulty.
         play(seed * 7919, 600, [0, 0, 0]);
         play(seed * 104_729, 600, [0, 1, 0]);
     }
@@ -427,7 +402,6 @@ fn pair() -> (Server, Game, Game) {
     (server, host, mapper)
 }
 
-/// Sends what each game has and delivers everything, until nothing moves.
 fn settle(server: &mut Server, games: &mut [&mut Game]) {
     for _ in 0..3 {
         for (i, g) in games.iter_mut().enumerate() {
@@ -448,27 +422,22 @@ fn has_note(ed: &Editor, t: f64) -> bool {
     ed.chart.objects.iter().any(|o| o.time == t)
 }
 
-/// The id of the note at `t`.
 fn id_at(ed: &Editor, t: f64) -> u64 {
     ed.chart.objects.iter().find(|o| o.time == t).unwrap().id
 }
 
 #[test]
 fn a_join_on_an_epoch_handed_out_before_never_reuses_its_ids() {
-    // A server that gave epoch 2 out again (its player was kicked, and the next join took the
-    // number back): the notes of the first holder keep their ids in the session.
     for compacted in [true, false] {
         let (mut server, mut host, mut mapper) = pair();
         mapper.ed.place_hit(3000.0, false).unwrap();
         settle(&mut server, &mut [&mut host, &mut mapper]);
         let old = id_at(&host.ed, 3000.0);
         if compacted {
-            // In the snapshot the next join loads.
             let data = host.sync.snapshot().unwrap();
             server.compact(host.sync.last_seq(), data);
         }
         let mut again = Game::join(&server, 2, 2, 0);
-        // Or in the ops after it.
         for s in server.log.clone() {
             again.take(Msg::Op(s), &server);
         }
@@ -481,7 +450,6 @@ fn a_join_on_an_epoch_handed_out_before_never_reuses_its_ids() {
             2,
             "still the epoch's own range"
         );
-        // Undone, it takes back the new note, never the old one.
         assert!(again.ed.undo());
         assert!(has_note(&again.ed, 3000.0) && !has_note(&again.ed, 5000.0));
     }
@@ -492,7 +460,6 @@ fn after_the_session_undo_still_leaves_what_others_changed_since() {
     let (mut server, mut host, mut mapper) = pair();
     mapper.ed.place_hit(3000.0, false).unwrap();
     settle(&mut server, &mut [&mut host, &mut mapper]);
-    // The host moves the mapper's note on.
     let before = host
         .ed
         .chart
@@ -512,12 +479,9 @@ fn after_the_session_undo_still_leaves_what_others_changed_since() {
     );
     settle(&mut server, &mut [&mut host, &mut mapper]);
     assert!(has_note(&mapper.ed, 3500.0) && !has_note(&mapper.ed, 3000.0));
-    // The mapper is taken out of the session (kicked): the chart stays theirs to edit alone.
     mapper.ed.history.stop_sharing();
-    // Their undo finds their note changed by someone else: it's left alone, as in the session.
     assert!(!mapper.ed.undo(), "nothing of theirs left to take back");
     assert!(has_note(&mapper.ed, 3500.0), "the host's note stays");
-    // What they do alone afterwards undoes as ever.
     mapper.ed.place_hit(7000.0, false).unwrap();
     assert!(mapper.ed.undo());
     assert!(!has_note(&mapper.ed, 7000.0) && has_note(&mapper.ed, 3500.0));
@@ -532,13 +496,11 @@ fn undo_takes_back_only_your_own_edits() {
     mapper.ed.place_hit(3000.0, true).unwrap();
     settle(&mut server, &mut [&mut host, &mut mapper]);
     assert!(has_note(&host.ed, 3000.0) && has_note(&mapper.ed, 6000.0));
-    // The mapper's undo takes their own note away, not the host's newer one.
     assert!(mapper.ed.undo());
     settle(&mut server, &mut [&mut host, &mut mapper]);
     for g in [&host, &mapper] {
         assert!(!has_note(&g.ed, 3000.0) && has_note(&g.ed, 6000.0));
     }
-    // And redo puts it back for everyone.
     assert!(mapper.ed.redo());
     settle(&mut server, &mut [&mut host, &mut mapper]);
     assert!(has_note(&host.ed, 3000.0));
@@ -551,13 +513,10 @@ fn an_undo_others_overtook_is_passed_over() {
     mapper.ed.selection = [id].into();
     assert!(mapper.ed.move_selected(250.0, false));
     settle(&mut server, &mut [&mut host, &mut mapper]);
-    // The host moves the mapper's note on.
     host.ed.selection = [id].into();
     assert!(host.ed.move_selected(500.0, false));
     settle(&mut server, &mut [&mut host, &mut mapper]);
     assert!(has_note(&mapper.ed, 3750.0));
-    // The mapper's move was overtaken: undo passes over it to the placing, which also finds
-    // the note changed, so there is nothing of theirs left to take back.
     assert!(!mapper.ed.undo());
     settle(&mut server, &mut [&mut host, &mut mapper]);
     assert!(has_note(&host.ed, 3750.0) && has_note(&mapper.ed, 3750.0));
@@ -566,7 +525,6 @@ fn an_undo_others_overtook_is_passed_over() {
 #[test]
 fn an_edit_outside_your_part_is_refused_and_taken_back() {
     let (mut server, mut host, mut mapper) = pair();
-    // The second half of Oni is mapper 3's.
     mapper.ed.place_hit(8000.0, false).unwrap();
     assert!(has_note(&mapper.ed, 8000.0), "shown at once");
     settle(&mut server, &mut [&mut host, &mut mapper]);
@@ -597,7 +555,6 @@ fn edits_made_offline_survive_a_reconnect() {
     let (mut server, mut host, mut mapper) = pair();
     mapper.ed.place_hit(1250.0, false).unwrap();
     mapper.flush(0.0);
-    // The connection drops with the op on its way: lost.
     mapper.online = false;
     mapper.wire.clear();
     mapper.ed.place_hit(1750.0, true).unwrap();
@@ -619,7 +576,6 @@ fn an_op_the_server_already_has_is_not_applied_twice() {
     mapper.flush(0.0);
     let up = mapper.wire.pop_front().unwrap();
     server.submit(1, 2, 2, up.clone());
-    // The ack is lost with the connection; on resuming the op is sent again.
     server.inbox[1].clear();
     mapper.resume(&server);
     server.submit(1, 2, 2, up);
@@ -631,7 +587,6 @@ fn an_op_the_server_already_has_is_not_applied_twice() {
 #[test]
 fn the_hosts_red_lines_reach_every_difficulty() {
     let data = host_snapshot(&files()).unwrap();
-    // The red line at 0 is the same in both: one id.
     assert_eq!(data.docs[0].timing_ids[0], data.docs[1].timing_ids[0]);
     assert_ne!(data.docs[0].timing_ids[1], data.docs[1].timing_ids[1]);
     let mut server = Server::new(session(), data, 2);
@@ -643,14 +598,12 @@ fn the_hosts_red_lines_reach_every_difficulty() {
         .unwrap();
     settle(&mut server, &mut [&mut host, &mut guest]);
     assert_eq!(guest.ed.chart.timing_point(red).unwrap().beat_length, 400.0);
-    // The guest can't change it.
     guest
         .ed
         .edit_timing(red, |p| p.beat_length = 300.0, false)
         .unwrap();
     settle(&mut server, &mut [&mut host, &mut guest]);
     assert_eq!(guest.ed.chart.timing_point(red).unwrap().beat_length, 400.0);
-    // Their own difficulty's notes are theirs.
     guest.ed.place_hit(8000.0, false).unwrap();
     settle(&mut server, &mut [&mut host, &mut guest]);
     assert!(
@@ -740,7 +693,6 @@ fn every_command_survives_the_wire() {
     assert_eq!(to_wire(&back), wire);
     let json = serde_json::to_string(&wire).unwrap();
     assert_eq!(serde_json::from_str::<mapping::MapOp>(&json).unwrap(), wire);
-    // An unchanged object goes as the line the file holds.
     let MapOp::Composite(parts) = &wire else {
         unreachable!()
     };
@@ -753,7 +705,6 @@ fn every_command_survives_the_wire() {
             group: None,
         }])
     );
-    // A key an op may not set, and a line with no id, are not commands.
     let bad = MapOp::SetKey {
         section: "General".into(),
         key: "AudioFilename".into(),
@@ -779,8 +730,6 @@ fn outside_a_session_nothing_is_kept_to_send_and_undo_is_as_before() {
         Command::InsertObjects(vec![HitObject::hit(3000.0, false, false)]),
     );
     assert!(h.take_outgoing().is_empty());
-    // Undo takes back the step even when the chart changed under it (the single-player editor
-    // never shares its chart).
     let id = c.objects.iter().find(|o| o.time == 3000.0).unwrap().id;
     c.object_mut(id).unwrap().sound = 2;
     assert!(h.undo(&mut c));
@@ -802,11 +751,9 @@ fn a_drag_goes_out_a_few_times_a_second() {
     host.sync.collect(&mut host.ed);
     sent += host.sync.outgoing(300.0, false).len();
     assert!((5..=8).contains(&sent), "{sent} ops for a 300 ms drag");
-    // Whatever went out, the last state did.
     assert_eq!(host.sync.pending(), sent);
 }
 
-/// The test set as `.tko` charts with no effects yet.
 fn tko_files() -> Vec<(String, String)> {
     let empty = crate::tko::gimmick::Gimmick::default();
     files()
@@ -856,7 +803,6 @@ fn tko_effects_and_fake_notes_reach_everyone_in_a_session() {
         text,
         "and as the server's log makes it"
     );
-    // The file written reads back with every effect and the fake note.
     let back = Chart::parse_tko(&text).unwrap();
     let g = back.gimmick.as_ref().unwrap();
     let keys = |p: FieldProp| g.field_track(p).map(|t| t.keys.clone()).unwrap_or_default();
@@ -866,13 +812,9 @@ fn tko_effects_and_fake_notes_reach_everyone_in_a_session() {
         back.objects.iter().any(|o| o.time == 3000.0 && o.fake),
         "the fake note"
     );
-    // The other difficulty keeps its own (empty) effects.
     assert!(replayed[1].gimmick.as_ref().unwrap().field.is_empty());
 }
 
-/// "Make a .tko copy" in a session: the difficulty becomes a .tko for everyone, kept by the
-/// session's next edits, and saved as a .tko beside the .osu. A copy only one game knew was taken
-/// back by the next edit, and nobody could key effects.
 #[test]
 fn making_a_tko_in_a_session_makes_it_one_for_everyone() {
     use super::super::keyframes::Subject;
@@ -884,7 +826,6 @@ fn making_a_tko_in_a_session_makes_it_one_for_everyone() {
     assert_eq!(path, PathBuf::from("map.tko"));
     assert!(mapper.ed.is_tko(), "at once here");
     assert_eq!(mapper.ed.make_tko_shared(), Err("already a .tko".into()));
-    // Someone else's edit before ours reaches the server rebuilds the chart: it stays a .tko.
     let id = host.ed.place_hit(6000.0, false).unwrap();
     settle(&mut server, &mut [&mut host, &mut mapper]);
     assert!(host.ed.chart.object(id).is_some() && mapper.ed.chart.object(id).is_some());
@@ -901,7 +842,6 @@ fn making_a_tko_in_a_session_makes_it_one_for_everyone() {
         server.replayed()[1].gimmick.is_none(),
         "the other difficulty stays a .osu"
     );
-    // Effects can be keyed now, by both, and reach the other.
     let zoom = TkoKey {
         t: 1000.0,
         v: 1.5,
@@ -932,7 +872,6 @@ fn keys_two_players_add_to_one_effect_at_once_are_both_kept_and_undo_takes_back_
         ease: Ease::Linear,
     };
     let zoom = Subject::Field(FieldProp::Zoom);
-    // Both key the zoom before seeing each other's key.
     assert!(host.ed.key(zoom, key(1000.0, 1.2), false));
     assert!(mapper.ed.key(zoom, key(3000.0, 0.8), false));
     assert!(
@@ -954,7 +893,6 @@ fn keys_two_players_add_to_one_effect_at_once_are_both_kept_and_undo_takes_back_
         );
         assert_eq!(keys(g, FieldProp::Flash), vec![key(2000.0, 1.0)]);
     }
-    // The mapper takes back the flash: the host's zoom key stays.
     assert!(mapper.ed.undo());
     settle(&mut server, &mut [&mut host, &mut mapper]);
     for g in [&host, &mapper] {
@@ -979,18 +917,15 @@ fn a_refused_edit_never_comes_back_on_redo() {
     let (mut server, mut host, mut mapper) = pair();
     mapper.ed.place_hit(3000.0, false).unwrap();
     settle(&mut server, &mut [&mut host, &mut mapper]);
-    // Outside the mapper's part: the server refuses it, and it is taken back.
     mapper.ed.place_hit(8000.0, false).unwrap();
     settle(&mut server, &mut [&mut host, &mut mapper]);
     assert!(!has_note(&mapper.ed, 8000.0));
-    // Undo passes over it to their note in their part, and redo puts only that one back.
     assert!(mapper.ed.undo());
     settle(&mut server, &mut [&mut host, &mut mapper]);
     assert!(!has_note(&host.ed, 3000.0) && !has_note(&mapper.ed, 3000.0));
     assert!(mapper.ed.redo());
     settle(&mut server, &mut [&mut host, &mut mapper]);
     assert!(has_note(&host.ed, 3000.0) && has_note(&mapper.ed, 3000.0));
-    // The refused note isn't a redo step: Ctrl+Y has nothing more to do.
     assert!(!mapper.ed.redo(), "the refused note came back on redo");
     settle(&mut server, &mut [&mut host, &mut mapper]);
     for g in [&host, &mapper] {

@@ -1,8 +1,3 @@
-//! Timing > Snap notes to the grid: the snap options in one window (which divisions, how far an
-//! object may move, which part of the map, what besides the notes), with what it would do worked
-//! out live underneath, so nothing changes until Snap is pressed (and one Ctrl+Z takes it back).
-//! The rules are in `editor::resnap`.
-
 use super::chrome::{DIM, WARN, wrap};
 use super::look::{self, Look};
 use super::{Btn, Modal, View};
@@ -12,16 +7,13 @@ use crate::render::{accent, rgba};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum RsAct {
-    /// Ticks or unticks a division.
     Div(u32),
-    /// The divisions of a family: 0 the halves (1/1..1/16), 1 the thirds (1/3..1/12), 2 the odd
-    /// ones (1/5, 1/7, 1/9).
+    /// Division family index (`0` = 1/1..1/16, `1` = 1/3..1/12, `2` = 1/5, 1/7, 1/9).
     Family(u8),
-    /// Back to Map Cleaner's divisions (1/16 and 1/12).
     Default,
-    /// The largest move (an index into `SHIFTS`).
+    /// Index into `SHIFTS`.
     Reach(u8),
-    /// Only the selection (true) or the whole map.
+    /// `true` = selection only, `false` = whole chart.
     Scope(bool),
     Ends,
     Greens,
@@ -29,7 +21,6 @@ pub enum RsAct {
     Cancel,
 }
 
-/// What a button of the window looks like.
 pub(super) fn look(a: RsAct) -> Look {
     match a {
         RsAct::Div(_) | RsAct::Reach(_) | RsAct::Scope(_) => Look::Chip,
@@ -44,13 +35,11 @@ const FAMILIES: [&[u32]; 3] = [&[1, 2, 4, 8, 16], &[3, 6, 12], &[5, 7, 9]];
 const FAMILY_NAMES: [&str; 3] = ["1/2 1/4 1/8 1/16", "1/3 1/6 1/12", "1/5 1/7 1/9"];
 
 impl View {
-    /// Timing > Snap notes to the grid.
     pub(super) fn open_resnap(&mut self) {
         self.commit_typing();
         self.modal = Some(Modal::Resnap);
     }
 
-    /// What the window's options would do, worked out again only when they or the chart change.
     pub(super) fn resnap_plan(&mut self) -> SnapPlan {
         let key = (
             self.ed.history.rev(),
@@ -79,7 +68,6 @@ impl View {
                 }
             }
             RsAct::Family(f) => {
-                // All of them ticked: untick them; else tick them all.
                 let fam = FAMILIES[f as usize];
                 if fam.iter().all(|d| o.divisors.contains(d)) {
                     o.divisors.retain(|d| !fam.contains(d));
@@ -140,8 +128,6 @@ impl View {
             ),
         );
         let summary = self.resnap_summary(&plan);
-        // Title, about, then the four sections (heading 14 each): divisions (two rows of buttons
-        // and a line), reach, where, also; then what it would do and the buttons.
         let h = 27.0
             + about.len() as f32 * line
             + 8.0
@@ -178,7 +164,6 @@ impl View {
         }
         ty += 8.0;
 
-        // Divisions.
         c.text(x0, ty, 7.5, rgba(accent(), 1.0), tr!("Divisions"));
         ty += 14.0;
         let mut bx = x0;
@@ -252,7 +237,6 @@ impl View {
         );
         ty += 18.0;
 
-        // Reach.
         c.text(x0, ty, 7.5, rgba(accent(), 1.0), tr!("Reach"));
         ty += 14.0;
         let mut bx = x0;
@@ -283,7 +267,6 @@ impl View {
         );
         ty += 22.0;
 
-        // Where.
         c.text(x0, ty, 7.5, rgba(accent(), 1.0), tr!("Where"));
         ty += 14.0;
         let mut bx = x0;
@@ -312,7 +295,6 @@ impl View {
         }
         ty += 22.0;
 
-        // Also.
         c.text(x0, ty, 7.5, rgba(accent(), 1.0), tr!("Also"));
         ty += 14.0;
         let mut bx = x0;
@@ -341,7 +323,6 @@ impl View {
         }
         ty += 22.0 + 8.0;
 
-        // What it would do.
         for (i, l) in summary.iter().enumerate() {
             let col = if i == 0 { 0xffffff } else { DIM };
             c.text(x0, ty, small, rgba(col, 1.0), l);
@@ -377,7 +358,6 @@ impl View {
         );
     }
 
-    /// The lines saying what a snap would do.
     fn resnap_summary(&self, p: &SnapPlan) -> Vec<String> {
         let mut out = Vec::new();
         out.push(if p.is_empty() {

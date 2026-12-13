@@ -6,8 +6,7 @@ use crate::render::rgba;
 use super::types::Preview;
 
 impl Preview {
-    /// The difficulty timeline of `e` (the selected map) in `rect`, with the start point and,
-    /// if `button` is given as (verb, key hint), a "<verb> 1:23" button under it.
+    /// Draws `e`'s difficulty timeline in `rect`, with `button` as `(verb, key_hint)`.
     pub fn draw_timeline(
         &mut self,
         c: &mut Canvas,
@@ -36,7 +35,6 @@ impl Preview {
         };
         let marker = self.marker(e);
         let end_marker = self.end_marker(e);
-        // The playhead goes where it was sent at once, not when the music gets there.
         self.timeline = draw_graph(
             c,
             graph,
@@ -67,7 +65,6 @@ impl Preview {
         };
         self.play_rect = play_rect;
         self.end_rect = end_rect;
-        // The same slack as `time_at`.
         c.hit(
             rect[0] - 2.0,
             rect[1] - 2.0,
@@ -87,7 +84,7 @@ impl Preview {
         self.graph_rect
     }
 
-    /// Map time under a point of the difficulty timeline, if the point is on it.
+    /// Maps `(x, y)` in virtual units to map time (ms) if on the timeline.
     pub fn time_at(&self, x: f32, y: f32) -> Option<f64> {
         let (x, y) = self.drawn_at(x, y);
         let [gx, gy, gw, gh] = self.graph_rect?;
@@ -100,15 +97,10 @@ impl Preview {
 }
 
 pub(super) const BARE_GRAPH_H: f32 = 28.0;
-/// The room under the timeline for its "Play from" button, past its times' line.
 pub(super) const PLAY_FROM_ROOM: f32 = 22.0;
-/// Bare: the timeline's bars, a neutral ink (the accent is Play's and the selection's), kiai's in
-/// gold; how strong they are ahead of the playhead and behind it.
 const KIAI_GOLD: u32 = 0xFFD34D;
 const BARS_AHEAD: f32 = 0.24;
 const BARS_PLAYED: f32 = 0.6;
-/// Bare, the density graph's bins: how wide, the steps their heights go in, and how much
-/// stronger than their fill their top edge is.
 const BIN_W: f32 = 5.0;
 const BIN_STEP: f32 = 2.0;
 const BIN_CAP: f32 = 0.3;
@@ -118,9 +110,6 @@ pub(super) fn fmt_time(ms: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// Difficulty timeline like lazer's song progress graph: strain bars over the map's length,
-/// kiai tinted, the preview point marked, and a playhead. Returns the time range it spans.
-/// `boxed`: in a box of its own, else its bars bare over what's behind them.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_graph(
     c: &mut Canvas,
@@ -135,8 +124,6 @@ pub(super) fn draw_graph(
     let (t0, t1) = (g.start.min(0.0).max(g.start - 2000.0), g.end);
     let span = (t1 - t0).max(1.0);
     let x_of = |t: f64| x + (((t - t0) / span).clamp(0.0, 1.0) as f32) * w;
-    // A line `lw` wide at `at`: its left edge, kept on the timeline (at its very ends, centred on
-    // them, half of it stuck out past the playfield's edge).
     let line = |at: f32, lw: f32| (at - lw / 2.0).clamp(x, x + w - lw);
     if boxed {
         c.round_rect(
@@ -148,7 +135,6 @@ pub(super) fn draw_graph(
             1.0,
         );
     }
-    // Boxed, kiai is a tint behind the bars; bare, it's their colour.
     if boxed {
         for &(s, e) in &g.kiai {
             c.rect(
@@ -161,13 +147,10 @@ pub(super) fn draw_graph(
         }
     }
     let span_at = |px: f32| t0 + f64::from((px - x) / w.max(1.0)) * span;
-    // Bars cover the strain sections; the axis starts a little earlier for the intro.
     let (bx0, bx1) = (
         x_of(g.peaks_start),
         x_of(g.peaks_start + g.peaks.len() as f64 * g.section),
     );
-    // Bare, wider bins side by side with no room between them, their heights in whole steps:
-    // a blocky stepped profile rather than a comb of thin bars.
     let n = (((bx1 - bx0) / if boxed { 2.5 } else { BIN_W }) as usize).max(1);
     let bar_w = (bx1 - bx0) / n as f32;
     let snap = crate::render::snap_to_grid;
@@ -197,14 +180,12 @@ pub(super) fn draw_graph(
             c.rect(left, y + h - 3.0 - bh, (right - left).max(0.5), bh, colour);
             continue;
         }
-        // Bare, each bin's ends on whole pixels, the next one starting where it ends: no gap.
         let (left, right) = (
             snap(bx0 + i as f32 * bar_w),
             snap(bx0 + (i as f32 + 1.0) * bar_w),
         );
         let top = snap(base - bh);
         c.rect(left, top, (right - left).max(0.5), base - top, colour);
-        // A crisp top edge, a step stronger than the fill.
         let cap = [
             colour[0],
             colour[1],
@@ -219,7 +200,6 @@ pub(super) fn draw_graph(
             cap,
         );
     }
-    // Bare, the bars stand on a line of the panels' edge.
     if !boxed {
         let edge = rgba(crate::style::tone::EDGE, 1.0);
         c.rect(x, base, w, crate::style::tone::LINE, edge);
@@ -229,7 +209,6 @@ pub(super) fn draw_graph(
         c.rect(line(px, 1.0), y + 1.0, 1.0, 5.0, rgba(0x86E05A, 1.0));
     }
     if let Some(em) = end_marker {
-        // Highlight the selected practice slice [start, end] on the timeline.
         let sx = x_of(marker.unwrap_or(t0));
         let ex = x_of(em);
         if ex > sx {
@@ -237,8 +216,6 @@ pub(super) fn draw_graph(
         }
     }
     if let Some(m) = marker {
-        // The picked start point: a blue line with a little flag.
-        // The flag points right, or left where there's no room for it before the end.
         let mx = line(x_of(m), 1.5);
         c.rect(mx, y - 3.0, 1.5, h + 6.0, rgba(MARKER, 1.0));
         let flag = if mx + 1.5 + 6.0 <= x + w {
@@ -249,16 +226,12 @@ pub(super) fn draw_graph(
         c.rect(flag, y - 3.0, 6.0, 4.5, rgba(MARKER, 1.0));
     }
     if let Some(em) = end_marker {
-        // The picked end point: a coral line with a little flag pointing inward (left), or right
-        // where there's no room for it at the left edge.
         let ex = line(x_of(em), 1.5);
         c.rect(ex, y - 3.0, 1.5, h + 6.0, rgba(END_MARKER, 1.0));
         let flag = if ex - 6.0 >= x { ex - 6.0 } else { ex + 1.5 };
         c.rect(flag, y - 3.0, 6.0, 4.5, rgba(END_MARKER, 1.0));
     }
     let hx = x_of(now);
-    // Bare, the playhead is a plain line of the bars' ink, as tall as they are: no glow round
-    // it and no white past their ends, so it reads as part of the timeline beside the marker.
     if boxed {
         c.rect(line(hx, 1.5), y - 2.0, 1.5, h + 4.0, rgba(0xffffff, 0.95));
     } else {
@@ -272,8 +245,6 @@ pub(super) fn draw_graph(
     }
     let times = format!("{} / {}", fmt_time(now - t0.min(0.0)), fmt_time(t1));
     c.text(x, y + h + 5.0, 7.0, rgba(0xc8c8d8, 1.0), &times);
-    // The peak at the right, shorter where the timeline is narrow, none where even that would
-    // run into the times.
     let room = w - Canvas::text_width(7.0, &times) - 8.0;
     let peak = [
         format!(
@@ -295,8 +266,7 @@ pub(super) fn draw_graph(
 pub const MARKER: u32 = 0x4fb4ff;
 pub const END_MARKER: u32 = crate::style::DANGER;
 
-/// A difficulty bar's colour for strain `v` (0..1): cool blue for easy parts, through yellow,
-/// to red at the peaks.
+/// Returns the RGB colour for normalized strain `v` in `0.0..=1.0`.
 pub fn strain_colour(v: f32) -> u32 {
     let lerp = |a: u32, b: u32, t: f32| -> u32 {
         let ch = |s: u32| {
@@ -311,9 +281,6 @@ pub fn strain_colour(v: f32) -> u32 {
     }
 }
 
-/// "<verb> 1:23" (or "Play 1:00 - 1:23" when an end point is set) under the timeline once a
-/// practice point is picked (else a hint, when `show_hint`). `button` is (verb, key hint); None
-/// shows no button (only the host picks a match's start). Returns `(play_rect, end_rect)`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_play_button(
     c: &mut Canvas,
@@ -374,7 +341,6 @@ pub(super) fn draw_play_button(
         rgba(MARKER, 1.0),
         1.0,
     );
-    // A play triangle out of thin slices (the font is plain ASCII).
     for i in 0..7 {
         let f = i as f32;
         c.rect(

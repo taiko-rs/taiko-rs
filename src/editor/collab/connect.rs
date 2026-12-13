@@ -1,13 +1,3 @@
-//! Getting into a mapping session, up to the editor opening on it.
-//!
-//! The host opens a session for a set on its disk: the server answers with the files it still
-//! needs (sent in pieces), the session's state, and, for a new session, asks for the first
-//! snapshot, which the host makes of its charts. Anyone else joining gets the state (with the
-//! set's files listed by sha256), fetches the files it doesn't have into a folder of the set's
-//! name, and gets the snapshot and the ops after it. Either way, once everything is in, the
-//! editor opens on a difficulty of the session (`Ready`). What comes meanwhile (presence, chat,
-//! comments) is kept for the session to take when it starts.
-
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -21,11 +11,10 @@ use taiko_proto::mapping::{
 
 use super::host_snapshot;
 
-/// A file of a set may be at most this big, and all of them together (the custom map upload's
-/// limits, which a session's result goes through).
+/// Max single asset size in bytes (40 MiB).
 pub const MAX_ASSET: u64 = 40 << 20;
+/// Max total asset size in bytes (200 MiB).
 pub const MAX_ASSETS: u64 = 200 << 20;
-/// A piece of a file asked for and not come by then is asked for again.
 const ASK_AGAIN: Duration = Duration::from_secs(3);
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -39,15 +28,12 @@ fn b64() -> base64::engine::GeneralPurpose {
     base64::engine::general_purpose::STANDARD
 }
 
-/// A chart's difficulty name (`Version`).
 pub fn version(text: &str) -> Option<String> {
     text.lines()
         .find_map(|l| l.strip_prefix("Version:"))
         .map(|v| v.trim().to_string())
 }
 
-/// Where a file the session names goes in the set's folder: a relative path of plain parts
-/// (storyboard images can be in folders), never outside it.
 fn local_path(dir: &Path, name: &str) -> Option<PathBuf> {
     let mut p = dir.to_path_buf();
     for part in name.split('/') {
@@ -65,14 +51,12 @@ fn local_path(dir: &Path, name: &str) -> Option<PathBuf> {
     Some(p)
 }
 
-/// A chart file: an `.osu`, or a `.tko` (an `.osu` with the client's effects on top).
 fn is_chart(p: &Path) -> bool {
     p.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("tko"))
 }
 
-/// Whether a chart's text is a `.tko`.
 pub fn is_tko_text(text: &str) -> bool {
     crate::tko::format::version_of(text).is_some()
 }
@@ -90,9 +74,8 @@ pub(in crate::editor) fn chart_files(dir: &Path) -> Vec<(PathBuf, String)> {
     files
 }
 
-/// A solo conversion leaves the original `.osu` beside it. Only include that original if
-/// the host is explicitly starting the session from it.
 fn charts_in(dir: &Path, prefer: Option<&Path>) -> Vec<(PathBuf, String)> {
+    // A solo .tko conversion leaves the original .osu beside it; include it only when explicitly targeted.
     let mut files = chart_files(dir);
     let tko: Vec<_> = files
         .iter()
@@ -122,18 +105,16 @@ fn is_chart_backup(path: &Path) -> bool {
             .is_some_and(|stem| is_chart(Path::new(stem)))
 }
 
-/// A set on the host's disk, as a session is opened for it.
 pub struct HostSet {
     pub dir: PathBuf,
-    /// (difficulty name, text) of each chart, in the session's order.
+    /// `(difficulty_name, text)` pairs in session order.
     pub charts: Vec<(String, String)>,
     chart_paths: Vec<PathBuf>,
-    /// Every other file, by its path in the folder.
     pub assets: Vec<(AssetRef, PathBuf)>,
 }
 
 impl HostSet {
-    /// `prefer` is the open chart, which must be readable and included in the set.
+    /// Reads a beatmap set from `dir`; if `prefer` is `Some`, it must be readable and included.
     pub fn read(dir: &Path, prefer: Option<&Path>) -> Result<HostSet, String> {
         let (chart_paths, charts): (Vec<_>, Vec<_>) = charts_in(dir, prefer)
             .into_iter()
@@ -240,7 +221,6 @@ impl HostSet {
         }
     }
 
-    /// The lines that send the files the server needs, in pieces.
     fn uploads(&self, needs: &[String]) -> Result<Vec<MapUp>, String> {
         let mut out = Vec::new();
         for (a, path) in self
@@ -263,7 +243,6 @@ impl HostSet {
     }
 }
 
-/// In the session with everything the editor needs.
 #[derive(Debug)]
 pub struct Ready {
     pub session: u64,
@@ -272,22 +251,18 @@ pub struct Ready {
     pub state: SessionState,
     pub seq: u64,
     pub data: SnapshotData,
-    /// Ops after the snapshot, and the rest of what came while joining.
+    /// Sequenced ops after the snapshot.
     pub tail: Vec<Sequenced>,
     pub later: Vec<MapDown>,
-    /// The difficulty to open and its chart file.
     pub open: u32,
     pub path: PathBuf,
 }
 
 pub struct Connecting {
-    /// Where a joining game puts the set (taiko.rs's own custom maps folder).
     songs: PathBuf,
-    /// Where an older game put it (osu!'s Songs folder): a copy there is taken up again.
     legacy: Option<PathBuf>,
     host: Option<HostSet>,
     dir: Option<PathBuf>,
-    /// The host set index at startup, or the session difficulty ID when rejoining.
     prefer: Option<u32>,
     joined: Option<(u64, u32, u32)>,
     state: Option<SessionState>,
@@ -297,17 +272,13 @@ pub struct Connecting {
     later: Vec<MapDown>,
     fetch: VecDeque<(AssetRef, PathBuf)>,
     got: Option<(AssetRef, PathBuf, Vec<u8>)>,
-    /// Since when the piece asked for last hasn't come (set on the first `tick` after asking).
     waiting: Option<Instant>,
-    /// Asked again for a piece that didn't come: the host is still sending the set.
     pub stalled: bool,
-    /// Bytes of the set's files fetched so far, and to fetch in all.
     pub fetched: u64,
     pub to_fetch: u64,
 }
 
 impl Connecting {
-    /// The host, opening a session for its set.
     pub fn host(set: HostSet, prefer: Option<&Path>) -> Connecting {
         let mut c = Connecting::guest(PathBuf::new());
         c.dir = Some(set.dir.clone());
@@ -318,8 +289,6 @@ impl Connecting {
         c
     }
 
-    /// Back into a session left earlier: the set is the one in `dir`, where we worked on it
-    /// (the host's own folder too), brought up to date.
     pub fn rejoin(dir: PathBuf, diff: u32) -> Connecting {
         let mut c = Connecting::guest(PathBuf::new());
         c.dir = Some(dir);
@@ -327,13 +296,11 @@ impl Connecting {
         c
     }
 
-    /// A copy of the set an older game made in `songs` (osu!'s Songs folder) is found there.
     pub fn found_in(mut self, songs: PathBuf) -> Connecting {
         self.legacy = Some(songs);
         self
     }
 
-    /// Anyone else, joining: the set goes in a folder in `songs` (or is found there).
     pub fn guest(songs: PathBuf) -> Connecting {
         Connecting {
             songs,
@@ -356,7 +323,6 @@ impl Connecting {
         }
     }
 
-    /// What joining is waiting for, in words for the player.
     pub fn stage(&self) -> String {
         if self.joined.is_none() || self.state.is_none() {
             return tr!("connecting", "接続中", "подключение").into();
@@ -380,7 +346,7 @@ impl Connecting {
         tr!("opening", "開いています", "открываю").into()
     }
 
-    /// How far along joining is, 0 to 1.
+    /// Join progress in `0.0..=1.0`.
     pub fn progress(&self) -> f32 {
         let steps = [
             self.joined.is_some(),
@@ -396,7 +362,6 @@ impl Connecting {
         (done + files) / 4.0
     }
 
-    /// Takes what the connection reports; the lines to send, or why joining failed.
     pub fn take(&mut self, ev: LinkEvent) -> Result<Vec<MapUp>, String> {
         match ev {
             LinkEvent::Joined {
@@ -479,7 +444,6 @@ impl Connecting {
                 buf.extend_from_slice(&bytes);
                 self.waiting = None;
                 self.stalled = false;
-                // The server sends one piece for each ask: ask for the next one.
                 if (buf.len() as u64) < total {
                     return Ok(vec![MapUp::GetAsset {
                         sha256: a.sha256.clone(),
@@ -522,7 +486,6 @@ impl Connecting {
                 }
                 Ok(Vec::new())
             }
-            // A new session: the host's charts are its first snapshot.
             MapDown::SnapshotWanted { seq } if self.snapshot.is_none() => {
                 let Some(set) = &self.host else {
                     return Ok(Vec::new());
@@ -561,9 +524,7 @@ impl Connecting {
         Some(up)
     }
 
-    /// Time passing: a piece asked for that hasn't come is asked for again. The server has
-    /// nothing to answer with until the host's upload of that file is complete (a guest can join
-    /// while the host is still sending), and it doesn't say so.
+    /// Re-requests stalled asset chunks (the server withholds parts silently until host upload finishes).
     pub fn tick(&mut self, now: Instant) -> Vec<MapUp> {
         let Some((a, _, buf)) = &self.got else {
             self.waiting = None;
@@ -581,8 +542,7 @@ impl Connecting {
         }]
     }
 
-    /// Everything in: the session to open (once), with the chart files of the difficulties
-    /// written where the set's folder doesn't have them yet.
+    /// Returns `Some` once all assets and the snapshot arrive, writing any missing charts to disk.
     pub fn ready(&mut self) -> Option<Result<Ready, String>> {
         if self.got.is_some() || !self.fetch.is_empty() {
             return None;
@@ -694,8 +654,6 @@ mod tests {
         dir
     }
 
-    /// A set on the host's disk: one difficulty, music over one piece long, a storyboard
-    /// picture in a folder and a hidden file.
     fn host_dir() -> (PathBuf, Vec<u8>) {
         let dir = temp("host").join("1 Artist - Song");
         std::fs::create_dir_all(dir.join("sb")).unwrap();
@@ -759,8 +717,6 @@ mod tests {
         LinkEvent::Down(Box::new(d))
     }
 
-    /// What the server answers a joining game's ask for a file from `offset` with: the one
-    /// piece of the host's upload that starts there.
     fn answer(ups: &[MapUp], sha: &str, at: u64) -> Option<MapDown> {
         ups.iter().find_map(|u| match u {
             MapUp::Asset {
@@ -836,7 +792,6 @@ mod tests {
             Some(Origin::Collab)
         );
         assert!(!songs.join("1 Artist - Song").exists());
-        // A copy an older game made in osu!'s Songs folder is taken up again, as it is.
         let old = songs.join("1 Artist - Song");
         std::fs::create_dir_all(&old).unwrap();
         let mut again = Connecting::guest(custom).found_in(songs);
@@ -868,7 +823,6 @@ mod tests {
             "{}",
             c.stage()
         );
-        // The server answers each ask with one piece, as the real one does.
         let mut asks = first;
         let mut answered = 0;
         while let Some(ask) = asks.pop() {
@@ -923,7 +877,6 @@ mod tests {
         );
         assert_eq!(r.later.len(), 1, "the chat line waits for the session");
 
-        // Joining again with the set on disk fetches nothing.
         let mut again = Connecting::guest(songs);
         again.take(joined(3, 2, Vec::new())).unwrap();
         assert!(
@@ -969,9 +922,6 @@ mod tests {
         assert_eq!(r.seq, 7);
     }
 
-    /// Back into a session, the editor opens on the difficulty we were on when we left, not
-    /// the first one with work of ours (a guest who had gone to another difficulty landed where
-    /// they couldn't map, as if their rights were gone).
     #[test]
     fn going_back_opens_the_difficulty_we_left_and_a_tko_its_own_file() {
         let (dir, _) = host_dir();
@@ -979,7 +929,6 @@ mod tests {
             .replace("Title:Test", "Artist:Artist\r\nTitle:Song")
             .replace("Version:Oni", "Version:Anna's Inner");
         std::fs::write(dir.join("Artist - Song (host) [Anna's Inner].osu"), &inner).unwrap();
-        // Anna (2) owns Anna's Inner; the documents in the set's order.
         let open = |c: &mut Connecting| {
             let set = HostSet::read(&dir, None).unwrap();
             let mut s = state(&set.descriptor());
@@ -1028,10 +977,8 @@ mod tests {
         let (name, path) = open(&mut Connecting::rejoin(dir.clone(), diff("Oni")));
         assert_eq!(name, "Oni", "where we were, not our own difficulty");
         assert!(path.to_string_lossy().ends_with("[Oni].osu"));
-        // A difficulty the session no longer has: our own work, as on a first join.
         let (name, _) = open(&mut Connecting::rejoin(dir.clone(), 99));
         assert_eq!(name, "Anna's Inner");
-        // Beside the .osu, the session's .tko of that difficulty is the file it opens.
         let tko = crate::tko::format::write(&inner, &Default::default()).unwrap();
         std::fs::write(dir.join("Artist - Song (host) [Anna's Inner].tko"), &tko).unwrap();
         let (name, path) = open(&mut Connecting::rejoin(dir.clone(), diff("Anna's Inner")));
@@ -1080,7 +1027,6 @@ mod tests {
         let [MapUp::GetAsset { sha256, offset: 0 }] = &first[..] else {
             panic!("{first:?}")
         };
-        // The host hasn't sent the file yet, so the server says nothing.
         let t0 = Instant::now();
         assert!(c.tick(t0).is_empty());
         assert!(c.tick(t0 + Duration::from_secs(2)).is_empty());
@@ -1101,7 +1047,6 @@ mod tests {
         assert_eq!(c.tick(t0 + Duration::from_secs(6)).len(), 1);
     }
 
-    /// A set made as a `.tko` from the start: no `.osu` in it at all.
     fn tko_dir() -> PathBuf {
         let dir = temp("tko").join("2 Artist - Song");
         std::fs::create_dir_all(&dir).unwrap();

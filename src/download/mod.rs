@@ -1,8 +1,3 @@
-//! Beatmap downloads from public osu! mirrors (osu.direct, mirror.nekoha.moe,
-//! mirror.hinamizawa.ai, catboy.best, plus beatconnect.io for archives): searching for sets and
-//! fetching `.osz` archives into the Songs folder, on background threads. The mirror order adapts
-//! to errors and is persisted so a blocked or flaky mirror stops holding up future requests.
-
 mod archive;
 mod checksums;
 mod fetch;
@@ -37,8 +32,6 @@ pub(crate) use mirrors::mirror_cooling;
 pub use search::{loved_here, search, set_by_id, set_status, sort_sets};
 pub use types::{Category, CustomSet, Diff, OsuGenre, OsuLanguage, SearchFilter, SetInfo, SortKey};
 
-// Preserves the full `crate::download` API for items currently referenced only within
-// `src/download` or under `#[cfg(test)]`.
 #[allow(unused_imports)]
 pub use archive::{SET_ASIDE, is_set_file};
 #[allow(unused_imports)]
@@ -56,7 +49,6 @@ pub use search::PAGE;
 #[allow(unused_imports)]
 pub(crate) use search::{search_status_from, set_status_from};
 
-/// Mirrors want clients to identify themselves.
 pub(super) const USER_AGENT: &str = concat!(
     "taiko-rs/",
     env!("CARGO_PKG_VERSION"),

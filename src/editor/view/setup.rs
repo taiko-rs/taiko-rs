@@ -1,13 +1,9 @@
-//! File > Song setup: the map's names, tags and difficulty settings in one window, typed in or
-//! stepped with - and +, each change one undo step (as osu!stable's Song setup).
-
 use super::chrome::{DIM, WARN, wrap};
 use super::{Btn, Cmd, Field, Modal, View};
 use crate::editor::setup::Key;
 use crate::hit::Canvas;
 use crate::render::{accent, rgba};
 
-/// The text fields, two to a row (`None`: a gap).
 const ROWS: [[Option<Key>; 2]; 4] = [
     [Some(Key::ArtistUnicode), Some(Key::Artist)],
     [Some(Key::TitleUnicode), Some(Key::Title)],
@@ -17,8 +13,7 @@ const ROWS: [[Option<Key>; 2]; 4] = [
 
 const NUMBERS: [Key; 3] = [Key::Hp, Key::Od, Key::BaseSv];
 
-/// Where Tab goes from `k` (Shift+Tab the other way): the text fields in the order they show.
-/// The original mapper's box is there only for an `edit` of an osu! map.
+/// Returns the next (or previous if `back`) text field in Tab order; `edit` enables `BasedOn`.
 pub fn next_text(k: Key, back: bool, edit: bool) -> Key {
     let order: Vec<Key> = ROWS
         .iter()
@@ -33,8 +28,6 @@ pub fn next_text(k: Key, back: bool, edit: bool) -> Key {
     order[if back { (at + n - 1) % n } else { (at + 1) % n }]
 }
 
-/// Text being typed in a box `room` wide at (`x`, `y`): scrolled so the caret stays in sight,
-/// the selection shaded and the caret drawn (byte offsets, as `TextInput` keeps them).
 fn typed_box(
     c: &mut Canvas,
     [x, y, room]: [f32; 3],
@@ -44,7 +37,6 @@ fn typed_box(
     sel: std::ops::Range<usize>,
 ) {
     use unicode_segmentation::UnicodeSegmentation;
-    // Where each grapheme boundary falls, from the start of the text.
     let mut stops = vec![(0, 0.0)];
     let mut advance = 0.0;
     for (i, g) in text.grapheme_indices(true) {
@@ -78,29 +70,23 @@ fn typed_box(
     c.caret(x + at(caret) - left, y, size, rgba(0xffffff, 1.0));
 }
 
-// Only the regression suite (Linux only) opens it this way.
 #[cfg(all(test, target_os = "linux"))]
 impl View {
-    /// File > Song setup, as the menu opens it.
     pub(crate) fn song_setup_for_tests(&mut self) {
         self.open_setup();
     }
 }
 
 impl View {
-    /// File > Song setup.
     pub(super) fn open_setup(&mut self) {
         self.commit_typing();
         self.modal = Some(Modal::Setup);
     }
 
-    /// Whether Song setup has the original mapper's box: the map came from osu!. Not in a
-    /// mapping session, whose ops carry song setup's other keys only (`mapping::KEYS`).
     pub(super) fn names_original(&self) -> bool {
         self.ed.osu_set().is_some() && self.collab.is_none()
     }
 
-    /// The star rating of the map as it is now, worked out again after each change.
     fn setup_stars(&mut self) -> Option<f64> {
         let rev = self.ed.history.rev();
         if self.setup_stars.is_none_or(|(at, _)| at != rev) {
@@ -115,7 +101,6 @@ impl View {
         self.setup_stars.and_then(|(_, s)| s)
     }
 
-    /// Starts typing into `k` (a text shows what it holds, to be replaced or added to).
     pub(super) fn type_setting(&mut self, k: Key) {
         let now = if k.is_text() {
             self.ed.setting(k)
@@ -141,7 +126,6 @@ impl View {
         let k_steps = if keys.shift {
             2.0
         } else if keys.alt {
-            // 0.1 for HP and OD, 0.01 for the base SV.
             if k == Key::BaseSv { 0.1 } else { 0.2 }
         } else {
             1.0
@@ -152,7 +136,6 @@ impl View {
         }
     }
 
-    /// A box that shows a setting and takes a click to type into it.
     fn setting_box(&mut self, c: &mut Canvas, [x, y, w, h]: [f32; 4], k: Key) {
         let typing = self
             .typed(Field::Meta(k))
@@ -207,7 +190,6 @@ impl View {
                 "This difficulty's names and settings. Ctrl+S saves them with the map; Ctrl+Z takes a change back."
             ),
         );
-        // The romanised names are what osu! sorts and searches by: plain Latin letters only.
         let latin = [Key::Artist, Key::Title]
             .iter()
             .all(|k| self.ed.setting(*k).is_ascii());

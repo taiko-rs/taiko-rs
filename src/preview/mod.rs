@@ -1,6 +1,3 @@
-//! Song select preview: the selected map's background, its music from the preview point, and a
-//! live autoplay of the selected difficulty with its details, all loaded in the background.
-
 mod bare;
 mod classic;
 mod panel;

@@ -1,14 +1,3 @@
-//! The chart the editor edits: a `.osu` file held as its own lines, with the two sections the
-//! editor owns (`[TimingPoints]`, `[HitObjects]`) parsed into editable lists.
-//!
-//! Everything else in the file (storyboard events, breaks, colours, bookmarks, unknown keys) is
-//! never modelled, so it can't be lost: it is written back byte for byte. A chart that was not
-//! edited is written back as the exact text it was read from, and in an edited one every
-//! timing point and hit object that wasn't touched keeps its own original line (osu! files of
-//! older formats leave trailing fields out, and filling them in would change what stable reads).
-//! The one deliberate loss: `//` comments and unparsable lines inside the two owned sections,
-//! when the chart has been edited.
-
 use std::path::Path;
 
 pub const CIRCLE: i32 = 1;
@@ -19,16 +8,12 @@ pub const SOUND_WHISTLE: i32 = 2;
 pub const SOUND_FINISH: i32 = 4;
 pub const SOUND_CLAP: i32 = 8;
 
-/// Bit 0 of a timing point's effects: kiai time.
 pub const EFFECT_KIAI: i32 = 1;
-/// Bit 3: the red line's own barline is left out.
 pub const EFFECT_OMIT_BARLINE: i32 = 8;
 
-/// 120 BPM: what a chart with no timing at all falls back to.
+/// Beat length in ms for 120 BPM when a chart has no timing points.
 pub const DEFAULT_BEAT_LENGTH: f64 = 500.0;
 
-/// Renders a number the way osu! writes one: a whole value without `.0`, anything else with the
-/// digits it takes to read back exactly.
 pub fn fmt_num(v: f64) -> String {
     if v.is_finite() && v == v.trunc() && v.abs() < 1e15 {
         format!("{}", v as i64)
@@ -37,8 +22,8 @@ pub fn fmt_num(v: f64) -> String {
     }
 }
 
-/// An integer field. Some editors write "4.0" where one is expected.
 fn int_field(s: Option<&str>, default: i32) -> i32 {
+    // Some editors write "4.0" where an integer is expected.
     match s.map(str::trim) {
         None | Some("") => default,
         Some(t) => t
@@ -64,7 +49,6 @@ type TimingKey = (u64, u64, i32, i32, i32, i32, i32, i32);
 
 #[derive(Clone, Debug)]
 pub struct TimingPoint {
-    /// Identity that survives edits and reordering (what undo refers to).
     pub id: u64,
     pub time: f64,
     pub beat_length: f64,
@@ -72,7 +56,7 @@ pub struct TimingPoint {
     pub sample_set: i32,
     pub sample_index: i32,
     pub volume: i32,
-    /// The flag as authored (1 = red). Stored raw so a round trip reproduces it.
+    /// Raw uninherited flag (1 = red line), stored as read for round-tripping.
     pub uninherited: i32,
     pub effects: i32,
     raw: Option<Raw<TimingKey>>,
@@ -94,17 +78,14 @@ impl TimingPoint {
         }
     }
 
-    /// A red line at `bpm`.
     pub fn red(time: f64, bpm: f64) -> TimingPoint {
         TimingPoint::new(time, 60_000.0 / bpm, true)
     }
 
-    /// A green line with slider velocity `sv`.
     pub fn green(time: f64, sv: f64) -> TimingPoint {
         TimingPoint::new(time, -100.0 / sv, false)
     }
 
-    /// A red line with an explicit meter and the omit-first-barline flag.
     pub fn red_with(time: f64, bpm: f64, meter: i32, omit_barline: bool) -> TimingPoint {
         let mut p = TimingPoint::red(time, bpm);
         p.meter = meter;
@@ -112,7 +93,6 @@ impl TimingPoint {
         p
     }
 
-    /// A green line that takes its hitsound settings, volume and kiai from `template`.
     pub fn green_like(time: f64, sv: f64, template: &TimingPoint) -> TimingPoint {
         let mut p = TimingPoint::green(time, sv);
         p.sample_set = template.sample_set;
@@ -139,9 +119,8 @@ impl TimingPoint {
         (self.is_red() && self.beat_length > 0.0).then(|| 60_000.0 / self.beat_length)
     }
 
-    /// Slider velocity multiplier: 1.0 for a red line, and for a NaN green line (every
-    /// comparison against NaN is false, which stable reads as 1.0).
     pub fn sv(&self) -> f64 {
+        // osu!stable treats NaN beat length as SV 1.0 because all comparisons against NaN are false.
         if self.is_red() || self.beat_length >= 0.0 || self.beat_length.is_nan() {
             1.0
         } else {
@@ -176,7 +155,6 @@ impl TimingPoint {
         }
     }
 
-    /// Whether any field differs from `other`'s.
     pub fn differs_from(&self, other: &TimingPoint) -> bool {
         self.key() != other.key()
     }
@@ -194,7 +172,6 @@ impl TimingPoint {
         )
     }
 
-    /// `true` if this is the point as it was read, so its original line can be written back.
     fn untouched(&self) -> bool {
         self.raw.as_ref().is_some_and(|r| r.key == self.key())
     }
@@ -244,9 +221,6 @@ impl TimingPoint {
         )
     }
 
-    /// The line the file holds for it, without its ending: the line it was read from while it
-    /// is unchanged, its own otherwise (what a mapping session sends, so every copy of the
-    /// chart writes the same file).
     pub fn file_line(&self) -> String {
         match (&self.raw, self.untouched()) {
             (Some(r), true) => r.line.trim_end_matches(['\r', '\n']).to_string(),
@@ -254,8 +228,6 @@ impl TimingPoint {
         }
     }
 
-    /// Why this point can't be written, if it can't. Only checked for points that were changed
-    /// (see `Chart::validate`): a map as authored may hold anything.
     pub fn problem(&self) -> Option<String> {
         let at = fmt_num(self.time);
         if !self.time.is_finite() || !self.beat_length.is_finite() {
@@ -291,23 +263,18 @@ pub struct HitObject {
     pub x: f64,
     pub y: f64,
     pub time: f64,
-    /// Type bits: circle 1, slider 2, new combo 4, spinner 8.
+    /// Type bitmask: circle 1, slider 2, new combo 4, spinner 8.
     pub kind: i32,
-    /// Hitsound bits: whistle 2, finish 4, clap 8.
+    /// Hitsound bitmask: whistle 2, finish 4, clap 8.
     pub sound: i32,
-    /// Everything after the hitsound, as written: curve, slides, length, edge sounds and sample
-    /// for a slider, the end time for a spinner, the sample for a circle.
     pub rest: String,
-    /// A `.tko` fake note: drawn in the game, never judged. Kept in the gimmick's `fakes` on
-    /// save, never in the chart's hit objects.
+    /// `.tko` fake note: rendered in-game, never judged, saved in gimmick `fakes` instead of `[HitObjects]`.
     pub fake: bool,
-    /// A fake's motion group by place (`FakeNote::group`): 0 none, n the n-th; `None` by its
-    /// time. Real notes always go by their time.
+    /// Fake's motion group (`Some(0)` none, `Some(n)` n-th group, `None` by time); unused for real notes.
     pub group: Option<u16>,
     raw: Option<Raw<ObjectKey>>,
 }
 
-/// What a hit object plays as in taiko.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Taiko {
     Don,
@@ -332,13 +299,11 @@ impl HitObject {
         }
     }
 
-    /// A don or kat, `big` for the finisher.
     pub fn hit(time: f64, kat: bool, big: bool) -> HitObject {
         let sound = if kat { SOUND_WHISTLE } else { 0 } | if big { SOUND_FINISH } else { 0 };
         HitObject::bare(time, CIRCLE, sound, "0:0:0:0:".into())
     }
 
-    /// A plain circle at (`x`, `y`) with the given hitsound bits.
     pub fn circle_at(time: f64, x: f64, y: f64, sound: i32) -> HitObject {
         let mut o = HitObject::bare(time, CIRCLE, sound, "0:0:0:0:".into());
         o.x = x;
@@ -346,8 +311,6 @@ impl HitObject {
         o
     }
 
-    /// A one-segment slider whose `length` is written as given (a gimmick's negative or tiny one
-    /// included), in the short form osu!stable reads: `curve,slides,length,sample`.
     pub fn slider_at(time: f64, x: f64, y: f64, sound: i32, length: f64) -> HitObject {
         let mut o = HitObject::bare(
             time,
@@ -365,12 +328,11 @@ impl HitObject {
         o
     }
 
-    /// A circle (not a slider or swell).
     pub fn is_circle(&self) -> bool {
         self.kind & (CIRCLE | SLIDER | SPINNER) == CIRCLE
     }
 
-    /// A drumroll `length` osu!pixels long.
+    /// Drumroll `length` osu!pixels long.
     pub fn roll(time: f64, length: f64, big: bool) -> HitObject {
         let sound = if big { SOUND_FINISH } else { 0 };
         let mut o = HitObject::bare(
@@ -384,7 +346,6 @@ impl HitObject {
         o
     }
 
-    /// A swell lasting until `end`.
     pub fn swell(time: f64, end: f64) -> HitObject {
         HitObject::bare(time, SPINNER, 0, format!("{},0:0:0:0:", fmt_num(end)))
     }
@@ -405,12 +366,11 @@ impl HitObject {
         self.sound & SOUND_FINISH != 0
     }
 
-    /// The `rest` fields split on commas.
     fn rest_fields(&self) -> Vec<&str> {
         self.rest.split(',').map(str::trim).collect()
     }
 
-    /// A slider's written length in osu!pixels (`NaN` and the like stay as they were read).
+    /// Slider length in osu!pixels (`NaN` preserved as read).
     pub fn length(&self) -> Option<f64> {
         if self.kind & SLIDER == 0 {
             return None;
@@ -425,7 +385,6 @@ impl HitObject {
         int_field(self.rest_fields().get(1).copied(), 1).max(1)
     }
 
-    /// A spinner's own end time.
     pub fn spinner_end(&self) -> Option<f64> {
         if self.kind & SPINNER == 0 {
             return None;
@@ -444,8 +403,6 @@ impl HitObject {
         };
     }
 
-    /// Rewrites a slider's length (and the end point of an `L` curve, which stable ignores but
-    /// the osu! editor draws).
     pub fn set_length(&mut self, length: f64) {
         if self.kind & SLIDER == 0 {
             return;
@@ -455,6 +412,7 @@ impl HitObject {
             return;
         }
         f[2] = fmt_num(length);
+        // osu!stable ignores the L endpoint, but the osu! editor draws it.
         if let Some(rest) = f[0].trim().strip_prefix("L|")
             && !rest.contains('|')
         {
@@ -478,7 +436,6 @@ impl HitObject {
         self.raw.as_ref().is_some_and(|r| r.key == self.key())
     }
 
-    /// The line the file holds for it, without its ending (see `TimingPoint::file_line`).
     pub fn file_line(&self) -> String {
         match (&self.raw, self.untouched()) {
             (Some(r), true) => r.line.trim_end_matches(['\r', '\n']).to_string(),
@@ -533,10 +490,7 @@ impl HitObject {
         }
     }
 
-    /// Where it ends: a roll by its length at the slider velocity `sv` and beat length
-    /// `beat_length` in force, a swell by its end. The roll's arithmetic is the game's: the beat
-    /// length and velocity are clamped to what gameplay timing allows, and the duration is whole
-    /// milliseconds.
+    /// End time in ms; rolls clamp `beat_length` and `sv` to gameplay bounds and floor to whole ms.
     pub fn end_time(&self, slider_multiplier: f64, beat_length: f64, sv: f64) -> f64 {
         match self.taiko() {
             Taiko::Swell => self.spinner_end().unwrap_or(self.time).max(self.time),
@@ -554,8 +508,7 @@ impl HitObject {
         }
     }
 
-    /// The written length that makes a roll last `ms` at the slider velocity and beat length
-    /// given (the inverse of `end_time`, rounded up so the whole-millisecond floor lands on `ms`).
+    /// Written slider length in osu!pixels for `ms` duration (rounded up for `end_time` floor).
     pub fn length_for(
         ms: f64,
         slides: i32,
@@ -568,7 +521,6 @@ impl HitObject {
         (ms.max(0.0) * per_beat / beat / slides.max(1) as f64 * 10_000.0).ceil() / 10_000.0
     }
 
-    /// The same object `delta` ms later (a swell's end moves with it).
     pub fn shifted(&self, delta: f64) -> HitObject {
         let mut o = self.clone();
         o.time += delta;
@@ -582,9 +534,7 @@ impl HitObject {
 #[derive(Clone, Debug)]
 struct Section {
     name: String,
-    /// Line index of the `[Header]`.
     header: usize,
-    /// One past the last body line.
     end: usize,
 }
 
@@ -596,12 +546,10 @@ pub struct Chart {
     pub timing: Vec<TimingPoint>,
     pub objects: Vec<HitObject>,
     next_id: u64,
-    /// Changed since it was read.
     pub dirty: bool,
-    /// The file wasn't valid UTF-8: it can be saved as a new file but never over the original.
+    /// True if the source file wasn't valid UTF-8 (disables overwriting the original).
     pub lossy: bool,
-    /// The client gimmick of a `.tko` chart (`None` for a plain `.osu`). It is written after the
-    /// chart's own sections; the chart's lines never hold it.
+    /// Client gimmick for `.tko` charts (`None` for plain `.osu`).
     pub gimmick: Option<crate::tko::gimmick::Gimmick>,
 }
 
@@ -614,7 +562,6 @@ fn ends_with_newline(s: &str) -> bool {
     s.ends_with('\n')
 }
 
-/// A background event line `0,0,"file",x,y`: the file, and what follows it (`,x,y`).
 fn background_event(line: &str) -> Option<(String, String)> {
     let rest = line.trim().strip_prefix("0,0,")?;
     let (name, after) = match rest.strip_prefix('"') {
@@ -687,8 +634,7 @@ impl Chart {
         Ok(chart)
     }
 
-    /// A `.tko` text: the chart, with the gimmick taken out of it. A newer format than this game
-    /// reads, or a broken section, is an error (the editor never rewrites what it doesn't understand).
+    /// Returns an error for unsupported `.tko` versions or invalid `[Gimmick]` sections.
     pub fn parse_tko(text: &str) -> Result<Chart, String> {
         let parsed = crate::tko::format::read(text).map_err(|e| e.to_string())?;
         let (osu, _) = crate::tko::format::split(text);
@@ -707,7 +653,6 @@ impl Chart {
         Ok(chart)
     }
 
-    /// A `.osu` or `.tko` text, as `read` tells them apart.
     pub fn parse_file(text: &str) -> Result<Chart, String> {
         if crate::tko::format::version_of(text).is_some() {
             Chart::parse_tko(text)
@@ -716,8 +661,6 @@ impl Chart {
         }
     }
 
-    /// Gives the timing points and hit objects these ids, in the order they are held (as the
-    /// text was read): a mapping session's snapshot names them so every copy agrees.
     pub fn set_ids(&mut self, timing: &[u64], objects: &[u64]) -> Result<(), String> {
         if timing.len() != self.timing.len() || objects.len() != self.objects.len() {
             return Err(format!(
@@ -739,12 +682,10 @@ impl Chart {
         Ok(())
     }
 
-    /// The id `take_id` gives next.
     pub fn next_id(&self) -> u64 {
         self.next_id
     }
 
-    /// New ids from `id` on: a mapping session gives each player's game its own range.
     pub fn set_next_id(&mut self, id: u64) {
         self.next_id = id;
     }
@@ -772,7 +713,6 @@ impl Chart {
         out
     }
 
-    /// A `Key:Value` line of a section.
     pub fn get_key(&self, section: &str, key: &str) -> Option<String> {
         let s = self.sections().into_iter().find(|s| s.name == section)?;
         self.lines[s.header + 1..s.end].iter().find_map(|l| {
@@ -787,8 +727,6 @@ impl Chart {
             .unwrap_or(default)
     }
 
-    /// Sets a `Key:Value` line, keeping the spacing the file uses, adding the line (and the
-    /// section) if there isn't one.
     pub fn set_key(&mut self, section: &str, key: &str, value: &str) {
         let ending = self.ending;
         let found = self.sections().into_iter().find(|s| s.name == section);
@@ -832,7 +770,6 @@ impl Chart {
         self.dirty = true;
     }
 
-    /// Takes a `Key:Value` line out (undoing a key `set_key` added).
     pub fn remove_key(&mut self, section: &str, key: &str) {
         let Some(s) = self.sections().into_iter().find(|s| s.name == section) else {
             return;
@@ -852,8 +789,6 @@ impl Chart {
         self.number("Difficulty", "SliderMultiplier", 1.4)
     }
 
-    /// The background picture's file (in the map's folder): the first `0,0,"file",x,y` event of
-    /// [Events], as the game and osu! read it.
     pub fn background(&self) -> Option<String> {
         let s = self.sections().into_iter().find(|s| s.name == "Events")?;
         self.lines[s.header + 1..s.end]
@@ -861,8 +796,6 @@ impl Chart {
             .find_map(|l| background_event(l).map(|(name, _)| name))
     }
 
-    /// Makes `file` the background picture (`None`: no background). An event already there keeps
-    /// its offset; a new one goes at the top of [Events], which is made if there isn't one.
     pub fn set_background(&mut self, file: Option<&str>) {
         if self.background().as_deref() == file {
             return;
@@ -871,7 +804,7 @@ impl Chart {
         let line_for = |name: &str, rest: &str, end: &str| format!("0,0,\"{name}\"{rest}{end}");
         let Some(s) = self.sections().into_iter().find(|s| s.name == "Events") else {
             let Some(file) = file else { return };
-            // Where osu! writes it: before the timing points (or the notes), else at the end.
+            // osu! writes [Events] before [TimingPoints] and [HitObjects].
             let at = self
                 .sections()
                 .into_iter()
@@ -917,7 +850,6 @@ impl Chart {
                 self.lines.remove(i);
             }
             (None, Some(file)) => {
-                // Under the "//Background and Video events" comment osu! writes, if it is there.
                 let mut at = s.header + 1;
                 if self
                     .lines
@@ -936,10 +868,8 @@ impl Chart {
         self.dirty = true;
     }
 
-    // ---- editing ----
-
-    /// Keeps `timing` ordered by time, equal times in the order they came in (stable and osu!
-    /// both resolve a shared ms by file order, so a compound key would reorder SV and kiai).
+    /// Keeps `timing` sorted by time, preserving file order for equal timestamps (osu! resolves
+    /// shared milliseconds by file order).
     pub fn sort_timing(&mut self) {
         self.timing.sort_by(|a, b| a.time.total_cmp(&b.time));
     }
@@ -948,7 +878,6 @@ impl Chart {
         self.objects.sort_by(|a, b| a.time.total_cmp(&b.time));
     }
 
-    /// Adds a timing point after any point already at its time.
     pub fn insert_timing(&mut self, mut p: TimingPoint) -> u64 {
         if p.id == 0 {
             p.id = self.take_id();
@@ -997,9 +926,6 @@ impl Chart {
         self.timing.iter().find(|p| p.id == id)
     }
 
-    // ---- writing ----
-
-    /// Why the chart can't be written, if it can't: only points that were changed are checked.
     pub fn validate(&self) -> Result<(), String> {
         if self.gimmick.is_some() {
             self.to_text()?;
@@ -1049,7 +975,6 @@ impl Chart {
             .collect()
     }
 
-    /// The file as it would be written: the chart, then (for a `.tko`) its gimmick.
     pub fn to_text(&self) -> Result<String, String> {
         let base = self.osu_text();
         match self.gimmick_out() {
@@ -1076,7 +1001,6 @@ impl Chart {
             .collect()
     }
 
-    /// The gimmick as written: with the fake notes put back in.
     fn gimmick_out(&self) -> Option<crate::tko::gimmick::Gimmick> {
         let mut g = self.gimmick.clone()?;
         g.fakes = self.fake_notes();
@@ -1100,7 +1024,7 @@ impl Chart {
                 continue;
             };
             if done[which] {
-                // A second section of the same name: osu! reads both, we keep the first.
+                // Keep only the first section if duplicates exist.
                 continue;
             }
             done[which] = true;
@@ -1109,7 +1033,6 @@ impl Chart {
             } else {
                 self.objects_body()
             });
-            // The blank lines that separate the section from the next stay as they were.
             let mut tail = s.end;
             while tail > s.header + 1 && self.lines[tail - 1].trim().is_empty() {
                 tail -= 1;
@@ -1134,7 +1057,6 @@ impl Chart {
             out.extend(body);
         }
         let mut text = out.concat();
-        // A file that ended without a newline still does.
         if !self.text.ends_with('\n') && text.ends_with('\n') {
             text.pop();
             if text.ends_with('\r') {
@@ -1144,8 +1066,7 @@ impl Chart {
         text
     }
 
-    /// Writes and checks the chart before replacing `path`. With `backup`, a plain chart
-    /// keeps its original in `.bak` and a `.tko` keeps the previous distinct save.
+    /// Writes and round-trip checks the chart; `backup` preserves `.bak`.
     pub fn save(&self, path: &Path, backup: bool) -> Result<(), String> {
         self.validate_notes_and_timing()?;
         if self.lossy && path.exists() {
@@ -1203,7 +1124,6 @@ fn with_ending(line: &str, ending: &str) -> String {
     }
 }
 
-/// Checks that the file reads back with the chart's notes, timing and effects.
 fn check_round_trip(chart: &Chart, text: &str) -> Result<(), String> {
     let back = Chart::parse_file(text)?;
     if let Some(mut expected) = chart.gimmick_out() {
@@ -1294,7 +1214,6 @@ pub(crate) mod tests {
             Chart::parse(&text).background().as_deref(),
             Some("new one.jpg")
         );
-        // The game's own reader sees it too.
         assert_eq!(
             crate::beatmap::read_meta_from(text.as_bytes())
                 .unwrap()
@@ -1306,7 +1225,6 @@ pub(crate) mod tests {
         let text = c.to_text().unwrap();
         assert!(!text.contains("0,0,\""), "{text}");
         assert_eq!(Chart::parse(&text).background(), None);
-        // Back again: under the comment osu! writes.
         c.set_background(Some("bg.png"));
         assert!(
             c.to_text().unwrap().contains(
@@ -1317,7 +1235,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_background_is_added_to_a_map_without_one() {
-        // No [Events] at all: it is made before the timing points.
         let none = MAP.replace(
             "[Events]\r\n//Background and Video events\r\n0,0,\"bg.png\",0,0\r\n\r\n",
             "",
@@ -1339,7 +1256,6 @@ pub(crate) mod tests {
                 .as_deref(),
             Some("pic.jpg")
         );
-        // [Events] with storyboard lines but no background: it goes first.
         let sb = MAP.replace(
             "0,0,\"bg.png\",0,0\r\n",
             "//Storyboard Layer 0 (Background)\r\n2,1000,2000\r\n",
@@ -1349,7 +1265,6 @@ pub(crate) mod tests {
         assert!(c.to_text().unwrap().contains(
             "//Background and Video events\r\n0,0,\"pic.jpg\",0,0\r\n//Storyboard Layer 0 (Background)\r\n2,1000,2000\r\n"
         ));
-        // The same file again changes nothing.
         let mut c = Chart::parse(MAP);
         c.set_background(Some("bg.png"));
         assert!(!c.dirty);
@@ -1367,15 +1282,12 @@ pub(crate) mod tests {
         assert_eq!(back.timing[0].time, -250.0);
         assert!(back.timing[0].is_red());
         assert_eq!(back.to_text().unwrap(), text, "and again");
-        // The game plays it too, from the line, with its bars from the song's start on (as in
-        // osu!, none before 0): the measure after the line's, -250 + 2000.
         let map = crate::beatmap::from_text(&text).unwrap();
         assert_eq!(map.barlines[0].time, 1750.0 + crate::beatmap::OSU_TIMING_MS);
         assert_eq!(
             map.control_points[0].time,
             -250.0 + crate::beatmap::OSU_TIMING_MS
         );
-        // The file checks out when read back for the save.
         assert!(check_round_trip(&c, &text).is_ok());
     }
 
@@ -1403,7 +1315,6 @@ pub(crate) mod tests {
         c.object_mut(id).unwrap().time = 1010.0;
         c.insert_object(HitObject::hit(3000.0, false, false));
         let text = c.to_text().unwrap();
-        // Every other line, owned section or not, is the original byte for byte.
         let (old, new): (Vec<&str>, Vec<&str>) = (
             MAP.split_inclusive("\r\n").collect(),
             text.split_inclusive("\r\n").collect(),
@@ -1416,7 +1327,6 @@ pub(crate) mod tests {
                 assert!(new.contains(line), "lost {line:?}");
             }
         }
-        // Still sorted by time.
         let times: Vec<f64> = Chart::parse(&text).objects.iter().map(|o| o.time).collect();
         assert!(times.windows(2).all(|w| w[0] <= w[1]), "{times:?}");
     }
@@ -1436,7 +1346,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_gimmick_charts_odd_timing_lines_survive_an_edit() {
-        // NaN and sub-millisecond beat lengths are what gimmick maps are made of.
         let text = "osu file format v14\n[TimingPoints]\n0,500,4,1,0,100,1,0\n0,NaN,4,1,0,100,0,0\n1000,0.000000001,4,1,0,100,1,8\n[HitObjects]\n256,192,500,1,0\n";
         let mut c = Chart::parse(text);
         c.insert_object(HitObject::hit(900.0, true, false));
@@ -1474,7 +1383,6 @@ pub(crate) mod tests {
         c.timing.retain(|p| !p.is_red());
         c.dirty = true;
         assert!(c.validate().is_err());
-        // Odd lines nobody touched are fine.
         assert!(
             Chart::parse("osu file format v14\n[TimingPoints]\n0,NaN,4,1,0,100,1,0\n")
                 .validate()
@@ -1528,8 +1436,6 @@ pub(crate) mod tests {
             .iter()
             .find(|n| n.kind == Roll && n.time == 5000.0)
             .unwrap();
-        // 140 px at 1.4 SM is one beat (500 ms), at the 2x SV in force from 4000 half that; the
-        // editor's own length arithmetic agrees with the game's.
         assert_eq!(roll.end_time - roll.time, 250.0);
         assert_eq!(
             HitObject::roll(5000.0, 140.0, false).end_time(1.4, 500.0, 2.0),
@@ -1660,9 +1566,6 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Every map in `$TAIKO_CORPUS`: read and written back unedited it is the same bytes; and
-    /// edited, then the edit undone, it is too; and with a note added the game reads the same
-    /// notes plus the new one. Run with `--ignored`.
     #[test]
     #[ignore = "needs a folder of .osu files in TAIKO_CORPUS"]
     fn corpus_round_trips() {
@@ -1687,8 +1590,6 @@ pub(crate) mod tests {
             if chart.objects.windows(2).any(|w| w[0].time > w[1].time) {
                 unsorted += 1;
             }
-            // Edit and undo: the file text comes back (a map whose objects weren't in time
-            // order is sorted by any edit, which osu! does too, so only compare those sorted).
             let mut history = History::new();
             let before = chart.to_text().unwrap();
             history.run(
@@ -1721,7 +1622,6 @@ pub(crate) mod tests {
                     );
                 }
             }
-            // The game reads the edit: one note more, the others where they were.
             let (a, b) = (
                 crate::beatmap::parse_raw(&text),
                 crate::beatmap::parse_raw(&edited),

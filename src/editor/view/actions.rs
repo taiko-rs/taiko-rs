@@ -3,8 +3,6 @@ use crate::audio::Engine;
 use crate::editor::timing;
 
 impl View {
-    // ---- actions ----
-
     pub(super) fn delete_line(&mut self, id: u64) {
         match self.ed.delete_timing(id) {
             Ok(()) => {
@@ -17,8 +15,6 @@ impl View {
         }
     }
 
-    /// Saves, and packs the set into a file in the Exports folder (`custom::export`), on a
-    /// thread: the game shows the file when it is written.
     pub(super) fn export(&mut self) {
         if self.export_rx.is_some() || !self.save_for_export() {
             return;
@@ -36,11 +32,8 @@ impl View {
         self.status = tr!("packing the map...").into();
     }
 
-    /// Saves what changed before the set is packed. False when the save failed (the status
-    /// says why): packing then would give people the map without the latest edits.
-    /// `chart.dirty` stays set after a save (it means changed since the file was read), so it
-    /// can't tell whether the save went through.
     pub(super) fn save_for_export(&mut self) -> bool {
+        // chart.dirty remains true after save (tracks changes since read), so check modified().
         if !self.ed.chart.dirty && !self.ed.modified() {
             return true;
         }
@@ -53,12 +46,9 @@ impl View {
         }
     }
 
-    /// Saves, noting a rename of the file for the game. The status line when it went through.
     pub(super) fn save_file(&mut self) -> Result<String, String> {
-        // What is still being typed counts, as a click elsewhere would have taken it.
         self.commit_typing();
         let was = self.ed.path.clone();
-        // In a mapping session: the credits, and the session's other difficulties too.
         let others = match &mut self.collab {
             Some(s) => {
                 s.sync.collect(&mut self.ed);
@@ -119,8 +109,6 @@ impl View {
         };
     }
 
-    /// The lines an edit of `f` reaches: the speed, volume and hitsounds of all the selected lines
-    /// (a red line has no speed to set), the rest (time, BPM, meter) of the main one.
     pub(super) fn edit_targets(&self, f: Field) -> Vec<u64> {
         match f {
             Field::Sv | Field::Volume | Field::Sample | Field::Index => self.selected_lines(),
@@ -144,7 +132,6 @@ impl View {
         if matches!(f, Field::FxText | Field::Say(_) | Field::GroupName(_)) {
             return;
         }
-        // - / + take a tenth off or add one (Shift: halve, double).
         if f == Field::SvTimes {
             let up = if keys.shift { 2.0 } else { 1.1 };
             return self.multiply_sv(if dir > 0.0 { up } else { 1.0 / up });
@@ -193,7 +180,6 @@ impl View {
         }
     }
 
-    /// Applies what is being typed into a field (if anything) and stops typing.
     pub(super) fn commit_typing(&mut self) {
         if let Some((f, text)) = self.typing.take()
             && (f.is_text() || !text.trim().is_empty())
@@ -208,8 +194,6 @@ impl View {
         }
     }
 
-    /// Copies a map time the way osu! writes it for modding (`01:23:456 - `): pasted in a
-    /// session's chat it is a link to that moment.
     pub(super) fn copy_time(&mut self, ms: f64) {
         let stamp = time_stamp(ms);
         self.status = if crate::clipboard::set(&stamp) {
@@ -219,8 +203,6 @@ impl View {
         };
     }
 
-    /// Notes were copied or cut (`n` of them): as osu! does, the first one's time goes on the
-    /// clipboard too (`01:23:456 - `), to paste where mappers talk.
     pub(super) fn copied_notes(&mut self, n: usize, first: Option<f64>, verb: &str) {
         self.k_copied = None;
         let Some(first) = first.filter(|_| n > 0) else {
@@ -235,16 +217,12 @@ impl View {
         };
     }
 
-    /// The time an osu! time stamp on the clipboard points at (`01:23:456 - `, or with notes
-    /// after it, as mappers paste it), unless it is the one put there when notes were copied:
-    /// then Ctrl+V pastes the notes.
     pub(super) fn pasted_stamp(&self) -> Option<f64> {
         let text = crate::clipboard::get()?;
         let line = text.lines().next()?.trim();
         if self.copied_stamp.as_deref().map(str::trim) == Some(line) {
             return None;
         }
-        // The stamp has to open the line: a time inside other words isn't one to jump to.
         let head: String = line
             .chars()
             .take_while(|c| c.is_ascii_digit() || *c == ':')

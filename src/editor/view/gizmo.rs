@@ -1,10 +1,3 @@
-//! Moving the playfield by hand in the preview (F4 Effects, .tko maps): a drag moves it (with
-//! Shift held, at the press or later, only along one axis), with Alt it turns, with Ctrl it
-//! zooms, and each writes keys at the playhead, the way an
-//! animation program records what is done to a picture. The keys go on the playfield's own
-//! tracks (the Keyframes page edits them too) and show as diamonds over the clip rows, where a
-//! click on one goes there and a right click takes that moment's keys away.
-
 use super::clips::pose_mut;
 use super::{Drag, Keys, Mode, View, draw_preview_hint, inside};
 use crate::editor::keyframes::Subject;
@@ -16,7 +9,6 @@ use crate::tko::gimmick::FieldProp;
 use crate::tko::track::Key;
 use crate::video::FRAME_VW;
 
-/// What a drag in the preview does.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Grip {
     Move,
@@ -24,7 +16,6 @@ pub enum Grip {
     Zoom,
 }
 
-/// The properties the preview's hand moves.
 const MOTION: [FieldProp; 4] = [
     FieldProp::X,
     FieldProp::Y,
@@ -32,8 +23,6 @@ const MOTION: [FieldProp; 4] = [
     FieldProp::Zoom,
 ];
 
-/// A move by `(dx, dy)`; with `lock` only along the axis it went further on, like Shift in a
-/// picture editor: the other axis goes back to where the drag started.
 fn straight((dx, dy): (f32, f32), lock: bool) -> (f32, f32) {
     match lock {
         false => (dx, dy),
@@ -42,11 +31,9 @@ fn straight((dx, dy): (f32, f32), lock: bool) -> (f32, f32) {
     }
 }
 
-/// How close (units) to a diamond a click takes it.
 const NEAR: f32 = 4.0;
 
 impl View {
-    /// Whether the preview can be moved by hand.
     pub(super) fn gizmo_on(&self) -> bool {
         self.mode == Mode::Effects
             && self.ed.is_tko()
@@ -54,7 +41,6 @@ impl View {
             && self.g_page != super::motion::PAGE
     }
 
-    /// Preview units per playfield unit.
     fn preview_scale(&self) -> f32 {
         self.layout.preview[2] / FRAME_VW
     }
@@ -63,8 +49,6 @@ impl View {
         self.ed.value_of(Subject::Field(p), t)
     }
 
-    /// The text or picture block picked, with the pose a drag places (its end pose when that
-    /// is being edited).
     fn picked_layer(&self) -> Option<(u32, Pose)> {
         let c = self.picked()?;
         let l = c.layer.as_deref()?;
@@ -75,8 +59,6 @@ impl View {
         Some((c.id, p))
     }
 
-    /// Where the hit target is drawn in the preview, by the playfield's keys at the playhead; or
-    /// the block picked, if it is text or a picture.
     pub(super) fn pivot_in_preview(&self) -> (f32, f32) {
         let [fx, fy, _, _] = self.layout.preview;
         let k = self.preview_scale();
@@ -90,7 +72,6 @@ impl View {
         )
     }
 
-    /// The handle over the preview: a ring on the hit target, and what a drag does.
     pub(super) fn draw_gizmo(&mut self, c: &mut Canvas) {
         if !self.gizmo_on() || self.game.is_none() {
             return;
@@ -125,9 +106,6 @@ impl View {
         }
     }
 
-    /// A moving text or picture block picked: frames where it is at its start and at its end,
-    /// with a dotted path from one to the other, the pose being edited lit. The preview itself
-    /// shows the block where it is at the playhead, which is neither while it travels.
     fn draw_pose_frames(&mut self, c: &mut Canvas) {
         let Some(clip) = self.picked() else { return };
         let Some(l) = clip.layer.as_deref() else {
@@ -170,7 +148,6 @@ impl View {
         }
     }
 
-    /// A press in the preview: picks up the playfield. False when it isn't for the gizmo.
     pub(super) fn gizmo_down(&mut self, x: f32, y: f32, keys: Keys) -> bool {
         if !self.gizmo_on() || !inside(self.layout.preview, x, y) {
             return false;
@@ -233,7 +210,6 @@ impl View {
                 vec![(FieldProp::Rotation, round(rot + d, 1.0))]
             }
             Grip::Zoom => {
-                // Up grows it, down shrinks it: doubled every 60 units.
                 let f = 2f64.powf(((from.1 - y) / 60.0) as f64);
                 vec![(FieldProp::Zoom, round(zoom * f, 0.01))]
             }
@@ -248,7 +224,7 @@ impl View {
                             FieldProp::X => pose.x = *v,
                             FieldProp::Y => pose.y = *v,
                             FieldProp::Rotation => pose.turn = *v,
-                            // For a block, the zoom grip carries its size (units).
+                            // For text/picture layers, the zoom grip controls font/picture size in virtual units.
                             _ => pose.size = v.round().max(1.0),
                         }
                     }
@@ -269,8 +245,6 @@ impl View {
         }
     }
 
-    /// Shift pressed or let go mid-drag: a move snaps onto one axis (or off it) where the
-    /// pointer already is, without waiting for it to move.
     pub(super) fn gizmo_keys_changed(&mut self) {
         if let Drag::Gizmo {
             grip: Grip::Move, ..
@@ -281,7 +255,6 @@ impl View {
         }
     }
 
-    /// The moments the preview's hand left keys at (any of the motion tracks), ascending.
     pub(super) fn motion_keys(&self) -> Vec<f64> {
         let mut out: Vec<f64> = MOTION
             .iter()
@@ -293,7 +266,6 @@ impl View {
         out
     }
 
-    /// Diamonds for the motion keys in the strip from `y` to `y + h` of the clip rows.
     pub(super) fn draw_motion_strip(&mut self, c: &mut Canvas, y: f32, h: f32) {
         let [x, _, w, _] = self.layout.graph;
         c.rect(x + 1.0, y, w - 2.0, h, rgba(0x000000, 0.25));
@@ -322,7 +294,6 @@ impl View {
         }
     }
 
-    /// The motion key under `x` in the strip, if any.
     fn motion_key_near(&self, x: f32) -> Option<f64> {
         self.motion_keys()
             .into_iter()
@@ -334,7 +305,6 @@ impl View {
             })
     }
 
-    /// A click in the strip: to the key there. True when it was on one.
     pub(super) fn motion_strip_down(&mut self, x: f32) -> bool {
         match self.motion_key_near(x) {
             Some(t) => {
@@ -345,7 +315,6 @@ impl View {
         }
     }
 
-    /// A right click in the strip: that moment's motion keys go (one undo step).
     pub(super) fn motion_strip_right(&mut self, x: f32) -> bool {
         let Some(t) = self.motion_key_near(x) else {
             return false;

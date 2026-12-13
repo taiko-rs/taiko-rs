@@ -1,6 +1,3 @@
-//! Working with timing lines as a group: selecting several in the velocity graph, dragging them
-//! together, and the tools that act on a selection (set, multiply, ramp, copy, delete).
-
 use super::chrome::sample_name;
 use super::{Btn, Drag, Field, Keys, SAct, View};
 use crate::editor::chart::TimingPoint;
@@ -10,27 +7,24 @@ use crate::render::{accent, rgba};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum TAct {
-    /// Move the selected line to the playhead.
     Here,
-    /// Copy the selected lines to the playhead.
     CloneHere,
     Copy,
     Paste,
     Delete,
-    /// Move the selected red line by this many beats (of its own length).
+    /// Shift red line in beats of its own beat length.
     Beats(i32),
-    /// ... by this many bars (its meter's worth of beats).
+    /// Shift red line in bars (meter beats).
     Bars(i32),
-    /// ... by this many milliseconds.
+    /// Shift red line in milliseconds.
     Ms(i32),
-    /// Change the red line's BPM by this many hundredths.
+    /// Adjust red line BPM in hundredths.
     Bpm(i32),
-    /// Double (true) or halve its BPM.
+    /// `true` doubles BPM; `false` halves it.
     BpmTimes(bool),
 }
 
 impl View {
-    /// Every selected timing line, the focused one first.
     pub(super) fn selected_lines(&self) -> Vec<u64> {
         let Some(main) = self.sel_line else {
             return Vec::new();
@@ -38,7 +32,7 @@ impl View {
         let mut out = vec![main];
         out.extend(self.sel_extra.iter().copied().filter(|id| *id != main));
         if out.len() > 1 {
-            // A set: one chart lookup per selected line is slow with thousands of them.
+            // Avoid repeated O(n) scans when many timing lines are selected.
             let have: std::collections::HashSet<u64> =
                 self.ed.chart.timing.iter().map(|p| p.id).collect();
             out.retain(|id| have.contains(id));
@@ -48,7 +42,6 @@ impl View {
         out
     }
 
-    /// Makes `id` the only selected line (or none).
     pub(super) fn select_line(&mut self, id: Option<u64>) {
         self.sel_line = id;
         self.sel_extra.clear();
@@ -65,7 +58,6 @@ impl View {
         self.sel_extra = all.into_iter().collect();
     }
 
-    /// Selects the lines a box over the graph covers.
     fn select_lines_in(&mut self, a: (f32, f32), b: (f32, f32), add: bool) {
         let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
         let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
@@ -91,8 +83,6 @@ impl View {
         self.sel_extra = got.into_iter().collect();
     }
 
-    /// A press in the velocity graph (Timing mode): on a dot it selects and starts a drag of the
-    /// selection, on empty space it starts a box (a plain click there adds a line).
     pub(super) fn line_graph_down(&mut self, x: f32, y: f32, keys: Keys) {
         if self.handle_down(x, y) {
             return;
@@ -122,7 +112,6 @@ impl View {
             self.drag = Drag::Lines { anchor: id };
             return;
         }
-        // A curve under the pointer is picked: its ends get handles and the SV tool shows it.
         if let Some(i) = self.curve_near(x, y) {
             self.press_svt(SAct::Pick(i));
             return;
@@ -137,8 +126,6 @@ impl View {
         let Some(&(_, t0, v0)) = self.line_origin.iter().find(|o| o.0 == anchor) else {
             return;
         };
-        // On the grid, or to the millisecond with Shift (as notes); Ctrl keeps the time and
-        // changes only the value.
         let want_t = if keys.shift {
             self.t_at(x).round()
         } else {
@@ -148,7 +135,6 @@ impl View {
         let want = self.y_val(y, range).max(0.01);
         let dt = if keys.ctrl { 0.0 } else { want_t - t0 };
         let volume = self.svt.volume_view;
-        // Speeds scale together (Alt: add the same amount instead), volumes shift together.
         let k = want / v0.max(1e-9);
         let add = want - v0;
         let by_add = keys.alt || volume;
@@ -177,11 +163,8 @@ impl View {
         }
     }
 
-    /// The end of a press in the graph that was a box or a click.
     pub(super) fn line_box_up(&mut self, from: (f32, f32), x: f32, y: f32, keys: Keys) {
         if (x - from.0).abs() < 4.0 && (y - from.1).abs() < 4.0 {
-            // A single click on empty space lets go of the selection; a second one close by and
-            // soon after puts a new green line right there.
             let now = std::time::Instant::now();
             let second = self.g_click.take().is_some_and(|(at, (px, py))| {
                 now.duration_since(at).as_millis() < 450
@@ -233,11 +216,6 @@ impl View {
         }
     }
 
-    // ---- the tools ----
-
-    /// Whether Ctrl+C, X (`paste`: V) go to the timing lines rather than the notes: always on
-    /// the Timing page; with the F6 window open on another page when lines are selected (or
-    /// copied, to paste), else the notes picked on the timeline keep them.
     pub(super) fn line_keys(&self, paste: bool) -> bool {
         self.mode == super::Mode::Timing
             || (self.tw
@@ -331,7 +309,6 @@ impl View {
         }
     }
 
-    /// Changes the selected red line as one undo step. The notes keep their times.
     pub(super) fn edit_red(
         &mut self,
         change: impl FnOnce(&mut TimingPoint),
@@ -350,8 +327,6 @@ impl View {
         Ok(said.to_string())
     }
 
-    /// Multiplies the speed of every selected green line by `k` (each its own: a gradual run
-    /// of speeds stays one, only faster or slower). One undo step.
     pub(super) fn multiply_sv(&mut self, k: f64) {
         let ids = self.selected_lines();
         let greens = ids
@@ -386,7 +361,6 @@ impl View {
         }
     }
 
-    /// The panel's content when several lines are selected.
     pub(super) fn draw_line_tools(&mut self, c: &mut Canvas, x: f32, mut y: f32, w: f32) {
         let ids = self.selected_lines();
         let (reds, greens) = ids
@@ -413,8 +387,6 @@ impl View {
             ),
         );
         y += 14.0;
-        // One field for all of them: the value they share, else "mixed". Typing or - / + changes
-        // every selected line (the speed only of the green ones).
         let lines: Vec<&TimingPoint> = ids
             .iter()
             .filter_map(|id| self.ed.chart.timing_point(*id))

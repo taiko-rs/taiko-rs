@@ -1,7 +1,3 @@
-//! The editor manual's words, in English and Russian (Japanese falls back to English). A body is
-//! lines: `# ` a heading, `- ` a bullet, `> ` a tip, an empty line a gap, anything else a
-//! paragraph. `{recipes}` stands for the list of node recipes, written from `tko::recipes`.
-
 use std::sync::OnceLock;
 
 use crate::lang::{self, Lang};
@@ -9,7 +5,6 @@ use crate::lang::{self, Lang};
 pub struct Chapter {
     pub title: &'static str,
     pub body: &'static str,
-    /// A button at the end that goes and does the thing: (label, what).
     pub try_it: Option<(&'static str, TryIt)>,
 }
 
@@ -18,13 +13,10 @@ pub enum TryIt {
     TimingWindow,
     Nodes,
     Tour,
-    /// A set of clips laid over the map's first kiai, to see and pick apart.
     Showcase,
-    /// Paths, a move, fakes, a freeze, the drum sliding and a lie laid over the map's first kiai.
     MotionShowcase,
 }
 
-/// The chapters in the current language.
 pub fn chapters() -> &'static [Chapter] {
     match lang::current() {
         Lang::Ru => &RU,

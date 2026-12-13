@@ -1,22 +1,13 @@
-//! Everything the editor can be told to do, by name. One table maps keys to commands; the menus,
-//! the tooltips and the shortcut sheet all read that same table, so none of them can disagree
-//! with what a key really does.
-
 use winit::keyboard::KeyCode;
 
 use super::Keys;
 use crate::editor::state::Tool;
 
-/// What the middle of the screen is for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
-    /// Notes: placing, moving, hitsounds.
     Compose,
-    /// The stable-compatible structures and generated slider velocity.
     Gimmicks,
-    /// Red and green lines and the velocity graph.
     Timing,
-    /// The client's own animation of a `.tko`: keyframes and nodes.
     Effects,
 }
 
@@ -53,24 +44,19 @@ impl Mode {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cmd {
-    // File.
     Save,
     Revert,
     SongSetup,
-    /// Picks a picture file for the background.
     Background,
-    /// Takes the background away.
     NoBackground,
-    // Answers to "make the dropped picture the background?".
     BackgroundUse,
     BackgroundCopy,
     Upload,
     Export,
-    /// A new difficulty of the set: with this one's notes (true), or empty with its timing.
+    /// `true` copies notes from the current difficulty; `false` creates an empty chart with shared timing.
     NewDifficulty(bool),
     OpenFolder,
     Leave,
-    // Edit.
     Undo,
     Redo,
     Cut,
@@ -83,60 +69,47 @@ pub enum Cmd {
     Reverse,
     Flip,
     Nudge(bool),
-    // Tools and sounds.
     Tool(Tool),
     Kat,
     Finish,
-    // Moving about.
     Play,
     PlayFromStart,
-    /// Plays the map in the game from the playhead (true: from the start), then back here.
+    /// `true` starts from the beginning; `false` starts from the playhead.
     TestPlay(bool),
     FirstNote,
     LastNote,
     Step(i32),
     PrevLine,
     NextLine,
-    // The view.
     ZoomIn,
     ZoomOut,
     ZoomFit,
     Waveform,
-    /// A left drag on empty timeline pans it instead of drawing a box.
     LeftPan,
     SnapStep(i32),
     SnapTo(u32),
     RateStep(i32),
     RateFine(i32),
-    // Bookmarks.
     Bookmark,
     Unbookmark,
     PrevBookmark,
     NextBookmark,
-    // The preview point (where song select plays the song from).
     PreviewHere,
     PreviewJump,
     PreviewClear,
-    // Effect marks (.tko).
     EffectMark,
     EffectUnmark,
-    // Timing.
     AddRed,
     AddGreen,
     DeleteLine,
     TimingList,
-    /// Clicks on every beat of the red lines while the song plays.
     Metronome,
-    /// A red line's new time or BPM carries its notes along (stable's checkbox).
     FollowTiming,
-    /// Opens the window that snaps the notes back onto the grid.
     SnapToGrid,
-    // The editor itself.
     Mode(Mode),
     Tour,
     Manual,
     Shortcuts,
-    // Answers to the "unsaved changes" question.
     LeaveSave,
     LeaveDiscard,
     Stay,
@@ -225,7 +198,6 @@ impl Cmd {
         }
     }
 
-    /// One line on what it does, for the tooltip.
     pub fn about(self) -> &'static str {
         match self {
             Cmd::Save => tr!(
@@ -358,7 +330,6 @@ impl Cmd {
         }
     }
 
-    /// The key label, from the binding table.
     pub fn hotkey(self) -> Option<&'static str> {
         BINDS
             .iter()
@@ -366,7 +337,6 @@ impl Cmd {
             .map(|b| b.label)
     }
 
-    /// Name, key and what it does, for a tooltip.
     pub fn tip(self) -> String {
         let key = self
             .hotkey()
@@ -381,13 +351,12 @@ impl Cmd {
     }
 }
 
-/// One key and what it does. An empty `label` is a second key for the same thing (it isn't listed).
+/// Key binding entry; empty `label` denotes a secondary alias omitted from shortcut listings.
 pub struct Bind {
     pub code: KeyCode,
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
-    /// Held down, the key repeats.
     pub repeat: bool,
     pub cmd: Cmd,
     pub label: &'static str,
@@ -438,7 +407,6 @@ pub const FX_MARKS: &str = "Effect marks";
 pub const LINES: &str = "Timing";
 pub const MODES: &str = "Modes";
 
-/// Translated display label for a shortcut sheet group header.
 pub fn group_label(group: &'static str) -> &'static str {
     match group {
         FILE => tr!("File"),
@@ -454,7 +422,6 @@ pub fn group_label(group: &'static str) -> &'static str {
     }
 }
 
-/// The keyboard, laid out the way osu!stable's editor has it.
 pub const BINDS: &[Bind] = &[
     b(KeyCode::KeyS, "c", false, Cmd::Save, "Ctrl+S", FILE),
     b(KeyCode::KeyL, "c", false, Cmd::Revert, "Ctrl+L", FILE),
@@ -515,7 +482,6 @@ pub const BINDS: &[Bind] = &[
     ),
     b(KeyCode::KeyW, "", false, Cmd::Kat, "W", TOOLS),
     b(KeyCode::KeyE, "", false, Cmd::Finish, "E", TOOLS),
-    // As in osu!, where R is the clap: a kat too.
     b(KeyCode::KeyR, "", false, Cmd::Kat, "", TOOLS),
     b(KeyCode::Space, "", false, Cmd::Play, "Space", MOVE),
     b(KeyCode::KeyC, "", false, Cmd::Play, "C", MOVE),
@@ -677,7 +643,6 @@ pub const BINDS: &[Bind] = &[
     b(KeyCode::Slash, "s", false, Cmd::Shortcuts, "?", MODES),
 ];
 
-/// The mouse, for the shortcut sheet.
 pub fn mouse() -> [(&'static str, &'static str); 12] {
     [
         (
@@ -719,7 +684,6 @@ pub fn mouse() -> [(&'static str, &'static str); 12] {
     ]
 }
 
-/// The command a key means, if any.
 pub fn find(code: KeyCode, keys: Keys, repeat: bool) -> Option<Cmd> {
     BINDS
         .iter()
@@ -759,7 +723,6 @@ mod tests {
         assert_eq!(find(KeyCode::KeyZ, none, false), Some(Cmd::FirstNote));
         assert_eq!(find(KeyCode::KeyZ, ctrl, false), Some(Cmd::Undo));
         assert_eq!(find(KeyCode::Escape, none, false), Some(Cmd::Leave));
-        // A key that doesn't repeat is ignored when held.
         assert_eq!(find(KeyCode::KeyS, ctrl, true), None);
         assert_eq!(Cmd::Save.hotkey(), Some("Ctrl+S"));
         assert_eq!(Cmd::Play.hotkey(), Some("Space"));

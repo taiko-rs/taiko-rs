@@ -1,6 +1,3 @@
-//! The frame around the work: the menu bar, the mode bar with the transport, the panel the Compose
-//! and Timing modes put beside the preview, the whole-song overview and the status line.
-
 use super::cmd::{Cmd, Mode};
 use super::lines::TAct;
 use super::look::{self, Look};
@@ -18,10 +15,9 @@ pub(super) const FAINT: u32 = 0x6a6a80;
 pub(super) const WARN: u32 = 0xfcb806;
 pub(super) const PANEL: u32 = 0x15151d;
 pub(super) const EDGE: u32 = 0x2c2c3c;
-/// What the menu bar keeps free after the menus for the game's friends chip.
+/// Width in virtual units reserved on the menu bar for the friends chip.
 pub const FRIENDS_CHIP_ROOM: f32 = 90.0;
 
-/// `text` broken into lines no wider than `w` at `size`.
 pub(super) fn wrap(size: f32, w: f32, text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for para in text.split('\n') {
@@ -36,7 +32,6 @@ pub(super) fn wrap(size: f32, w: f32, text: &str) -> Vec<String> {
 }
 
 impl View {
-    /// Draws a panel with a title and returns where its content starts.
     pub(super) fn panel_frame(&mut self, c: &mut Canvas, r: [f32; 4], title: &str) -> (f32, f32) {
         let [x, y, w, _] = r;
         c.round_rect(
@@ -52,7 +47,6 @@ impl View {
         (x + 8.0, y + 21.0)
     }
 
-    /// Text in `dim`, wrapped to `w`. Returns the next y.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn paragraph(
         &mut self,
@@ -71,9 +65,7 @@ impl View {
         y
     }
 
-    // ---- the menu bar ----
-
-    /// Where the menus end: the friends chip starts after this.
+    /// X coordinate in virtual units where the menus end and the friends chip can begin.
     pub fn menu_end() -> f32 {
         4.0 + menu::MENUS
             .iter()
@@ -112,7 +104,6 @@ impl View {
             c.text_right(right, 3.5, 7.0, rgba(WARN, 1.0), mark);
             right -= Canvas::text_width(7.0, mark) + 12.0;
         }
-        // The friends chip (drawn by the game) sits between the menus and the title.
         let room = (right - x - 16.0 - FRIENDS_CHIP_ROOM).max(40.0);
         c.text_right(
             right,
@@ -123,9 +114,6 @@ impl View {
         );
     }
 
-    // ---- the mode bar and the transport ----
-
-    /// A small `-  value  +` group. Returns where it ended.
     #[allow(clippy::too_many_arguments)]
     fn stepper(
         &mut self,
@@ -140,7 +128,6 @@ impl View {
     ) -> f32 {
         let mut x = x;
         let (lx, lw) = (x, Canvas::text_width(6.0, label));
-        // The label and the value, when they are a button too: lit while pointed at or open.
         let hot = |s: &mut Self, c: &Canvas, r: [f32; 4]| match open {
             Some((b, tip)) => {
                 s.buttons.push((r, b));
@@ -231,7 +218,6 @@ impl View {
         }
         x += 10.0;
         let end = bx + bw - 4.0;
-        // Right edge first, so what doesn't fit is what matters least.
         let mut right = end;
         let save = if self.ed.modified() {
             tr!("Save *")
@@ -255,7 +241,6 @@ impl View {
             }
         }
         let y = by + 1.0;
-        // Play.
         let playing = self.playing.is_some();
         let pw = 40.0;
         self.button(
@@ -266,7 +251,6 @@ impl View {
             playing,
         );
         x += pw + 6.0;
-        // The playhead's time: a click types a time to jump to; "copy" beside it copies it.
         let typed = self.typed_line(Field::Playhead);
         let shown = typed.clone().unwrap_or_else(|| fmt_time(self.ed.time));
         let tw = Canvas::text_width(9.0, &shown).max(Canvas::text_width(9.0, "0:00.000"));
@@ -372,8 +356,6 @@ impl View {
         }
     }
 
-    // ---- the Compose panel ----
-
     fn tool_hint(&self) -> &'static str {
         match self.ed.tool {
             Tool::Select => tr!(
@@ -394,7 +376,6 @@ impl View {
     pub(super) fn draw_compose_panel(&mut self, c: &mut Canvas) {
         let r = self.layout.inspector;
         let (x, mut y) = self.panel_frame(c, r, tr!("NOTES"));
-        // The numbers about the difficulty take the right side when there is room.
         let side = r[2] > 380.0;
         let w = if side {
             r[2] * 0.62 - 24.0
@@ -431,13 +412,11 @@ impl View {
         };
         c.text(x, y, 7.5, white, &Canvas::fit(7.5, w, &head));
         y += 14.0;
-        // Hitsounds: they act on the selection, or on what is placed next.
-        // The Note tool's keys are for the note in hand, not the one just placed.
+        // In Note mode, toggles control the next placed note rather than the selection.
         let on_sel = !sel.is_empty() && self.ed.tool != Tool::Note;
         let (kat, big) = if !on_sel {
             (self.ed.kat, self.ed.big)
         } else {
-            // Lit when every note of the selection is one (drumrolls and dendens aside).
             let notes = || {
                 sel.iter()
                     .filter(|o| matches!(o.taiko(), Taiko::Don | Taiko::Kat))
@@ -523,7 +502,6 @@ impl View {
         }
     }
 
-    /// The difficulty in numbers.
     fn draw_map_facts(&mut self, c: &mut Canvas, [x, mut y, w, h]: [f32; 4]) {
         c.rect(x - 8.0, y - 1.0, 1.0, h, rgba(EDGE, 1.0));
         c.text(x, y, 6.0, rgba(FAINT, 1.0), tr!("THIS DIFFICULTY"));
@@ -554,8 +532,6 @@ impl View {
         }
     }
 
-    // ---- the Timing panel ----
-
     pub(super) fn draw_timing_panel(&mut self, c: &mut Canvas) {
         let r = self.layout.inspector;
         let (x, y) = self.panel_frame(c, r, tr!("TIMING LINES"));
@@ -578,7 +554,6 @@ impl View {
         }
     }
 
-    /// The Line / SV tool switch, ending at `right`.
     pub(super) fn line_tabs(&mut self, c: &mut Canvas, mut right: f32, y: f32) {
         for (label, tab) in [(tr!("SV tool"), 1u8), (tr!("Line"), 0u8)] {
             let bw = Canvas::text_width(6.5, label) + 12.0;
@@ -594,8 +569,6 @@ impl View {
         }
     }
 
-    /// Fields of the selected line(s), two to a row, each typed into or stepped with - and +.
-    /// Returns where the next row goes.
     pub(super) fn line_fields(
         &mut self,
         c: &mut Canvas,
@@ -629,7 +602,6 @@ impl View {
         fy + 20.0
     }
 
-    /// What can be done to the selected timing line(s): its numbers, kiai, copies.
     pub(super) fn draw_line_editor(&mut self, c: &mut Canvas, x: f32, mut y: f32, w: f32) {
         let white = rgba(0xffffff, 1.0);
         if self.selected_lines().len() > 1 {
@@ -726,12 +698,10 @@ impl View {
         }
     }
 
-    // ---- the whole song ----
-
     pub(super) fn draw_overview(&mut self, c: &mut Canvas) {
         let [x, y, w, h] = self.layout.overview;
         let end = self.end_ms().max(1.0);
-        // Under the tips of the others' marks (see `draw_collab_overview`), which come later.
+        // Push before draw_collab_overview so peer markers' tooltips win on hover.
         let tip = if self.collab.is_some() {
             tr!(
                 "The whole song\nClick or drag to jump. Brown bars are the notes, orange is kiai, blue marks are bookmarks, green is the preview point. In a mapping session the coloured lines are the others (hover one to see who) and the strip along the top shows the parts."
@@ -744,7 +714,6 @@ impl View {
         self.tips.push((self.layout.overview, tip.to_string()));
         c.rect(x, y, w, h, rgba(0x0e0e14, 1.0));
         let px = |t: f64| x + (t / end).clamp(0.0, 1.0) as f32 * w;
-        // Kiai.
         let pts = &self.ed.chart.timing;
         let mut from: Option<f64> = None;
         for p in pts {
@@ -766,7 +735,6 @@ impl View {
         if let Some(s) = from {
             c.rect(px(s), y, (x + w - px(s)).max(1.0), h, rgba(0xFFAA00, 0.18));
         }
-        // Where the notes are.
         let bins = (w as usize).clamp(1, 1200);
         let mut count = vec![0u16; bins];
         for o in &self.ed.chart.objects {
@@ -798,9 +766,7 @@ impl View {
                 c.rect(px(m.time) - 0.5, y, 1.5, h, rgba(super::MARK_COL, 1.0));
             }
         }
-        // In a session: the parts, and where the others are.
         self.draw_collab_overview(c, end);
-        // What the timeline shows, and the playhead.
         let (a, b) = (px(self.view_start), px(self.view_end()));
         c.round_rect(
             [a, y],
@@ -818,8 +784,6 @@ impl View {
             rgba(0xffffff, 1.0),
         );
     }
-
-    // ---- the status line ----
 
     pub(super) fn draw_status(&mut self, c: &mut Canvas) {
         let [x, y, w, _] = self.layout.status;
@@ -896,7 +860,6 @@ impl View {
     }
 }
 
-/// A sample set as stable's timing panel names it.
 pub(super) fn sample_name(set: i32) -> &'static str {
     match set.clamp(0, 3) {
         0 => tr!("Auto"),

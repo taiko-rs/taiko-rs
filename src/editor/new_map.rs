@@ -1,18 +1,14 @@
-//! Making a map from a song: its folder in the Songs folder, the audio and background copied in, and
-//! a `.osu` (or `.tko`) with the metadata and the first timing line, ready for the editor.
-
 use std::path::{Path, PathBuf};
 
 use crate::beatmap::OSU_TIMING_MS;
 
-/// Everything the new map's file needs.
 #[derive(Clone, Debug)]
 pub struct NewMap {
     pub audio: PathBuf,
     pub background: Option<PathBuf>,
     pub artist: String,
     pub title: String,
-    /// The artist and title in Latin letters, when the ones above aren't (empty: the same).
+    /// Romanised fallback when `artist`/`title` are non-Latin; empty uses the primary field.
     pub artist_romanised: String,
     pub title_romanised: String,
     pub creator: String,
@@ -20,23 +16,18 @@ pub struct NewMap {
     pub source: String,
     pub tags: String,
     pub bpm: f64,
-    /// The first red line (ms of the chart, as stable shows it).
+    /// First red timing line offset in chart ms.
     pub offset_ms: f64,
     pub per_bar: u32,
-    /// For where the song select preview starts.
     pub length_ms: f64,
-    /// A `.tko` (this client's effects on top) rather than a plain `.osu`.
     pub tko: bool,
 }
 
 impl NewMap {
-    /// A chart's time for a beat heard `audio_ms` into the song: stable plays the music a little
-    /// ahead of the notes (see `OSU_TIMING_MS`), and the editor does the same.
     pub fn chart_time(audio_ms: f64) -> f64 {
         audio_ms - OSU_TIMING_MS
     }
 
-    /// What is wrong with it, in words for the person making it (empty: fine).
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
         for (name, value) in [
@@ -60,14 +51,12 @@ impl NewMap {
         out
     }
 
-    /// Whether a name written in other scripts has no Latin version given: osu! wants both.
     pub fn wants_romanised(&self) -> bool {
         (!self.artist.is_ascii() && self.artist_romanised.trim().is_empty())
             || (!self.title.is_ascii() && self.title_romanised.trim().is_empty())
     }
 }
 
-/// `text` as a file or folder name on any system.
 pub fn sanitise(text: &str) -> String {
     let cleaned: String = text
         .chars()
@@ -97,15 +86,12 @@ pub fn sanitise(text: &str) -> String {
     name
 }
 
-/// An artist and a title guessed from a song's file name ("01 - Artist - Title.mp3",
-/// "Artist - Title.ogg"): the title alone when there is no " - ".
 pub fn guess_names(path: &Path) -> (String, String) {
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().replace('_', " "))
         .unwrap_or_default();
     let mut text = stem.trim();
-    // A track number in front: "01 - ", "01. ", "01 ".
     let digits = text.chars().take_while(char::is_ascii_digit).count();
     if (1..=3).contains(&digits) {
         let rest = text[digits..].trim_start_matches(['.', ')', '-', ' ']);
@@ -121,13 +107,11 @@ pub fn guess_names(path: &Path) -> (String, String) {
     }
 }
 
-/// A number in the file the way osu! writes it: no trailing zeros.
 fn number(v: f64) -> String {
     let text = format!("{v:.12}");
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-/// The `.osu` text of the new map.
 pub fn osu_text(m: &NewMap, audio_name: &str, background_name: Option<&str>) -> String {
     let romanised = |plain: &str, romanised: &str| {
         if romanised.trim().is_empty() {
@@ -213,8 +197,6 @@ pub fn osu_text(m: &NewMap, audio_name: &str, background_name: Option<&str>) -> 
     t
 }
 
-/// A difficulty's file name without its extension, the way osu! names them:
-/// `Artist - Title (Mapper) [Difficulty]`, safe on any system.
 pub fn file_stem(artist: &str, title: &str, creator: &str, version: &str) -> String {
     format!(
         "{} [{}]",
@@ -228,7 +210,6 @@ pub fn file_stem(artist: &str, title: &str, creator: &str, version: &str) -> Str
     )
 }
 
-/// The folder for a new set: `Artist - Title` in `songs`, numbered when that is taken by another.
 fn set_folder(songs: &Path, m: &NewMap) -> PathBuf {
     let base = sanitise(&format!("{} - {}", m.artist.trim(), m.title.trim()));
     (0u32..)
@@ -243,7 +224,6 @@ fn set_folder(songs: &Path, m: &NewMap) -> PathBuf {
         .expect("a free folder name")
 }
 
-/// Makes the map: the folder, the song and background copied in, the file. Returns the file.
 pub fn create(m: &NewMap, songs: &Path) -> Result<PathBuf, String> {
     let problems = m.problems();
     if !problems.is_empty() {
@@ -286,7 +266,6 @@ pub fn create(m: &NewMap, songs: &Path) -> Result<PathBuf, String> {
         Ok(file)
     })();
     if made.is_err() {
-        // Nothing half made is left in the player's songs.
         let _ = std::fs::remove_dir_all(&dir);
     }
     made
@@ -406,7 +385,6 @@ mod tests {
         assert_eq!(meta.background.as_deref(), Some("bg.png"));
         let chart = crate::editor::chart::Chart::read(&file).unwrap();
         assert_eq!(chart.timing.len(), 1);
-        // The same song again gets a folder of its own.
         let again = create(&m, &songs).unwrap();
         assert_eq!(
             again.parent().unwrap().file_name().unwrap(),
@@ -431,7 +409,6 @@ mod tests {
                 .gimmick
                 .is_some()
         );
-        // The song vanishes: refused, and no folder.
         m.artist = "Other".into();
         m.audio = dir.join("gone.mp3");
         assert!(create(&m, &songs).is_err());

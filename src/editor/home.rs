@@ -1,6 +1,3 @@
-//! The editor's front door: what the main menu's EDITOR opens. Make a map from a song (pick or drop
-//! it, name it, time it with a waveform, a metronome and tap tempo), or go on with one you had.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
@@ -19,7 +16,6 @@ use crate::library::FileKind;
 use crate::render::{VIRTUAL_HEIGHT, accent, rgba};
 use crate::settings::{caret_backspace, caret_insert, caret_nav};
 
-/// The editor's own colour, as on the main menu's note.
 const VIOLET: u32 = 0x9b6cff;
 const PANEL: u32 = 0x1a1a24;
 const EDGE: u32 = 0x3a3a4e;
@@ -27,10 +23,8 @@ const DIM: u32 = 0x8a8aa0;
 const TEXT: u32 = 0xe8e8f0;
 const WARN: u32 = 0xFFD34D;
 const BAD: u32 = 0xff7a7a;
-/// The longest stretch the metronome is baked for at a time (ms).
 const BAKE_MS: f64 = 45_000.0;
 
-/// The tag on a recent map: what kind of file it is, and its colour.
 fn file_badge(path: &Path) -> (&'static str, u32) {
     match path.extension().and_then(|e| e.to_str()) {
         Some(e) if e.eq_ignore_ascii_case("tko") => ("TKO", VIOLET),
@@ -39,8 +33,6 @@ fn file_badge(path: &Path) -> (&'static str, u32) {
     }
 }
 
-/// A map's name cut to `w`, keeping its difficulty (the `[...]` at the end) whole, since that
-/// tells the maps of one song apart; the artist and title are cut instead.
 fn fit_keeping_diff(size: f32, w: f32, name: &str) -> String {
     if Canvas::text_width(size, name) <= w {
         return name.to_string();
@@ -57,20 +49,14 @@ fn fit_keeping_diff(size: f32, w: f32, name: &str) -> String {
         _ => Canvas::fit(size, w, name),
     }
 }
-/// Bars the loop repeats.
 const LOOP_BARS: u32 = 8;
-/// A pause (ms) after which the taps start over.
 const TAP_RESET_MS: f64 = 2200.0;
-/// The most characters a field takes.
 const FIELD_MAX: usize = 120;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
-    /// Make a map or go on with one.
     Start,
-    /// Its names.
     Details,
-    /// Its tempo and first beat.
     Timing,
 }
 
@@ -116,15 +102,12 @@ impl Field {
     }
 }
 
-/// A number on the timing page that can be typed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Num {
     Bpm,
     Offset,
 }
 
-/// A number being typed: the text so far, and whether the first key replaces all of it (the
-/// field was just clicked, so the old value is as good as selected).
 #[derive(Clone, Debug)]
 struct NumEdit {
     which: Num,
@@ -133,21 +116,17 @@ struct NumEdit {
     fresh: bool,
 }
 
-/// A typed BPM: digits with `.` or `,` for the decimals, held to the range `set_bpm` keeps.
 fn parse_bpm(text: &str) -> Option<f64> {
     let v: f64 = text.trim().replace(',', ".").parse().ok()?;
     v.is_finite()
         .then(|| ((v * 1000.0).round() / 1000.0).clamp(20.0, 600.0))
 }
 
-/// A typed first beat (ms, may be negative), rounded to a whole ms.
 fn parse_offset(text: &str) -> Option<f64> {
     let v: f64 = text.trim().replace(',', ".").parse().ok()?;
     (v.is_finite() && v.abs() < 1e7).then(|| v.round())
 }
 
-/// The beats of the grid inside `start..=end` (ms): each with its number, counted from the first
-/// beat at `first`, so beats before it (and before the song) are drawn too.
 fn beat_times(start: f64, end: f64, first: f64, period: f64) -> Vec<(f64, i64)> {
     let k0 = ((start - first) / period).ceil() as i64;
     (k0..k0 + 4000)
@@ -156,7 +135,6 @@ fn beat_times(start: f64, end: f64, first: f64, period: f64) -> Vec<(f64, i64)> 
         .collect()
 }
 
-/// What a click can mean here.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Act {
     Back,
@@ -169,23 +147,20 @@ pub enum Act {
     PickBackground,
     ClearBackground,
     Format(bool),
-    /// The waveform: a click puts the playhead there, a drag moves the view.
     Wave,
-    /// The whole song under the waveform: the playhead goes where it is pressed and dragged.
     Overview,
     Play,
     Metronome,
     Loop,
-    /// BPM changes by this many thousandths.
+    /// BPM delta in thousandths.
     Bpm(i16),
-    /// The first beat moves by this many ms.
+    /// First beat offset delta in ms.
     Offset(i16),
-    /// The first beat moves by this many beats.
+    /// First beat offset delta in beats.
     Shift(i8),
     Half,
     Double,
     Meter(u8),
-    /// The BPM or the first beat's field: type a value there.
     EditNum(Num),
     Tap,
     Detect,
@@ -193,13 +168,10 @@ pub enum Act {
     Create,
 }
 
-/// What the screen asks of the game.
 #[derive(Debug)]
 pub enum Out {
     None,
-    /// Back to the main menu.
     Leave,
-    /// Song select, to pick a map to edit.
     PickInLibrary,
     Open(PathBuf),
     Tour,
@@ -207,7 +179,6 @@ pub enum Out {
     Toast(String),
 }
 
-/// A song, decoded and looked at.
 struct Decoded {
     track: Arc<Track>,
     wave: super::wave::Wave,
@@ -222,7 +193,6 @@ enum Loading {
     Failed(String),
 }
 
-/// A file dialog on its way.
 struct Dialog {
     kind: FileKind,
     rx: Receiver<Result<Option<PickedFile>, String>>,
@@ -231,25 +201,19 @@ struct Dialog {
 #[cfg(not(target_os = "android"))]
 type PickedFile = PathBuf;
 
-/// A drag that started on the timing page.
 #[derive(Clone, Copy, Debug)]
 enum Drag {
-    /// On the waveform: from where (x), and the view's start then. A press that didn't move is
-    /// a click.
     Wave {
         from_x: f32,
         start: f64,
         moved: bool,
     },
-    /// On the overview: the music, if it plays, carries on from where it is let go.
     Overview,
 }
 
 struct Playing {
-    /// Where it started (ms of the song), and when.
     from: f64,
     at: Instant,
-    /// Up to where the metronome was baked, when it is on.
     baked_to: f64,
 }
 
@@ -260,7 +224,6 @@ pub struct Home {
     texts: [String; 8],
     carets: [usize; 8],
     focus: Option<Field>,
-    /// The BPM or first beat being typed on the timing page.
     num_edit: Option<NumEdit>,
     background: Option<PathBuf>,
     #[cfg(target_os = "android")]
@@ -271,9 +234,7 @@ pub struct Home {
     loading: Loading,
     dialog: Option<Dialog>,
     status: String,
-    // Timing.
     bpm: f64,
-    /// The first red line as the chart will have it (ms).
     offset: f64,
     per_bar: u32,
     analysis: Option<tempo::Analysis>,
@@ -288,11 +249,9 @@ pub struct Home {
     view_len: f64,
     wave: [f32; 4],
     overview: [f32; 4],
-    /// The view keeps the playhead in sight while playing, until it is moved by hand.
     follow: bool,
     drag: Option<Drag>,
     clock: Instant,
-    /// Whether the timing was touched: the detected one isn't overwritten by a late result.
     touched: bool,
 }
 
@@ -374,12 +333,10 @@ impl Home {
             .map_or(0.0, |d| d.track.frames() as f64 / d.rate * 1000.0)
     }
 
-    /// The first beat as it is heard in the song, not as the chart writes it.
     fn audio_offset(&self) -> f64 {
         self.offset + OSU_TIMING_MS
     }
 
-    /// `TAIKO_HOME`'s page, for screenshots.
     pub fn debug_page(&mut self, page: &str) {
         self.page = match page {
             "details" => Page::Details,
@@ -396,7 +353,6 @@ impl Home {
             || (self.page == Page::Timing && self.num_edit.is_some())
     }
 
-    /// The map as it would be made now.
     fn plan(&self) -> Option<NewMap> {
         Some(NewMap {
             audio: self.audio.clone()?,
@@ -417,10 +373,6 @@ impl Home {
         })
     }
 
-    // ---- loading a song ----
-
-    /// Starts on `path`: its names are guessed from the file name, and it is decoded and its tempo
-    /// looked for in the background.
     pub fn set_song(&mut self, path: PathBuf, engine_rate: Option<u32>) {
         self.stop_playing(None);
         #[cfg(target_os = "android")]
@@ -480,7 +432,6 @@ impl Home {
         }
     }
 
-    /// A file dropped on the window.
     pub fn dropped(&mut self, path: PathBuf, engine_rate: Option<u32>) -> Out {
         if is_audio(&path) {
             self.set_song(path, engine_rate);
@@ -526,15 +477,11 @@ impl Home {
         self.dialog = Some(Dialog { kind, rx });
     }
 
-    // ---- every frame ----
-
-    /// The regression harness must await these results before comparing settled screens.
     #[cfg(test)]
     pub(crate) fn is_busy(&self) -> bool {
         self.dialog.is_some() || matches!(self.loading, Loading::Working(_))
     }
 
-    /// Moves things on: results of the decoding and of the dialog, the playhead.
     pub fn update(&mut self, now: Instant, audio: Option<&Engine>) -> Out {
         let mut out = Out::None;
         if let Loading::Working(rx) = &self.loading {
@@ -624,7 +571,6 @@ impl Home {
 
     fn follow_playback(&mut self, now: Instant, audio: Option<&Engine>) {
         let Some(p) = &self.playing else { return };
-        // The playhead is in the hand: the music catches up when it is let go.
         if matches!(self.drag, Some(Drag::Overview)) {
             return;
         }
@@ -649,16 +595,13 @@ impl Home {
             self.start_playing(audio, pos);
             return;
         }
-        // The view keeps up with the playhead, unless it was moved away by hand.
         if self.follow && (pos < self.view_start || pos > self.view_start + self.view_len * 0.9) {
             self.view_start = (pos - self.view_len * 0.1).max(0.0);
         }
     }
 
-    /// The loop's start and end in the song (ms).
     fn loop_range(&self) -> (f64, f64) {
         let period = 60_000.0 / self.bpm.max(1.0);
-        // A first beat before the song starts: the loop begins on the first beat after it.
         let off = self.audio_offset();
         let a = if off < 0.0 {
             off + (-off / period).ceil() * period
@@ -667,8 +610,6 @@ impl Home {
         };
         (a, a + period * (self.per_bar * LOOP_BARS) as f64)
     }
-
-    // ---- playback ----
 
     fn start_playing(&mut self, audio: Option<&Engine>, from: f64) {
         let (Some(a), Some(d)) = (audio, self.decoded()) else {
@@ -728,7 +669,6 @@ impl Home {
         }
     }
 
-    /// The metronome or the grid changed under a playing song: carry on from the same place.
     fn restart_playing(&mut self, audio: Option<&Engine>) {
         if self.playing.is_some() {
             let at = self.playhead;
@@ -736,14 +676,11 @@ impl Home {
         }
     }
 
-    // ---- input ----
-
     pub fn click(&mut self, act: Act, mouse_x: f32, audio: Option<&Engine>) -> Out {
         self.focus = match act {
             Act::Focus(f) => Some(f),
             _ => None,
         };
-        // A click elsewhere puts down what was being typed.
         if self
             .num_edit
             .as_ref()
@@ -846,8 +783,6 @@ impl Home {
         Out::None
     }
 
-    /// Takes what was typed in the BPM or first beat field; text that isn't a number keeps the
-    /// old value.
     fn commit_num(&mut self, audio: Option<&Engine>) {
         let Some(e) = self.num_edit.take() else {
             return;
@@ -867,7 +802,6 @@ impl Home {
         }
     }
 
-    /// A key while a number is typed.
     fn type_num(&mut self, code: KeyCode, text: Option<&str>, ctrl: bool, audio: Option<&Engine>) {
         let Some(e) = self.num_edit.as_mut() else {
             return;
@@ -998,7 +932,6 @@ impl Home {
         }
     }
 
-    /// A tap at `at` (song time while playing): the tempo from the taps so far.
     fn tap(&mut self, song_ms: Option<f64>, audio: Option<&Engine>) {
         let now = self.tap_origin.elapsed().as_secs_f64() * 1000.0;
         if self
@@ -1011,11 +944,9 @@ impl Home {
         self.taps.push(song_ms.unwrap_or(now));
         if let Some((bpm, beat)) = tempo::tap(&self.taps) {
             self.bpm = ((bpm * 100.0).round() / 100.0).clamp(20.0, 600.0);
-            // Taps follow the music's beats only when it plays; and a hand is late: with a
-            // tempo found by listening the first beat is kept.
+            // Only update offset from taps when no analyzed offset exists, since manual taps lag.
             if song_ms.is_some() && self.analysis.is_none() {
                 let period = 60_000.0 / self.bpm;
-                // The beat nearest the start of the song, which may be a little before it.
                 let mut at = (beat - OSU_TIMING_MS).rem_euclid(period);
                 if at > period / 2.0 {
                     at -= period;
@@ -1044,7 +975,6 @@ impl Home {
         }
     }
 
-    /// Whether a drag started here is going on (the game sends the moves and the release).
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
     }
@@ -1084,14 +1014,12 @@ impl Home {
         }
     }
 
-    /// The view starts at `start` (held inside the song) and stops following the playhead.
     fn pan_to(&mut self, start: f64) {
         let max = (self.duration() - self.view_len).max(0.0);
         self.view_start = start.clamp(0.0, max);
         self.follow = false;
     }
 
-    /// The playhead to the point of the song under `x` on the overview, with the view around it.
     fn overview_to(&mut self, x: f32) {
         let [ox, _, ow, _] = self.overview;
         if ow <= 0.0 {
@@ -1103,14 +1031,11 @@ impl Home {
         self.follow = true;
     }
 
-    /// The wheel moves along the song; with `zoom` (Ctrl or Alt held) it zooms around the
-    /// pointer instead.
     pub fn wheel(&mut self, notches: i32, mouse_x: f32, zoom: bool) {
         if self.page != Page::Timing || notches == 0 {
             return;
         }
         if !zoom {
-            // Up goes back in the song, as a page scrolls up.
             self.pan_to(self.view_start - notches as f64 * self.view_len * 0.15);
             return;
         }
@@ -1127,7 +1052,7 @@ impl Home {
             (anchor - frac * self.view_len).clamp(0.0, (max - self.view_len).max(0.0));
     }
 
-    /// A key. `text`: what it types; `at`: when it was pressed (taps are timed by it).
+    /// `at` is the key-press timestamp used for tap tempo.
     #[allow(clippy::too_many_arguments)]
     pub fn key(
         &mut self,
@@ -1265,12 +1190,9 @@ impl Home {
         Out::None
     }
 
-    // ---- drawing ----
-
     pub fn draw(&mut self, c: &mut Canvas) {
         let w = c.width;
         c.rect(0.0, 0.0, w, VIRTUAL_HEIGHT, rgba(0x0e0e15, 1.0));
-        // A stripe of the editor's colour along the top, and the page's name.
         c.rect(0.0, 0.0, w, 3.0, rgba(VIOLET, 1.0));
         let (title, step) = match self.page {
             Page::Start => (tr!("MAP EDITOR"), None),
@@ -1306,7 +1228,6 @@ impl Home {
         let w = c.width;
         let col = (w - 48.0).min(640.0);
         let x = (w - col) / 2.0;
-        // The drop zone: a new map.
         let zone = [x, 66.0, col, 150.0];
         let hover = c.hovered(zone[0], zone[1], zone[2], zone[3]);
         c.round_rect(
@@ -1379,7 +1300,6 @@ impl Home {
             zone[3],
             Hit::EditorHome(Act::Browse),
         );
-        // Going on with one.
         let top = 232.0;
         c.text(x, top, 9.0, rgba(0xffffff, 1.0), tr!("Go on with a map"));
         let list_h = 6.0 * 22.0 + 8.0;
@@ -1421,7 +1341,6 @@ impl Home {
                 rgba(DIM, 1.0),
                 &format!("{}", i + 1),
             );
-            // Which file it is: the .tko and the .osu of one map otherwise read the same.
             let (kind, tint) = file_badge(path);
             let bw = Canvas::text_width(6.0, kind) + 8.0;
             let right = x + col * 0.62 - 10.0;
@@ -1487,7 +1406,6 @@ impl Home {
         );
     }
 
-    /// A number you can click and type over: a sunken field between its - and + buttons.
     fn draw_num(&self, c: &mut Canvas, x: f32, y: f32, h: f32, which: Num, shown: &str) {
         let w = 76.0;
         let edit = self.num_edit.as_ref().filter(|e| e.which == which);
@@ -1558,7 +1476,6 @@ impl Home {
         let col = (w - 48.0).min(700.0);
         let x = (w - col) / 2.0;
         let half = (col - 14.0) / 2.0;
-        // The song and what is known of it.
         let name = self
             .audio
             .as_ref()
@@ -1628,7 +1545,6 @@ impl Home {
         self.draw_field(c, Field::Source, x, y, half);
         self.draw_field(c, Field::Tags, x + half + 14.0, y, half);
         y += 44.0;
-        // Background and format.
         c.text(
             x,
             y,
@@ -1724,7 +1640,6 @@ impl Home {
             );
             c.hit(bx, y + 10.0, bw, 20.0, Hit::EditorHome(Act::Format(tko)));
         }
-        // What is missing.
         if let Some(plan) = self.plan() {
             let mut notes = plan.problems();
             if plan.wants_romanised() {
@@ -1780,7 +1695,6 @@ impl Home {
         let w = c.width;
         let col = (w - 40.0).min(780.0);
         let x = (w - col) / 2.0;
-        // The waveform, and the whole song under it.
         let wave = [x, 58.0, col, 100.0];
         self.wave = wave;
         self.panel(c, wave[0], wave[1], wave[2], wave[3]);
@@ -1802,7 +1716,6 @@ impl Home {
             overview[3],
             Hit::EditorHome(Act::Overview),
         );
-        // What was found.
         let mut y = overview[1] + overview[3] + 6.0;
         let line = match (&self.loading, &self.analysis) {
             (Loading::Working(_), _) => (tr!("Reading the song...").to_string(), DIM),
@@ -1860,7 +1773,6 @@ impl Home {
             );
         }
         y += 18.0;
-        // BPM.
         let bh = 20.0;
         c.text(x, y + 6.0, 8.0, rgba(0xffffff, 1.0), "BPM");
         let mut bx = x + 92.0;
@@ -1927,7 +1839,6 @@ impl Home {
             false,
         );
         y += 28.0;
-        // The first beat.
         c.text(x, y + 6.0, 8.0, rgba(0xffffff, 1.0), tr!("First beat"));
         let mut bx = x + 92.0;
         for (label, d) in [("-10", -10i16), ("-1", -1)] {
@@ -1996,7 +1907,6 @@ impl Home {
             false,
         );
         y += 28.0;
-        // Meter and tap.
         c.text(x, y + 6.0, 8.0, rgba(0xffffff, 1.0), tr!("Beats per bar"));
         let mut bx = x + 92.0;
         for n in [3u8, 4] {
@@ -2035,7 +1945,6 @@ impl Home {
             ),
         );
         y += 30.0;
-        // Playback.
         let play_label = if self.playing.is_some() {
             tr!("Stop  [Space]")
         } else {
@@ -2113,14 +2022,12 @@ impl Home {
         );
     }
 
-    /// The whole song, small: where the view is on it, and the playhead.
     fn draw_overview(&self, c: &mut Canvas, [x, y, w, h]: [f32; 4]) {
         self.panel(c, x, y, w, h);
         let Some(d) = self.decoded() else { return };
         let total = self.duration().max(1.0);
         d.wave
             .draw(c, [x + 1.0, y + 1.5, w - 2.0, h - 3.0], 0.0, total, 0.75);
-        // The stretch the waveform shows.
         let a = x + (self.view_start / total).clamp(0.0, 1.0) as f32 * w;
         let b = x + ((self.view_start + self.view_len) / total).clamp(0.0, 1.0) as f32 * w;
         c.round_rect(
@@ -2152,7 +2059,6 @@ impl Home {
             start + len,
             1.0,
         );
-        // The grid: bars heavy and red, beats thin.
         let period = 60_000.0 / self.bpm.max(1.0);
         let spacing = period / len * w as f64;
         if spacing >= 3.0 || self.per_bar as f64 * spacing >= 3.0 {
@@ -2166,7 +2072,6 @@ impl Home {
                 }
             }
         }
-        // The playhead.
         if self.playhead >= start && self.playhead <= start + len {
             let px = x + ((self.playhead - start) / len * w as f64) as f32;
             c.rect(px - 0.5, y, 1.5, h, rgba(accent(), 1.0));
@@ -2193,7 +2098,6 @@ impl Home {
     }
 }
 
-/// Where music usually is, for the dialog to start in.
 #[cfg(not(target_os = "android"))]
 fn dirs_music() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
@@ -2219,7 +2123,6 @@ mod tests {
         assert!(cut.starts_with("Lynerrr"));
         assert!(Canvas::text_width(8.0, &cut) <= w);
         assert_eq!(fit_keeping_diff(8.0, 1000.0, name), name);
-        // No room for the title beside a long difficulty: cut as usual.
         assert!(Canvas::text_width(8.0, &fit_keeping_diff(8.0, 60.0, name)) <= 60.0);
     }
 
@@ -2313,7 +2216,6 @@ mod tests {
         assert_eq!(h.text(Field::Artist), "Some Artist");
         assert_eq!(h.text(Field::Title), "Some Title");
         assert!(h.needs_text(), "the cursor is already in a field");
-        // Something else isn't a song.
         assert!(matches!(
             h.dropped(PathBuf::from("/tmp/notes.txt"), None),
             Out::Toast(_)
@@ -2340,7 +2242,6 @@ mod tests {
         assert_eq!(h.focus, Some(Field::Title));
         h.key(KeyCode::Tab, None, false, true, now, None);
         assert_eq!(h.focus, Some(Field::Artist));
-        // Escape lets go of the field first, and only then leaves the page.
         h.key(KeyCode::Escape, None, false, false, now, None);
         assert_eq!((h.focus, h.page), (None, Page::Details));
         h.key(KeyCode::Escape, None, false, false, now, None);
@@ -2355,7 +2256,6 @@ mod tests {
         h.offset = 100.0;
         h.click(Act::Bpm(10), 0.0, None);
         assert_eq!(h.bpm, 150.01);
-        // A step off its grid goes to the grid's next mark first.
         h.click(Act::Bpm(-1000), 0.0, None);
         assert_eq!(h.bpm, 150.0);
         h.click(Act::Bpm(-1000), 0.0, None);
@@ -2395,7 +2295,6 @@ mod tests {
         h.page = Page::Timing;
         h.click(Act::EditNum(Num::Bpm), 0.0, None);
         assert!(h.needs_text());
-        // The first key replaces the old value; a comma is a decimal point.
         type_into(
             &mut h,
             &[
@@ -2413,7 +2312,6 @@ mod tests {
         type_into(&mut h, &[(KeyCode::Enter, None)]);
         assert_eq!(h.bpm, 174.97);
         assert!(h.num_edit.is_none() && h.touched);
-        // Too big is held at 600, and Backspace edits.
         h.click(Act::EditNum(Num::Bpm), 0.0, None);
         type_into(
             &mut h,
@@ -2441,7 +2339,6 @@ mod tests {
         );
         assert_eq!((h.bpm, h.page), (140.0, Page::Timing), "Esc only cancels");
         assert!(h.num_edit.is_none());
-        // Nothing usable keeps the old value.
         h.click(Act::EditNum(Num::Bpm), 0.0, None);
         type_into(
             &mut h,
@@ -2454,7 +2351,6 @@ mod tests {
             &[(KeyCode::Backspace, None), (KeyCode::Enter, None)],
         );
         assert_eq!(h.bpm, 140.0, "an empty field keeps the value");
-        // Clicking another button commits it first.
         h.click(Act::EditNum(Num::Bpm), 0.0, None);
         type_into(
             &mut h,
@@ -2487,10 +2383,8 @@ mod tests {
             -120.0,
             "the new map gets the negative time"
         );
-        // The step buttons carry on below zero too.
         h.click(Act::Offset(-10), 0.0, None);
         assert_eq!(h.offset, -130.0);
-        // Letters never get in.
         h.click(Act::EditNum(Num::Offset), 0.0, None);
         type_into(
             &mut h,
@@ -2537,7 +2431,6 @@ mod tests {
     fn tap_tempo_picks_the_beat_nearest_the_song_start() {
         let mut h = home();
         h.page = Page::Timing;
-        // Beats at 120 BPM, 450 ms + k * 500 (audio time): the nearest to zero is -50.
         for k in 0..6 {
             h.tap(Some(450.0 + k as f64 * 500.0), None);
         }
@@ -2611,26 +2504,21 @@ mod tests {
         h.wave = [100.0, 50.0, 800.0, 100.0];
         h.view_start = 10_000.0;
         h.view_len = 8000.0;
-        // Down the wheel: later in the song, same zoom.
         h.wheel(-1, 500.0, false);
         assert_eq!(h.view_len, 8000.0);
         assert!(h.view_start > 10_000.0);
-        // Up, many times: back to the start and no further.
         for _ in 0..40 {
             h.wheel(1, 500.0, false);
         }
         assert_eq!(h.view_start, 0.0);
-        // Dragging the waveform left moves the view later by as much.
         h.click(Act::Wave, 500.0, None);
         h.mouse_move(400.0);
         h.release(400.0, None);
         assert!((h.view_start - 1000.0).abs() < 1.0, "{}", h.view_start);
         assert_eq!(h.playhead, 0.0, "a drag doesn't move the playhead");
-        // A click without moving does.
         h.click(Act::Wave, 500.0, None);
         h.release(500.0, None);
         assert!((h.playhead - 5000.0).abs() < 1.0, "{}", h.playhead);
-        // The overview is the whole song: the middle of it is half a minute in.
         h.overview = [100.0, 160.0, 800.0, 15.0];
         h.click(Act::Overview, 500.0, None);
         h.mouse_move(500.0);

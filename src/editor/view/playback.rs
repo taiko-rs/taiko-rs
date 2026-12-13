@@ -10,14 +10,12 @@ use crate::editor::timing;
 use crate::game::{Game, Play};
 
 impl View {
-    // ---- time ----
-
     pub fn set_time(&mut self, t: f64) {
         self.seek_to = None;
         self.view_to = None;
         self.ed.time = t.max(0.0).round();
         if self.playing.is_some() {
-            // Playing on from there: the clock at once, the music in `update`.
+            // Update clock immediately; defer audio seek to update() for drag throttling.
             self.playing = Some((Instant::now(), self.ed.time));
             self.last_played = self.ed.time;
             self.reseek = true;
@@ -25,8 +23,6 @@ impl View {
         self.follow(false);
     }
 
-    /// Starts the music again where the playhead was moved to while playing: at once, or during
-    /// a drag at most every so often, so that it doesn't stutter.
     pub(super) fn follow_seek(&mut self, audio: Option<&Engine>) {
         if !self.reseek || self.playing.is_none() {
             return;
@@ -42,7 +38,6 @@ impl View {
         }
     }
 
-    /// The red lines as the metronome follows them.
     pub(super) fn click_sections(&self) -> Vec<tempo::Section> {
         self.ed
             .chart
@@ -57,9 +52,6 @@ impl View {
             .collect()
     }
 
-    /// Starts the music at the playhead. With the metronome on, a stretch of it is cut out with
-    /// a click on every beat of the red lines mixed in (it is baked again before it runs out, and
-    /// when the timing or the playhead changes).
     pub(super) fn play_music(&mut self, a: &Engine, track: Arc<Track>) {
         let speed = self.speed().max(0.01);
         let start_ms = (self.ed.time + OSU_TIMING_MS) / speed;
@@ -100,11 +92,8 @@ impl View {
         self.layout.timeline[2]
     }
 
-    /// Keeps the playhead on screen: while playing it sits a third in, off screen it is brought
-    /// back to there.
     pub(super) fn follow(&mut self, force: bool) {
-        // Scrubbing picks the time under the pointer: a view that moved under it would pick a
-        // further time on the next move, and the next, and run away.
+        // Skip auto-pan while scrubbing because shifting the view moves the cursor's timestamp.
         if !force && matches!(self.drag, Drag::Scrub) {
             return;
         }
@@ -116,8 +105,6 @@ impl View {
         }
     }
 
-    /// A wheel seek to `t`: the playhead (and the view, if `t` is off it) glide there. Playing
-    /// or in a drag it jumps, as before: the music and what is being dragged go by the playhead.
     pub(super) fn seek_smoothly(&mut self, t: f64) {
         let t = t.max(0.0).round();
         if self.playing.is_some() || !matches!(self.drag, Drag::None) {
@@ -132,7 +119,6 @@ impl View {
         self.seek_to = Some(t);
     }
 
-    /// Lands a glide where it was going, at once.
     pub fn land_seek(&mut self) {
         if let Some(t) = self.seek_to.take() {
             self.ed.time = t;
@@ -143,7 +129,6 @@ impl View {
         self.glide_tick = None;
     }
 
-    /// One frame of a wheel seek: most of the way in about a tenth of a second.
     pub(super) fn glide(&mut self, now: Instant) {
         if self.seek_to.is_none() && self.view_to.is_none() {
             self.glide_tick = None;
@@ -177,7 +162,6 @@ impl View {
         self.layout.timeline[0] + ((t - self.view_start) / self.ms_per_px) as f32
     }
 
-    /// Where a note at `t` is drawn: on its grid line, not the floored millisecond the file keeps.
     pub(super) fn note_x(&self, t: f64) -> f32 {
         self.x_of(timing::shown_time(&self.ed.chart.timing, t))
     }
@@ -196,7 +180,7 @@ impl View {
         self.view_start = t - (around_x - self.layout.timeline[0]) as f64 * self.ms_per_px;
     }
 
-    /// The track's length in map ms, or a little past the last object.
+    /// Track duration in map ms, or 10 s past the last object.
     pub fn end_ms(&self) -> f64 {
         match &self.track {
             Some(t) if t.frames() > 0 => t.frames() as f64 / self.audio_rate * 1000.0 * t.rate,
@@ -212,8 +196,6 @@ impl View {
             }
         }
     }
-
-    // ---- loading and playing ----
 
     pub fn update(&mut self, now: Instant, audio: Option<&Engine>) {
         self.pump_session(now);
@@ -278,8 +260,6 @@ impl View {
         }
     }
 
-    /// The sounds of the notes the playhead passes going from `from` to `to` (each rings once, as
-    /// a hit would), at the volume of the timing line in force there, as the game plays them.
     pub(super) fn hits_between(&self, from: f64, to: f64) -> Vec<(Sfx, f32)> {
         let objects = &self.ed.chart.objects;
         let first = objects.partition_point(|o| o.time <= from);
@@ -295,7 +275,6 @@ impl View {
                     (_, true) => Sfx::BigDon,
                     _ => Sfx::Don,
                 };
-                // The game reads the volume the same way: 0..100, no lower than osu!'s 5%.
                 let volume = timing::active_at(&self.ed.chart.timing, o.time)
                     .map_or(1.0, |p| (p.volume as f32 / 100.0).clamp(0.05, 1.0));
                 (sfx, volume)
@@ -303,8 +282,6 @@ impl View {
             .collect()
     }
 
-    /// The music is being (re)loaded, after a change of speed: the track there now plays at the
-    /// old speed, so playing it would start in the wrong place and drift off the map.
     pub(super) fn track_loading(&self) -> bool {
         self.want_rate.is_some() || self.track_rx.is_some()
     }
@@ -346,14 +323,11 @@ impl View {
         }
     }
 
-    // ---- the preview ----
-
     pub(super) fn mark_stale(&mut self) {
         self.stale_remote = false;
         self.went_stale();
     }
 
-    /// The chart changed by others in a mapping session: the preview shows it too.
     pub(in crate::editor) fn mark_stale_remote(&mut self) {
         if self.stale.is_none() {
             self.stale_remote = true;
@@ -362,15 +336,13 @@ impl View {
     }
 
     pub(super) fn went_stale(&mut self) {
-        // The clicks are baked into the music from the timing as it was: bake them again.
+        // Re-bake metronome clicks into the audio stream after timing changes.
         if self.metronome && self.playing.is_some() {
             self.reseek = true;
         }
         self.stale.get_or_insert_with(Instant::now);
     }
 
-    /// Rebuilds the preview from the chart as it is now (at most every so often during a drag,
-    /// since converting a big map takes a moment).
     pub(super) fn refresh_game(&mut self) {
         let Some(since) = self.stale else {
             return;
@@ -416,7 +388,7 @@ impl View {
         let backwards = self.shown.is_nan() || t < self.shown;
         if let Some(g) = &mut self.game {
             if backwards && !self.shown.is_nan() {
-                // Notes already played stay played going forwards only: a seek back starts over.
+                // Play tracks hit state only going forward; rebuild on backward seeks.
                 let map = g.map().clone();
                 let track = g.track().clone();
                 **g =

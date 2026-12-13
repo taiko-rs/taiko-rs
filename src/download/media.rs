@@ -18,10 +18,7 @@ pub const CLIP_PREFIX: &str = "taiko-rs-preview-clip";
 /// shifting 0:00 onto it.
 pub const FULL_PREVIEW_PREFIX: &str = "taiko-rs-preview-full";
 
-/// Mirror URLs for a preview's `.osu` file, in adaptive health order.
 pub(super) fn preview_osu_sources(beatmap: u32) -> Vec<(&'static str, String)> {
-    // Three mirrors at most: each may take the whole timeout, and a preview that waits too long
-    // is no preview.
     ordered_full_mirrors()
         .into_iter()
         .take(3)
@@ -32,10 +29,6 @@ pub(super) fn preview_osu_sources(beatmap: u32) -> Vec<(&'static str, String)> {
         .collect()
 }
 
-/// Mirror URLs for a set's preview audio clip (never hits `b.ppy.sh`), ordered by adaptive mirror
-/// health. Dedicated short preview endpoints come first; `osu.direct`'s full-track audio endpoint
-/// is kept as a last-resort fallback. The bool is `true` when the audio starts at the map's
-/// `PreviewTime` (`CLIP_PREFIX`) and `false` when it starts at 0:00 (`FULL_PREVIEW_PREFIX`).
 pub(super) fn preview_clip_sources(set: u32, beatmap: u32) -> Vec<(&'static str, String, bool)> {
     preview_clip_sources_with(router(), set, beatmap)
 }
@@ -76,8 +69,6 @@ pub(super) fn preview_clip_sources_with(
     out
 }
 
-/// Mirror URLs for a set's cover/background image (never hits `assets.ppy.sh`), ordered by
-/// adaptive mirror health.
 pub(super) fn cover_sources(set: u32, beatmap: Option<u32>) -> Vec<(&'static str, String)> {
     cover_sources_with(router(), set, beatmap)
 }
@@ -113,7 +104,6 @@ pub(super) fn cover_sources_with(
         .collect()
 }
 
-/// Basic magic-byte check so an HTML error page served with HTTP 200 isn't cached as a cover.
 fn looks_like_image(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xFF, 0xD8, 0xFF])
         || bytes.starts_with(b"\x89PNG\r\n\x1A\n")
@@ -136,9 +126,6 @@ fn write_atomic(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Fetches what a preview needs without downloading the set: the difficulty's `.osu`, the
-/// set's music clip and its cover from public mirrors, cached per set. Returns the `.osu` path;
-/// the clip and cover sit next to it.
 pub fn fetch_preview(set: u32, beatmap: u32) -> Result<PathBuf, String> {
     crate::offline::internet()?;
     let dir = crate::config::cache_dir()
@@ -174,7 +161,6 @@ pub(super) fn fetch_preview_into(
     let have_osu = osu.is_file();
     let have_clip = clip_in(dir).is_some();
     let cover = dir.join("cover.jpg");
-    // Reuse the list card's cover when already cached, avoiding a duplicate background fetch.
     if !cover.is_file()
         && let Some(src) = cached_cover.filter(|p| p.is_file())
         && let Ok(bytes) = std::fs::read(src)
@@ -317,7 +303,6 @@ pub(super) fn fetch_preview_into(
         let _cover_handle = (!have_cover).then(|| {
             let cover_path = &cover;
             s.spawn(move || {
-                // Optional: short timeout so a slow background never holds up the preview.
                 let _ = fetch_cover_from(cover_sources, cover_path, router, Duration::from_secs(5));
             })
         });
@@ -337,15 +322,12 @@ pub(super) fn fetch_preview_into(
     Ok(osu)
 }
 
-/// Where the download tab keeps its result covers (`pictures.rs` reads them from there).
 pub fn covers_dir() -> PathBuf {
     crate::config::cache_dir()
         .unwrap_or_else(|| std::env::temp_dir().join("taiko-rs"))
         .join("covers")
 }
 
-/// A set's cover file in [`covers_dir`]: "o<id>.img" for osu!'s sets, "c<id>-v<n>.img" for the
-/// website's custom ones (a new upload may bring a new background).
 pub fn cover_name(set: &SetInfo) -> String {
     match &set.custom {
         Some(c) => format!("c{}-v{}.img", set.id, c.version),
@@ -353,8 +335,6 @@ pub fn cover_name(set: &SetInfo) -> String {
     }
 }
 
-/// Fetches a set's cover into [`covers_dir`] from mirrors (or a custom set's background from
-/// the website). Err when it has none or it couldn't be fetched.
 pub fn fetch_cover(set: &SetInfo) -> Result<(), String> {
     crate::offline::internet()?;
     let sources = match &set.custom {
@@ -440,8 +420,6 @@ pub(super) fn fetch_cover_from(
     Err(last_err)
 }
 
-/// The preview audio file in a preview folder (either a `PreviewTime`-offset clip or a
-/// start-of-track fallback).
 pub fn clip_in(dir: &Path) -> Option<String> {
     std::fs::read_dir(dir)
         .ok()?
