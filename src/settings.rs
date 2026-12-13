@@ -1,6 +1,3 @@
-//! Settings tab: the list of options and how it is drawn. Values are read and changed by the
-//! caller (it owns the config, audio engine and window).
-
 use std::cell::Cell;
 
 use crate::hit::{Canvas, Hit};
@@ -28,21 +25,15 @@ pub enum Item {
     ResumeDelay,
     Interface,
     InterfaceHides,
-    /// Song select's layout (dragged): Enter puts it back.
     SongSelectLayout,
     InterfaceKey,
-    /// How autoplay hits (taiko_arranger's): playstyle, binding, hand.
     AutoplayStyle,
     AutoplayBinding,
     AutoplayLeftHanded,
-    /// Which skin each part of the playfield and interface comes from.
     SkinParts,
-    /// The choices for one of them (`skin::Part::ALL[i]`): the list it opens, not a row.
     SkinPart(usize),
     Key(usize),
-    /// Previous (0) / next (1) playfield preset key.
     PresetKey(usize),
-    /// `keys::Hotkey::ALL[i]`'s key.
     Hotkey(usize),
     TouchLayout,
     Screenshots,
@@ -59,7 +50,6 @@ pub enum Item {
     DrumMenus,
     AltF4LeavesMap,
     HideGreat,
-    /// Sudden Death / Perfect fails start the map over (`Config::fail_restart`).
     FailRestart,
     InstantRestart,
     ChatFilter,
@@ -75,13 +65,10 @@ pub enum Item {
     SongsFolder,
     JourneySaveTo,
     JourneySaveOnLike,
-    /// The folder TJA charts are read from (`tja_maps::folder`).
     TjaFolder,
     DataFolder,
     CustomFolder,
-    /// Moves taiko.rs's maps out of osu!'s Songs folder (`custom::migrate`).
     MoveCustomMaps,
-    /// Moves them back.
     MoveCustomBack,
     MasterVolume,
     MusicVolume,
@@ -91,45 +78,33 @@ pub enum Item {
     BackgroundDim,
     BackgroundDimBlack,
     PresentMode,
-    /// The graphics API (`config::RENDERERS`), from the next start.
     Renderer,
     MenuVsync,
     HalfResolution,
     FpsCap,
     ShowFps,
-    /// Song select's library counts and device line in the main menu's look.
     SelectInfo,
     ClearLamps,
-    /// Songs' names in their own script.
     OriginalNames,
     CardFade,
     Animations,
     Splash,
-    /// The flashing-lights warning at startup (`Config::epilepsy_warning`).
     EpilepsyWarning,
     LegacyMenu,
-    /// The song's notes behind the main menu.
     MenuNotes,
     MenuNotesDim,
-    /// The game smaller than the screen, black around it: on or off, its size, and where it sits.
     Letterbox,
     LetterboxSize,
     LetterboxX,
     LetterboxY,
-    /// Clears every map's own offset, on a second press.
     ResetMapOffsets,
-    /// Shows the first launch's guide again.
     Guide,
     CheckUpdates,
     UpdateChannel,
-    /// Which audio position the global offset is relative to.
     OffsetScale,
     Update,
-    /// Opens what's new.
     Changelog,
-    /// Only for krokodil_koban: closes taiko.rs and starts osu!stable.
     KrokodilKoban,
-    /// Shows or hides the rows after it, the rarely needed ones of section `SECTIONS[s]`.
     Advanced(usize),
     HitFlash,
     HitFlyStyle,
@@ -137,7 +112,6 @@ pub enum Item {
     WindowSize,
     DiscordPresence,
     IdleScreen,
-    /// After a crash, the next start sends its report in (`Config::send_crash_reports`).
     CrashReports,
     Skin,
     SkinFolder,
@@ -309,7 +283,6 @@ pub const ITEMS: [(&str, Item); 156] = [
     ("SYSTEM", Item::CheckUpdates),
 ];
 
-/// The sections in order, with a one-line summary for the sidebar.
 pub const SECTIONS: [(&str, &str); 7] = [
     ("GAMEPLAY", "speed, interface"),
     ("AUDIO", "volume, offset"),
@@ -359,38 +332,26 @@ pub fn group_heading(item: Item) -> Option<&'static str> {
     item.def().group_heading
 }
 
-/// A line of the settings list.
 #[derive(Clone, Copy, Debug)]
 pub enum Listed {
     Heading(&'static str),
-    /// A row: index into `ITEMS`.
     Row(usize),
 }
 
-/// How a row shows its value, besides as text.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Control {
     Text,
-    /// A switch, on or off.
     Switch(bool),
-    /// A bar from 0 to 1, set by dragging it.
     Level(f32),
-    /// A colour shown beside its value.
     Swatch(u32),
 }
 
-/// What Enter does to a setting.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// Opens a list to pick from.
     List,
-    /// Types a value.
     Value,
-    /// Flips it on / off.
     Toggle,
-    /// Waits for a key to bind.
     Key,
-    /// Does something (opens an editor, starts calibration, ...).
     Action,
 }
 
@@ -441,39 +402,26 @@ impl Item {
 #[derive(Default)]
 pub struct SettingsUi {
     pub cursor: usize,
-    /// Waiting for a key press for this item (a drum key or a preset key).
     pub binding: Option<Item>,
-    /// Logged in as krokodil_koban: their own setting shows.
     pub krokodil: bool,
     /// Each section's Advanced group is open (`Item::Advanced`). Not saved: closed on every start.
     pub advanced: [bool; SECTIONS.len()],
-    /// Open resolution dropdown.
     pub dropdown: Option<Dropdown>,
-    /// Open list of a setting's choices.
     pub choices: Option<Choices>,
     /// Typing a value for a setting.
     pub editing: Option<Edit>,
-    /// Key settings whose key does two jobs (`State::key_clashes`), drawn in red, and the keys
-    /// they were worked out for: they're worked out again only when one of those changes.
     pub clashes: Vec<(Item, crate::keys::Clash<Item>)>,
     pub clashes_for: Option<KeySettings>,
-    /// What's typed into the search box, and the rows it finds (`ITEMS` indices, best first).
     pub search: String,
     results: Vec<usize>,
-    /// What's listed as last drawn (a section, or the search's results: `RESULTS`) and the
-    /// animated highlight position in it.
     shown: Cell<Option<usize>>,
     highlight: Cell<f32>,
-    /// How far the list is scrolled, and how far it goes.
     scroll: Cell<f32>,
     scroll_max: Cell<f32>,
-    /// The list moved by the wheel. Left out, it keeps the cursor in view.
     free: Cell<Option<Glide>>,
-    /// Where the bars of `Control::Level` were drawn (x, width).
     track: Cell<(f32, f32)>,
 }
 
-/// Every key setting's key: the drums, the preset keys, the interface key and the hotkeys.
 pub type KeySettings = (
     [winit::keyboard::KeyCode; 4],
     [crate::keys::Chord; 2],
@@ -481,10 +429,8 @@ pub type KeySettings = (
     crate::keys::Bindings,
 );
 
-/// The red of a key that does two jobs.
 const CLASH: u32 = 0xff6b6b;
 
-/// Why a key setting's key is drawn in red.
 pub fn clash_text(clash: crate::keys::Clash<Item>) -> String {
     match clash {
         crate::keys::Clash::With(other) => {
@@ -496,36 +442,25 @@ pub fn clash_text(clash: crate::keys::Clash<Item>) -> String {
     }
 }
 
-/// Top of the settings screen, a row's height, a group heading's height, a wheel notch.
 const TOP: f32 = 62.0;
 const ROW: f32 = 30.0;
 const GROUP_H: f32 = 18.0;
 const WHEEL_STEP: f32 = ROW * 2.0;
-/// `SettingsUi::shown` for the search's results.
 const RESULTS: usize = usize::MAX;
 
-/// A line of the list: a group's heading or a row (`ITEMS` index), and how far down it is.
 enum Line {
     Group(&'static str, f32),
     Row(usize, f32),
 }
 
-/// The playfield preset dropdown: a cursor over the flattened list, plus where each row was
-/// drawn (virtual units) so the mouse can hover and click them. The first group is the player's
-/// own saved sizes, which can be added, edited, deleted and reordered.
 #[derive(Default)]
 pub struct Dropdown {
     pub cursor: usize,
     scroll: f32,
-    /// Where the list goes when it next draws: centred on the cursor (just opened), or just far
-    /// enough to show it (moved by key). Otherwise it stays where the wheel or the scroll bar left
-    /// it: the pointer picking rows never moves it.
     follow: Follow,
-    /// How far it scrolls, and the scroll bar's track and thumb height, as last drawn.
     max_scroll: f32,
     bar: Option<[f32; 4]>,
     thumb: f32,
-    /// The scroll bar is held: where in the thumb it was grabbed.
     dragging: Option<f32>,
     pub rows: Vec<(usize, [f32; 4])>,
     pub bounds: [f32; 4],
@@ -533,16 +468,12 @@ pub struct Dropdown {
     pub editing: Option<(Option<usize>, String)>,
     /// Where typing goes in that text (a character index).
     pub caret: usize,
-    /// Buttons drawn last frame.
     pub buttons: Vec<(PresetAction, [f32; 4])>,
 }
 
-/// What the dropdown's buttons (and their keys) do to the saved sizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PresetAction {
-    /// Save the playfield's current size.
     SaveCurrent,
-    /// Type a new size.
     Add,
     Edit,
     Delete,
@@ -550,7 +481,6 @@ pub enum PresetAction {
     Down,
 }
 
-/// Name of the saved sizes' group.
 pub const SAVED: &str = "Saved";
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -561,7 +491,6 @@ enum Follow {
     Stay,
 }
 
-/// How far a notch of the wheel moves the dropdown's list (virtual units: three rows).
 const DROPDOWN_WHEEL: f32 = 45.0;
 
 impl Dropdown {
@@ -572,7 +501,6 @@ impl Dropdown {
         }
     }
 
-    /// The cursor moved by key: the list scrolls to keep it in sight.
     pub fn show_cursor(&mut self) {
         self.follow = Follow::Show;
     }
@@ -583,14 +511,11 @@ impl Dropdown {
         self.follow = Follow::Stay;
     }
 
-    /// Whether (`x`, `y`) is on the scroll bar.
     pub fn on_bar(&self, x: f32, y: f32) -> bool {
         self.bar
             .is_some_and(|[bx, by, bw, bh]| inside(&[bx - 4.0, by, bw + 8.0, bh], x, y))
     }
 
-    /// A press on the scroll bar: held by the thumb where it was grabbed, or (off the thumb)
-    /// with the thumb's middle jumping to the pointer.
     pub fn grab_bar(&mut self, y: f32) {
         let Some([_, top, _, track]) = self.bar else {
             return;
@@ -616,7 +541,6 @@ impl Dropdown {
         true
     }
 
-    /// Lets go of the scroll bar; whether it was held.
     pub fn release_bar(&mut self) -> bool {
         self.dragging.take().is_some()
     }
@@ -636,7 +560,6 @@ impl Dropdown {
         self.max_scroll
     }
 
-    /// Index of the row under (`x`, `y`) in virtual units.
     pub fn row_at(&self, x: f32, y: f32) -> Option<usize> {
         self.rows
             .iter()
@@ -671,9 +594,6 @@ impl Dropdown {
         w
     }
 
-    /// Draws the list centred on screen. `groups`: (aspect name, resolutions), the saved sizes
-    /// first when there are any; `saved`: how many; `current`: the preset matching the playfield
-    /// now; `playfield`: its size in pixels.
     pub fn draw(
         &mut self,
         c: &mut Canvas,
@@ -688,16 +608,13 @@ impl Dropdown {
         enum Line<'a> {
             Head(&'a str),
             Row(usize, u32, u32),
-            /// No saved sizes yet.
             Hint,
-            /// Typing a new saved size.
             Input,
         }
         let w = c.width;
         c.rect(0.0, 0.0, w, 480.0, rgba(0x000000, 0.55));
         self.buttons.clear();
 
-        // Lay out, then scroll so the cursor row (or the size being typed) stays visible.
         let adding = matches!(self.editing, Some((None, _)));
         let mut layout: Vec<(Line, f32)> = Vec::new();
         let mut y = 0.0;
@@ -715,7 +632,6 @@ impl Dropdown {
                 index += 1;
                 y += ROW;
             }
-            // A new saved size is typed below the others.
             if adding && saved > 0 && index == saved {
                 layout.push((Line::Input, y));
                 y += ROW;
@@ -767,7 +683,6 @@ impl Dropdown {
         });
         let focus_y = focus.map(|l| l.1).unwrap_or(0.0);
         self.max_scroll = (y - view).max(0.0);
-        // A size being typed stays in sight; otherwise the list only moves when asked to.
         let follow = if self.editing.is_some() && self.follow == Follow::Stay {
             Follow::Show
         } else {
@@ -866,7 +781,6 @@ impl Dropdown {
                     let fits = rw <= native.0 && rh <= native.1;
                     let mut right = bx + bw - 22.0;
                     if selected && i < saved {
-                        // Buttons for the saved size, right to left.
                         for (label, action) in [
                             (tr!("del", "削除", "удалить"), PresetAction::Delete),
                             (tr!("edit", "編集", "изменить"), PresetAction::Edit),
@@ -891,7 +805,6 @@ impl Dropdown {
                 }
             }
         }
-        // The scroll bar, when there's more than fits: wheel, click or drag it.
         self.bar = None;
         if self.max_scroll > 0.0 {
             let (bar_x, bar_w) = (bx + bw - 7.0, 4.0);
@@ -945,13 +858,11 @@ impl Dropdown {
     }
 }
 
-/// A value being typed into a setting's row.
 pub struct Edit {
     pub item: Item,
     pub text: String,
     /// Where typing goes: a character index into `text`.
     pub caret: usize,
-    /// Still the value it opened with: the first key typed replaces it.
     pub fresh: bool,
 }
 
@@ -985,10 +896,7 @@ impl Edit {
         }
     }
 
-    /// Left / Right / Home / End move the caret, Delete removes the character after it.
-    /// Says whether the key was one of those.
     pub fn nav(&mut self, code: winit::keyboard::KeyCode) -> bool {
-        // The value that opened is replaced by typing; moving into it keeps it to edit.
         let used = caret_nav(&mut self.text, &mut self.caret, code);
         if used {
             self.fresh = false;
@@ -1042,26 +950,20 @@ fn byte_at(text: &str, caret: usize) -> usize {
         .map_or(text.len(), |(b, _)| b)
 }
 
-/// Where the caret is drawn: the text before it, in `size`, from the text's left edge.
 pub fn caret_x(size: f32, text: &str, caret: usize) -> f32 {
     Canvas::text_width(size, &text.chars().take(caret).collect::<String>())
 }
 
-/// A setting's choices in one list (skins, present modes, ...), so picking one isn't stepping
-/// through them all.
 pub struct Choices {
     pub item: Item,
     pub names: Vec<String>,
-    /// The one in use, marked "current".
     pub current: Option<usize>,
-    /// Top right: how many skins are installed, the folder in use, ...
     pub note: String,
     pub cursor: usize,
     pub search: String,
 }
 
 impl Choices {
-    /// Opens on the choice in use.
     pub fn new(item: Item, names: Vec<String>, current: Option<usize>, note: String) -> Choices {
         Choices {
             item,
@@ -1077,7 +979,6 @@ impl Choices {
         self.item.searchable_choices()
     }
 
-    /// Indices stay in the original list, so selecting a filtered row picks the right family.
     pub fn visible(&self) -> Vec<usize> {
         let query = self.search.trim().to_lowercase();
         self.names
@@ -1247,7 +1148,6 @@ impl Choices {
     }
 }
 
-/// The mark on the choice in use.
 fn current_tag() -> &'static str {
     tr!("current", "使用中", "текущий")
 }
@@ -1281,7 +1181,6 @@ impl SettingsUi {
         self.reveal();
         let start = self.cursor;
         self.cursor = (self.cursor as i32 + delta).clamp(0, ITEMS.len() as i32 - 1) as usize;
-        // Past a row that isn't shown, or back where it was at the end of the list.
         while !self.lists(self.cursor) {
             let next = self.cursor as i32 + delta.signum();
             self.cursor = if (0..ITEMS.len() as i32).contains(&next) && delta != 0 {
@@ -1295,15 +1194,12 @@ impl SettingsUi {
         }
     }
 
-    /// The wheel: moves the list `notches` on, within what's listed. The cursor stays.
     pub fn scroll_by(&self, notches: i32) {
         let mut glide = self.free.get().unwrap_or(Glide::at(self.scroll.get()));
         glide.goal = (glide.goal + notches as f32 * WHEEL_STEP).clamp(0.0, self.scroll_max.get());
         self.free.set(Some(glide));
     }
 
-    /// `text` in the search box: lists what it finds and puts the cursor on the best of it.
-    /// `key` gives a key setting's key as shown.
     pub fn set_search(&mut self, text: String, key: &dyn Fn(Item) -> String) {
         self.search = text;
         self.free.set(None);
@@ -1318,23 +1214,18 @@ impl SettingsUi {
         }
     }
 
-    /// Back to the sections.
     pub fn clear_search(&mut self) {
         self.search.clear();
         self.results.clear();
         self.free.set(None);
     }
 
-    /// Opens the Advanced group the cursor is in (the search found a row of it), so it stays
-    /// listed when the cursor moves out of it.
     fn reveal(&mut self) {
         if in_advanced(self.cursor) {
             self.advanced[section_of(self.cursor)] = true;
         }
     }
 
-    /// Whether `ITEMS[i]` is listed in its section: it `shows`, and if it's in its section's
-    /// Advanced group, that's open or has the cursor.
     pub fn lists(&self, i: usize) -> bool {
         self.shows(ITEMS[i].1)
             && (!in_advanced(i)
@@ -1342,7 +1233,6 @@ impl SettingsUi {
                 || (in_advanced(self.cursor) && section_of(self.cursor) == section_of(i)))
     }
 
-    /// The bar's value under the pointer at `x`.
     pub fn level_at(&self, x: f32) -> f32 {
         let (left, w) = self.track.get();
         ((x - left) / w.max(1.0)).clamp(0.0, 1.0)
@@ -1356,7 +1246,6 @@ impl SettingsUi {
         }
     }
 
-    /// Section of the selected item.
     pub fn section(&self) -> usize {
         SECTIONS
             .iter()
@@ -1364,7 +1253,6 @@ impl SettingsUi {
             .unwrap_or(0)
     }
 
-    /// What's listed for `section`, for a screen with its own row sizes.
     pub fn listed(&self, section: usize) -> Vec<Listed> {
         self.lines(section)
             .0
@@ -1376,7 +1264,6 @@ impl SettingsUi {
             .collect()
     }
 
-    /// Where the bars of the rows are, for `level_at`.
     pub fn set_track(&self, left: f32, w: f32) {
         self.track.set((left, w));
     }
@@ -1385,8 +1272,6 @@ impl SettingsUi {
         self.track.get()
     }
 
-    /// What's listed, in order: the section's rows under their groups' headings, or the
-    /// search's results.
     fn lines(&self, section: usize) -> (Vec<Line>, f32) {
         let mut y = 0.0;
         if !self.search.is_empty() {
@@ -1413,8 +1298,6 @@ impl SettingsUi {
         (lines, y)
     }
 
-    /// A sidebar of sections and the selected section's settings, or what the search found.
-    /// `value` gives the current display value of each item, `control` how it's shown.
     pub fn draw(
         &self,
         c: &mut Canvas,
@@ -1430,9 +1313,6 @@ impl SettingsUi {
         let section = self.section();
         let searching = !self.search.is_empty();
 
-        // Sidebar: one panel, each section a note on it (don and kat in turn, like a lane): the
-        // open one bigger and lit, the others dimmed, the selector sliding between them. While
-        // searching, how much was found in each section.
         const PITCH: f32 = 40.0;
         crate::style::panel(
             c,
@@ -1497,11 +1377,8 @@ impl SettingsUi {
             );
         }
 
-        // The list: it scrolls by itself to keep the cursor in sight, and by the wheel.
         let list_top = TOP + 18.0;
         let (lines, height) = self.lines(section);
-        // Room for the rows: the panel (help lines under them, however tall the text comes out)
-        // ends above the keys' hint at the bottom.
         let help_room = 10.0 + 2.0 * (Canvas::text_height(7.0) + 4.0) + 14.0;
         let view = ((crate::render::VIRTUAL_HEIGHT - 26.0 - help_room - list_top) / ROW)
             .floor()
@@ -1509,7 +1386,6 @@ impl SettingsUi {
             * ROW;
         let max = (height - view).max(0.0);
         self.scroll_max.set(max);
-        // One panel for the section: its title, its rows and what the selected one does.
         let list_h = height.min(view);
         let glyph_h = Canvas::text_height(7.0);
         let line_h = glyph_h + 4.0;
@@ -1522,7 +1398,6 @@ impl SettingsUi {
             help_y + line_h * 2.0 + 14.0 - (TOP - 14.0),
         );
 
-        // The title and the search box beside it: typing anywhere goes into it.
         let box_w = (col * 0.5).min(240.0);
         let box_x = cx + col - box_w;
         let n = self.results.len();
@@ -1616,7 +1491,6 @@ impl SettingsUi {
         scroll = scroll.clamp(0.0, max);
         self.scroll.set(scroll);
 
-        // The highlight glides within a list and jumps when the list changes.
         let mut hl = self.highlight.get();
         if let Some(y) = cursor_y {
             if fresh || !hl.is_finite() {
@@ -1626,7 +1500,6 @@ impl SettingsUi {
             self.highlight.set(hl);
         }
         if max > 0.0 {
-            // Where the rows shown are in the whole list.
             let bar_h = view - 4.0;
             let (from, len) = (scroll / height * bar_h, (view / height * bar_h).max(12.0));
             c.round_rect(
@@ -1708,14 +1581,11 @@ impl SettingsUi {
             (*y, *hh) = (y0, (y1 - y0).max(0.0));
         }
 
-        // What the setting under the pointer does, or else the selected one: two lines, spaced
-        // for however tall the text comes out (taller on a text grid), under a divider.
         c.rect(cx, help_y - 3.0, col, 1.0, rgba(0x2a2a38, 1.0));
         let help = hovered
             .or(cursor_y.map(|_| self.item()))
             .map_or("", Item::help);
         let (line1, line2) = split_help(help, 7.0, col - 20.0);
-        // `text` centres taller glyphs on the line; this puts their top 6 below the box's.
         let first = help_y + 6.0 + (glyph_h - 7.0) / 2.0;
         c.text(cx + 10.0, first, 7.0, rgba(0x9a9ab0, 1.0), &line1);
         c.text(cx + 10.0, first + line_h, 7.0, rgba(0x9a9ab0, 1.0), &line2);
@@ -1728,7 +1598,6 @@ impl SettingsUi {
         );
     }
 
-    /// Row `i` of `ITEMS` at `[x, y, width]`: its name, and its value in the way that suits it.
     fn draw_row(
         &self,
         c: &mut Canvas,
@@ -1740,7 +1609,6 @@ impl SettingsUi {
     ) {
         let item = ITEMS[i].1;
         let selected = i == self.cursor;
-        // Rows are lines on the panel: the selected one lit in the selector's colour, a divider under each.
         if selected {
             c.round_rect(
                 [cx, y],
@@ -1771,7 +1639,6 @@ impl SettingsUi {
             rgba(0x23232f, 1.0),
         );
         c.hit(cx, y - 2.0, col, ROW, Hit::SettingRow(i));
-        // Found by a search, the row says which section it's in.
         let mut x = cx + 12.0;
         if !self.search.is_empty() {
             let s = SECTIONS
@@ -1809,7 +1676,6 @@ impl SettingsUi {
         );
         let room = right - x - 12.0 - label_width;
         if let Some(edit) = self.editing.as_ref().filter(|e| selected && e.item == item) {
-            // A text box in place of the value; the old value shows selected until typed over.
             let text = Canvas::fit_end(8.0, room - 24.0, &edit.text);
             let tw = Canvas::text_width(8.0, &text);
             let bw = (tw + 24.0).max(90.0).min(room);
@@ -1853,7 +1719,6 @@ impl SettingsUi {
                 let [sw, sh] = crate::style::SWITCH;
                 let (sx, sy) = (right - sw, y + (ROW - 4.0 - sh) / 2.0);
                 crate::style::switch(c, [sx, sy], on);
-                // The rare switch with more to say than on or off.
                 if shown.chars().count() > 4 {
                     c.text_right(
                         sx - 8.0,
@@ -1922,7 +1787,6 @@ impl SettingsUi {
                     1.0,
                 );
                 c.text_right(right, y + 9.5, 8.0, rgba(ink, 1.0), &text);
-                // What else the key does, in the room the label leaves.
                 if let Some(clash) = clash {
                     let why = clash_text(clash);
                     let left = room - bw - 16.0;
@@ -1981,7 +1845,6 @@ impl SettingsUi {
                     );
                 }
                 if stepped {
-                    // The "<" and ">" around the value step it.
                     c.hit(
                         right - tw - 6.0,
                         y,
@@ -1996,13 +1859,10 @@ impl SettingsUi {
     }
 }
 
-/// Wraps help text onto two lines at most `max_w` wide.
 fn split_help(text: &str, size: f32, max_w: f32) -> (String, String) {
     if Canvas::text_width(size, text) <= max_w {
         return (text.to_string(), String::new());
     }
-    // After the last space (or Japanese comma or full stop) that keeps the line within the
-    // width, else where it's full.
     let full = Canvas::fitting_prefix(size, max_w, text);
     let next = full + text[full..].chars().next().map_or(0, char::len_utf8);
     let cut = text[..next]
@@ -2021,19 +1881,15 @@ fn split_help(text: &str, size: f32, max_w: f32) -> (String, String) {
     )
 }
 
-/// Where the top bar's logo is: left, top and size.
 pub const BRAND_LOGO: [f32; 3] = [22.0, 18.0, 26.0];
 
-/// The logo and the name, top left; returns where they end.
 pub fn brand(c: &mut Canvas) -> f32 {
     brand_with(c, crate::logo::draw)
 }
 
-/// `brand`, with the logo drawn by `logo` (at `BRAND_LOGO`): the main menu's can be broken.
 pub fn brand_with(c: &mut Canvas, logo: impl FnOnce(&mut Canvas, f32, f32, f32)) -> f32 {
     let [x, y, size] = BRAND_LOGO;
     logo(c, x, y, size);
-    // The name like the wordmark: letters alternating white and red, "-rs" red.
     let mut tx = BRAND_NAME_X;
     for (i, ch) in "taiko.rs".chars().enumerate() {
         let s = ch.to_string();
@@ -2050,12 +1906,10 @@ pub fn brand_with(c: &mut Canvas, logo: impl FnOnce(&mut Canvas, f32, f32, f32))
 
 const BRAND_NAME_X: f32 = 54.0;
 
-/// Where the logo and name `brand_with` draws end on the right.
 pub fn brand_end() -> f32 {
     BRAND_NAME_X + Canvas::text_width(16.0, "taiko.rs")
 }
 
-/// The way back, as a button: what Esc does here.
 pub fn back_button(c: &mut Canvas, y: f32, label: &str, hit: Hit) -> f32 {
     if crate::mobile::active() {
         c.button(0.0, 0.0, 96.0, 46.0, label, 12.0, hit, false);
@@ -2066,8 +1920,6 @@ pub fn back_button(c: &mut Canvas, y: f32, label: &str, hit: Hit) -> f32 {
     w
 }
 
-/// Top of a screen: the way back, what the screen is, and `right_text` to the side. Hands back
-/// where `right_text` went, as `[x, y, w, h]`.
 fn header(c: &mut Canvas, active: usize, right_text: &str) -> [f32; 4] {
     let w = back_button(
         c,
@@ -2099,14 +1951,11 @@ fn header(c: &mut Canvas, active: usize, right_text: &str) -> [f32; 4] {
     }
 }
 
-/// Top bar shared by the song list, settings and multiplayer: logo plus the three tabs. Hands
-/// back where `right_text` went, as `[x, y, w, h]`.
 pub fn tab_bar(c: &mut Canvas, active: usize, right_text: &str) -> [f32; 4] {
     if !crate::render::legacy_menu() {
         return header(c, active, right_text);
     }
     thread_local! {
-        /// Where the active tab's highlight is (x, width), so it slides between tabs.
         static PILL: Cell<(f32, f32)> = const { Cell::new((f32::NAN, 0.0)) };
     }
     let x0 = brand(c) + 24.0;
@@ -2165,8 +2014,6 @@ pub fn tab_bar(c: &mut Canvas, active: usize, right_text: &str) -> [f32; 4] {
         x += tw + 28.0;
     }
     c.text(x + 4.0, 27.0, 8.0, rgba(0x55556a, 1.0), "Tab");
-    // Beside the tabs when there's room, else in small print under them (narrow screens),
-    // clear of the friends chip in the top-right corner.
     let right = c.width - 24.0;
     let room = right - (x + 4.0 + Canvas::text_width(8.0, "Tab") + 16.0);
     let tw = Canvas::text_width(8.0, right_text);

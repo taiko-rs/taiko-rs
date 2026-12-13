@@ -1,14 +1,5 @@
-//! Diagnostics: screenshot encoding and frame/clock smoothness statistics.
-//!
-//! `TAIKO_STATS=1` prints a report when leaving gameplay (with vsync, its "note step vs refresh
-//! grid" line shows how evenly notes move; `TAIKO_NO_PACE=1` turns the vsync pacing off to
-//! compare); `TAIKO_SHOTS=dir:ms,ms,...` saves PNGs at the given gameplay times (used for headless
-//! testing); `TAIKO_MEDALS=file` opens the medals screen on a saved reply at launch, and
-//! `TAIKO_UNLOCK=file` plays the earning of the medals in the file (JSON, a list) at launch.
-
 use std::path::{Path, PathBuf};
 
-/// Minimal PNG writer (uncompressed deflate) so screenshots need no extra dependencies.
 pub fn write_png(path: &Path, width: u32, height: u32, rgb: &[u8]) -> std::io::Result<()> {
     fn crc32(data: &[u8]) -> u32 {
         let mut crc = !0u32;
@@ -84,23 +75,16 @@ impl ShotPlan {
     }
 }
 
-/// Collects per-frame samples during gameplay.
 #[derive(Default)]
 pub struct Smoothness {
     frame_ms: Vec<f64>,
-    /// |game-time advance − wall-time advance| per frame.
     jitter_ms: Vec<f64>,
-    /// Smoothed clock minus raw audio position.
     drift_ms: Vec<f64>,
     backwards: u32,
     last: Option<(f64, f64)>,
-    /// Time blocked waiting for a swapchain image / inside present, per frame.
     acquire_ms: Vec<f64>,
     present_ms: Vec<f64>,
-    /// Clock sample to the next refresh boundary (next acquire returning).
     sample_age_ms: Vec<f64>,
-    /// Per frame: how long after the one before it got its swapchain image, and how far the
-    /// notes moved (the time they're drawn at, real ms).
     shown_steps: Vec<(f64, f64)>,
     last_shown: Option<(f64, f64)>,
 }
@@ -140,9 +124,6 @@ impl Smoothness {
         self.last_shown = None;
     }
 
-    /// How evenly notes move from one frame to the next: with vsync frames are shown whole
-    /// refreshes apart (the refresh being the median time between images), so each step of the
-    /// notes should be whole refreshes too. Also how many frames showed a refresh or more late.
     fn pacing(&self) -> (f64, Vec<f64>, usize) {
         let mut steps: Vec<f64> = self.shown_steps.iter().map(|s| s.0).collect();
         steps.sort_by(|a, b| a.total_cmp(b));
@@ -222,15 +203,10 @@ pub struct InputScript {
     events: Vec<(f64, Action)>,
 }
 
-/// A scripted input: a key, or mouse pseudo-keys: `WheelUp`/`WheelDown` (one notch),
-/// `MoveDown`/`MoveRight` (drag the playfield area by 60 px), `ShrinkCorner` (drag its
-/// bottom-right corner up-left by 300x200 px).
 #[derive(Clone, Debug)]
 pub enum Action {
     Key(winit::keyboard::KeyCode),
     Wheel(i32),
-    /// Press at the area's centre (or its bottom-right corner), drag by (dx, dy) px, and release
-    /// unless `hold` (then `Release` ends it), so screenshots can catch an in-progress drag.
     Drag {
         corner: bool,
         dx: f64,
@@ -238,32 +214,19 @@ pub enum Action {
         hold: bool,
     },
     Release,
-    /// Click the song select difficulty timeline at this fraction of its width.
     ClickGraph(f32),
-    /// Seek the song select preview by this many ms (what Ctrl+Left/Right does).
     SeekBy(f64),
-    /// Left click at a point in virtual units (480 tall): `Click:x:y`.
     Click(f32, f32),
-    /// Right button pressed at / pointer moved to a point (virtual units), and released:
-    /// `RightDown:x:y`, `RightMove:x:y`, `RightUp`.
     RightDown(f32, f32),
     RightMove(f32, f32),
     RightUp,
-    /// Left button pressed at / pointer moved to a point (virtual units), and released:
-    /// `LeftDown:x:y`, `LeftMove:x:y`, `LeftUp`.
     LeftDown(f32, f32),
     LeftMove(f32, f32),
     LeftUp,
-    /// Wheel notches with Alt held (`AltWheelUp` / `AltWheelDown`).
     AltWheel(i32),
-    /// A key with Shift held: `Shift+Enter`.
     ShiftKey(winit::keyboard::KeyCode),
-    /// A key with Ctrl held: `Ctrl+KeyD`.
     CtrlKey(winit::keyboard::KeyCode),
-    /// Typed text (search boxes): `Type:frums`.
     Type(String),
-    /// A screenshot of the next frame, as F12 takes (`Shot`); scripted keys skip the window's
-    /// own F12, so editor screens can be captured too.
     Shot,
 }
 
@@ -325,7 +288,6 @@ impl InputScript {
                     }
                     k if k.starts_with("ClickGraph:") => Action::ClickGraph(k[11..].parse().ok()?),
                     k if k.starts_with("SeekBy:") => Action::SeekBy(k[7..].parse().ok()?),
-                    // Move:dx:dy and Hold:dx:dy (drag without releasing).
                     k if k.starts_with("Move:") || k.starts_with("Hold:") => {
                         let mut p = k.split(':').skip(1).filter_map(|v| v.parse::<f64>().ok());
                         let (dx, dy) = (p.next()?, p.next()?);
@@ -398,12 +360,10 @@ pub fn wall_shots_from_env() -> Vec<f64> {
     v
 }
 
-/// The medals screen's reply, from `TAIKO_MEDALS`.
 pub fn medals_from_env() -> Option<crate::online::MedalsView> {
     serde_json::from_str(&std::fs::read_to_string(std::env::var_os("TAIKO_MEDALS")?).ok()?).ok()
 }
 
-/// Medals to play the earning of, from `TAIKO_UNLOCK`.
 pub fn unlock_from_env() -> Vec<crate::online::MedalNote> {
     std::env::var_os("TAIKO_UNLOCK")
         .and_then(|f| serde_json::from_str(&std::fs::read_to_string(f).ok()?).ok())
@@ -413,7 +373,7 @@ pub fn unlock_from_env() -> Vec<crate::online::MedalNote> {
 /// Text that doesn't fit, as readable lines: off screen, sticking out of the rounded box it sits
 /// in, cut off by a clip, or drawn over other text. The canvas must have been drawn with `audit`.
 pub fn layout_problems(c: &crate::hit::Canvas) -> Vec<String> {
-    type Rect = [f32; 4]; // x0, y0, x1, y1
+    type Rect = [f32; 4];
     const EPS: f32 = 0.6;
     let bounds = |i: usize| -> Rect {
         let s = &c.shapes[i];
@@ -454,7 +414,6 @@ pub fn layout_problems(c: &crate::hit::Canvas) -> Vec<String> {
         }
     };
 
-    // Visible texts: (first shape, last shape + 1, ink rect, visible part, string).
     let mut texts: Vec<(usize, usize, Rect, Rect, &str)> = Vec::new();
     let mut out = Vec::new();
     for (range, s) in &c.texts {
@@ -505,9 +464,6 @@ pub fn layout_problems(c: &crate::hit::Canvas) -> Vec<String> {
                 c.width
             ));
         }
-        // The box under the text's start and under its middle (centred labels): the topmost
-        // visible rounded box drawn before it, where the text is seen (a row scrolled half under
-        // the top of a list shows only its lower part, over its own card, not over what's above).
         let mid_y = (seen[1] + seen[3]) / 2.0;
         for x in [ink[0] + 1.0, (ink[0] + ink[2]) / 2.0] {
             let holder = c
@@ -518,8 +474,6 @@ pub fn layout_problems(c: &crate::hit::Canvas) -> Vec<String> {
                 .find(|&&b| {
                     let sh = &c.shapes[b];
                     let visible = sh.fill[3] > 0.1 || (sh.border[3] > 0.1 && sh.params[1] > 0.0);
-                    // A box cut away there by its clip (a list row scrolled half out) isn't
-                    // under the text.
                     let shown_there = clip_of(b).is_none_or(|cl| contains(cl, x, mid_y));
                     visible && shown_there && contains(bounds(b), x, mid_y)
                 });
@@ -548,11 +502,9 @@ pub fn layout_problems(c: &crate::hit::Canvas) -> Vec<String> {
             if r[2] - r[0] < 1.0 || r[3] - r[1] < 1.0 {
                 continue;
             }
-            // A drop shadow: the same text a pixel or two away.
             if a.4 == b.4 && (a.2[0] - b.2[0]).abs() <= 2.5 && (a.2[1] - b.2[1]).abs() <= 2.5 {
                 continue;
             }
-            // Something opaque drawn in between hides the first one there (a dialog over a screen).
             let (cx, cy) = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
             let covered = (a.1..b.0).any(|k| {
                 let sh = &c.shapes[k];
@@ -581,10 +533,6 @@ fn gap_y_of(a: &[f32; 4], b: &[f32; 4]) -> f32 {
     a[1].max(b[1]) - a[3].min(b[3])
 }
 
-/// What the friends tab on the edge of the screen covers, or what comes down on it: anything drawn
-/// before it there but what fills the whole screen. Riding on the open panel, it's over the screen
-/// on purpose.
-/// `hits`: the frame's (a built frame hands them over to the state). None: the tab isn't there.
 #[cfg(test)]
 pub fn edge_tab_problems(
     c: &crate::hit::Canvas,
@@ -596,7 +544,6 @@ pub fn edge_tab_problems(
         return Some(Vec::new());
     }
     let [x, y, w, h] = tab.rect;
-    // Its own box is the last one drawn from its corner: all that's before that is the screen's.
     let own = c.boxes.iter().rev().copied().find(|&b| {
         let sh = &c.shapes[b];
         b < tab.shape
@@ -616,8 +563,6 @@ pub fn edge_tab_problems(
     for (i, sh) in c.shapes[..own].iter().enumerate() {
         let (hw, hh) = (sh.half[0].abs(), sh.half[1].abs());
         let visible = sh.fill[3] >= 0.1 || sh.border[3] >= 0.1;
-        // The screen's backdrop: all of it, or a shade the screen's height down one of its sides
-        // (song select's vignette).
         let full_height = hh * 2.0 >= crate::render::VIRTUAL_HEIGHT - 1.0;
         let at_side = sh.center[0] - hw <= 0.5 || sh.center[0] + hw >= c.width - 0.5;
         let background = full_height && (hw * 2.0 >= c.width - 1.0 || at_side);
@@ -649,12 +594,8 @@ pub fn edge_tab_problems(
     )
 }
 
-/// Buttons (a clickable rect with a rounded box of the same size) that touch each other, and
-/// buttons rounded into pills. Lists of rows (same x and width, no border) are left alone, and so
-/// are round icon buttons (as wide as tall).
 fn button_problems(c: &crate::hit::Canvas) -> Vec<String> {
     const GAP: f32 = 3.5;
-    // (box rect x0 y0 x1 y1, hit, bordered, label)
     let mut buttons: Vec<([f32; 4], crate::hit::Hit, bool)> = Vec::new();
     let mut out = Vec::new();
     for h in &c.hits {
@@ -662,7 +603,6 @@ fn button_problems(c: &crate::hit::Canvas) -> Vec<String> {
         if hw < 12.0 || hh < 8.0 || hh > 40.0 {
             continue;
         }
-        // The topmost visible box drawn before the hit with the hit's own size.
         let Some(&b) = c.boxes.iter().rev().filter(|&&b| b < h.shape).find(|&&b| {
             let sh = &c.shapes[b];
             (sh.center[0] - sh.half[0] - hx).abs() < 1.5
@@ -676,7 +616,6 @@ fn button_problems(c: &crate::hit::Canvas) -> Vec<String> {
         if sh.fill[3] < 0.1 && sh.border[3] < 0.1 {
             continue;
         }
-        // Covered by something drawn later, bigger and opaque (a dialog over a screen).
         let covered = (h.shape..c.shapes.len()).any(|k| {
             let o = &c.shapes[k];
             o.fill[3] >= 0.6
@@ -691,7 +630,6 @@ fn button_problems(c: &crate::hit::Canvas) -> Vec<String> {
                     ix > 0.0 && iy > 0.0 && ix * iy >= 0.15 * hw * hh
                 }
         });
-        // Or under a later, bigger clickable area (an overlay panel takes the clicks there).
         let (cx, cy) = (hx + hw / 2.0, hy + hh / 2.0);
         let shadowed = c.hits.iter().any(|o| {
             o.shape > h.shape
@@ -701,7 +639,6 @@ fn button_problems(c: &crate::hit::Canvas) -> Vec<String> {
                 && cy >= o.rect[1]
                 && cy <= o.rect[1] + o.rect[3]
         });
-        // Or scrolled out of the list that clips it.
         let clipped = c.clips.iter().any(|(r, [x, y, w, h2])| {
             r.contains(&b) && {
                 let ix = (hx + hw).min(x + w) - hx.max(*x);
@@ -723,7 +660,6 @@ fn button_problems(c: &crate::hit::Canvas) -> Vec<String> {
         }
         buttons.push(([hx, hy, hx + hw, hy + hh], h.hit, bordered));
     }
-    // The friends panel floats over whatever screen is behind it.
     let panel = c
         .hits
         .iter()
@@ -745,12 +681,10 @@ fn button_problems(c: &crate::hit::Canvas) -> Vec<String> {
             if on_panel(a) != on_panel(b) {
                 continue;
             }
-            // Rows of a list: same x and width, one above the other.
             let column = (a[0] - b[0]).abs() < 1.0 && (a[2] - b[2]).abs() < 1.0;
             if column && (!ba && !bb || gap_y_of(a, b) >= 1.0) {
                 continue;
             }
-            // One inside the other (a button on a row).
             let inside = |p: &[f32; 4], q: &[f32; 4]| {
                 p[0] >= q[0] - 1.0 && p[1] >= q[1] - 1.0 && p[2] <= q[2] + 1.0 && p[3] <= q[3] + 1.0
             };
@@ -759,10 +693,8 @@ fn button_problems(c: &crate::hit::Canvas) -> Vec<String> {
             }
             let ox = a[2].min(b[2]) - a[0].max(b[0]);
             let oy = a[3].min(b[3]) - a[1].max(b[1]);
-            // Overlapping on one axis by more than a hair, and closer than GAP on the other.
             let gap_x = -ox;
             let gap_y = -oy;
-            // Deeper overlaps are screens drawn over each other (a dialog's own hits are on top).
             let touching = (ox > 2.0 && (-0.5..GAP).contains(&gap_y))
                 || (oy > 2.0 && (-0.5..GAP).contains(&gap_x));
             if touching {
@@ -780,8 +712,6 @@ fn button_problems(c: &crate::hit::Canvas) -> Vec<String> {
     out
 }
 
-/// Draws a canvas on the CPU into an RGB image `scale` pixels per virtual unit: boxes, circles
-/// and text, no glows or skin images. For looking at test frames without a window.
 #[cfg(test)]
 pub fn rasterize(c: &crate::hit::Canvas, scale: f32) -> (u32, u32, Vec<u8>) {
     let (w, h) = (
@@ -807,7 +737,6 @@ pub fn rasterize(c: &crate::hit::Canvas, scale: f32) -> (u32, u32, Vec<u8>) {
         let (hx, hy) = (sh.half[0].abs(), sh.half[1].abs());
         let radius = sh.params[0].min(hx).min(hy);
         let border = sh.params[1];
-        // A turned shape is looked at in its own frame, within the circle around it.
         let (sin, cos) = sh.angle.sin_cos();
         let (ex, ey) = if sh.angle == 0.0 {
             (hx, hy)
@@ -832,13 +761,11 @@ pub fn rasterize(c: &crate::hit::Canvas, scale: f32) -> (u32, u32, Vec<u8>) {
                 if (sh.params[3] == 1.0 && lx > 0.0) || (sh.params[3] == 2.0 && lx < 0.0) {
                     continue;
                 }
-                // Signed distance to the rounded rect.
                 let (qx, qy) = (lx.abs() - hx + radius, ly.abs() - hy + radius);
                 let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius;
                 if d > 0.0 {
                     continue;
                 }
-                // A profile picture: a grey disc stands in.
                 let fill = if sh.params[3] < -0.5 {
                     [0.45, 0.45, 0.55, sh.fill[3]]
                 } else {

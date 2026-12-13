@@ -1,9 +1,5 @@
-//! The music player and the system: media keys, and the song in the desktop's media controls
-//! (MPRIS on Linux, the media overlay on Windows). On a thread of its own, which holds them.
-
 use std::sync::mpsc::{self, Receiver, Sender};
 
-/// A media key.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(
     not(any(target_os = "linux", windows)),
@@ -39,7 +35,6 @@ pub struct Media {
 }
 
 impl Media {
-    /// `window`: the window's handle (Windows needs one).
     pub fn start(window: Option<usize>) -> Media {
         let (tx, rx) = mpsc::channel();
         let (key_tx, keys) = mpsc::channel();
@@ -71,9 +66,6 @@ fn run(window: Option<usize>, rx: Receiver<Message>, keys: Sender<Key>) {
     let _ = hwnd;
     #[cfg(not(windows))]
     let hwnd = None;
-    // souvlaki's thread unwraps its connection and its bus name, and a panic ends the whole game
-    // (release builds abort): no session bus means no media keys, and each running copy gets a
-    // name of its own, as MPRIS has it.
     #[cfg(target_os = "linux")]
     if let Err(e) = zbus::blocking::Connection::session() {
         eprintln!("media keys unavailable: {e}");
@@ -128,7 +120,6 @@ fn run(window: Option<usize>, rx: Receiver<Message>, keys: Sender<Key>) {
     }
 }
 
-/// Nothing to talk to here: the channels just stay quiet.
 #[cfg(not(any(target_os = "linux", windows)))]
 fn run(_: Option<usize>, rx: Receiver<Message>, _keys: Sender<Key>) {
     for _ in rx {}

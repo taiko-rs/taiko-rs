@@ -1,8 +1,3 @@
-//! Mapguessr: a multiplayer lobby where each round shows a map everyone has, only its notes
-//! scrolling by (no song, no title), and players pick it from their own song list. The room
-//! (`net`) picks the maps and keeps the points; this is our side: sharing our map list, showing
-//! the round's pattern, and the lobby screen.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,8 +14,6 @@ use crate::net::{self, ClientMsg, PlayerInfo};
 use crate::render::{accent, rgba};
 use winit::keyboard::KeyCode;
 
-/// The pattern moves on in steps this long, so autoplay hits every note even after a slow
-/// frame; after a longer gap than `CATCH_UP` (a minimised window) it jumps ahead instead.
 const STEP: Duration = Duration::from_millis(8);
 const CATCH_UP: Duration = Duration::from_secs(1);
 
@@ -28,7 +21,6 @@ const CATCH_UP: Duration = Duration::from_secs(1);
 pub const DEFAULT_ROUNDS: u32 = 10;
 pub const MAX_ROUNDS: u32 = 50;
 
-/// Which song a map is: guessing any difficulty of it counts.
 pub fn song_key(artist: &str, title: &str) -> u64 {
     let norm = |s: &str| s.trim().to_lowercase();
     net::map_hash(format!("{}\0{}", norm(artist), norm(title)).as_bytes())
@@ -38,7 +30,6 @@ pub fn entry_song(e: &Entry) -> u64 {
     song_key(&e.meta.artist, &e.meta.title)
 }
 
-/// Our map list as (map hash, song key, file), worked out on a thread (it reads every map).
 fn list_library(library: &[Entry]) -> Receiver<Vec<(u64, u64, PathBuf)>> {
     let maps: Vec<(PathBuf, u64)> = library
         .iter()
@@ -57,7 +48,6 @@ fn list_library(library: &[Entry]) -> Receiver<Vec<(u64, u64, PathBuf)>> {
     rx
 }
 
-/// The round being played: its map's notes scroll by from `from` on, over and over.
 pub struct Round {
     pub round: u32,
     pub rounds: u32,
@@ -67,16 +57,13 @@ pub struct Round {
     load: Option<Receiver<Result<Beatmap, String>>>,
     map: Option<Beatmap>,
     pub game: Option<Play>,
-    /// Where the pattern starts (map ms).
     start: f64,
-    /// When the pattern last moved on.
     ticked: Option<Instant>,
 }
 
 impl Round {
     fn new_game(&mut self) {
         let Some(map) = &self.map else { return };
-        // No samples and no engine: the game runs on its own clock, silently.
         let mut g = Game::new(
             map.clone(),
             Arc::new(Track {
@@ -94,7 +81,6 @@ impl Round {
         self.ticked = None;
     }
 
-    /// Moves the pattern on to `now` (from its start again once it's past the last note).
     fn advance(&mut self, now: Instant) {
         if self
             .game
@@ -103,7 +89,6 @@ impl Round {
         {
             self.new_game();
         }
-        // The play alone: moving it on draws nothing.
         let Some(g) = self.game.as_mut().map(|p| &mut p.game) else {
             return;
         };
@@ -124,7 +109,6 @@ impl Round {
     }
 }
 
-/// What was shown when a round ended.
 pub struct Reveal {
     pub label: String,
     pub got: Vec<(u32, u32)>,
@@ -134,21 +118,17 @@ pub struct Reveal {
 #[derive(Default)]
 pub struct Guessr {
     list_rx: Option<Receiver<Vec<(u64, u64, PathBuf)>>>,
-    /// Our maps by hash, once listed (and sent to the room).
     paths: Option<HashMap<u64, PathBuf>>,
     pub round: Option<Round>,
     pub reveal: Option<Reveal>,
     /// Guesses left this round, and what we last guessed.
     pub tries: u8,
     pub last_guess: Option<String>,
-    /// How many rounds the host will start the next game with.
     pub rounds: u32,
-    /// The host is typing the rounds: the next digit goes on the end of the number.
     pub rounds_typed: bool,
 }
 
 impl Guessr {
-    /// Starts listing our maps, to send to the room.
     pub fn new(library: &[Entry]) -> Guessr {
         Guessr {
             list_rx: Some(list_library(library)),
@@ -161,7 +141,6 @@ impl Guessr {
         self.paths.is_none()
     }
 
-    /// A round is on and we can still guess in it.
     pub fn can_guess(&self, s: &Session) -> bool {
         self.round.is_some()
             && self.reveal.is_none()
@@ -169,7 +148,6 @@ impl Guessr {
                 .is_some_and(|p| p.status == net::Status::Playing && !p.guessed && p.tries > 0)
     }
 
-    /// Sends our map list once it's ready, and keeps the round's pattern moving.
     pub fn tick(&mut self, s: &Session, now: Instant) {
         if let Some(list) = self.list_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.list_rx = None;
@@ -186,7 +164,6 @@ impl Guessr {
                 });
             }
             self.paths = Some(list.into_iter().map(|(h, _, path)| (h, path)).collect());
-            // A round that started while we were still listing.
             if let Some(r) = &mut self.round
                 && r.load.is_none()
                 && r.map.is_none()
@@ -202,7 +179,6 @@ impl Guessr {
         if let Some(result) = r.load.as_ref().and_then(|rx| rx.try_recv().ok()) {
             r.load = None;
             if let Ok(map) = result {
-                // From `from` of the way between the first note and the last.
                 let first = map.notes.first().map(|n| n.time).unwrap_or(0.0);
                 let last = map.notes.iter().map(|n| n.end_time).fold(first, f64::max);
                 r.start = first + (last - first) * r.from;
@@ -236,7 +212,6 @@ impl Guessr {
         self.last_guess = None;
     }
 
-    /// The round is over: it was map `hash`.
     pub fn reveal(&mut self, library: &[Entry], hash: u64, got: Vec<(u32, u32)>, last: bool) {
         let path = self.paths.as_ref().and_then(|p| p.get(&hash));
         let label = path
@@ -246,13 +221,11 @@ impl Guessr {
         self.reveal = Some(Reveal { label, got, last });
     }
 
-    /// Back in the lobby after a game.
     pub fn game_over(&mut self) {
         self.round = None;
         self.reveal = None;
     }
 
-    /// Our list sent, and (with `map`) a round showing it.
     #[cfg(test)]
     pub fn test_round(&mut self, map: Option<Beatmap>) {
         self.list_rx = None;
@@ -275,7 +248,6 @@ fn load(path: PathBuf) -> Receiver<Result<Beatmap, String>> {
     rx
 }
 
-/// The lane of `game`, fitted into the box at (x, y, w, h).
 pub fn draw_pattern(c: &mut Canvas, game: &mut Play, [x, y, w, h]: [f32; 4], scroll_speed: f64) {
     let (band_top, band_h) = crate::game::lane_band();
     let k = (w / 640.0).min(h / band_h);
@@ -293,7 +265,6 @@ fn clock(r: &Round, now: Instant) -> String {
     format!("{}:{:02}", left / 60, left % 60)
 }
 
-/// A player's state in the list: guessing, got it, out of guesses...
 fn player_state(p: &PlayerInfo, in_game: bool) -> (String, u32) {
     if p.spectator {
         return ("spectator".into(), 0x4fb4ff);
@@ -311,7 +282,6 @@ fn player_state(p: &PlayerInfo, in_game: bool) -> (String, u32) {
     }
 }
 
-/// The mapguessr lobby: the round's pattern, the clock, the answer, everyone's points.
 pub fn draw_lobby(c: &mut Canvas, s: &Session, g: &mut Guessr, scroll_speed: f64, now: Instant) {
     let w = c.width;
     let right = format!("{}   ping {:.0} ms", s.label, s.client.rtt_ms);
@@ -319,7 +289,6 @@ pub fn draw_lobby(c: &mut Canvas, s: &Session, g: &mut Guessr, scroll_speed: f64
     let col = (w - 48.0).min(640.0);
     let x0 = (w - col) / 2.0;
 
-    // The headline: the round and its clock, the answer, or what the game is.
     c.text(x0, 60.0, 8.0, rgba(accent(), 1.0), "MAPGUESSR");
     let (line, colour) = match (&g.round, &g.reveal) {
         (Some(r), None) => (
@@ -345,7 +314,6 @@ pub fn draw_lobby(c: &mut Canvas, s: &Session, g: &mut Guessr, scroll_speed: f64
         &Canvas::fit(11.0, col, &line),
     );
 
-    // The pattern.
     let (_, band_h) = crate::game::lane_band();
     let bh = (band_h * col / 640.0).min(130.0);
     let rect = [x0, 94.0, col, bh];
@@ -387,7 +355,6 @@ pub fn draw_lobby(c: &mut Canvas, s: &Session, g: &mut Guessr, scroll_speed: f64
         }
     }
 
-    // Everyone, by points.
     let in_game = g.round.is_some();
     let mut players: Vec<&PlayerInfo> = s.players.iter().collect();
     players.sort_by(|a, b| b.points.cmp(&a.points).then_with(|| a.name.cmp(&b.name)));
@@ -445,7 +412,6 @@ pub fn draw_lobby(c: &mut Canvas, s: &Session, g: &mut Guessr, scroll_speed: f64
         );
     }
 
-    // The latest chat (mapguessr's notices too), where there's room.
     let chat_top = top + 14.0 + players.len().min(rows) as f32 * 24.0 + 6.0;
     let lines = ((424.0 - chat_top) / 11.0).max(0.0) as usize;
     if lines >= 2 && !s.chat.is_empty() {
@@ -470,7 +436,6 @@ pub fn draw_lobby(c: &mut Canvas, s: &Session, g: &mut Guessr, scroll_speed: f64
         }
     }
 
-    // What you can do.
     let leave = if s.owns_room() {
         "Close room  (Esc)"
     } else {
@@ -517,7 +482,6 @@ pub fn draw_lobby(c: &mut Canvas, s: &Session, g: &mut Guessr, scroll_speed: f64
         buttons.push((leave, Hit::Key(KeyCode::Escape), false));
         c.button_row(442.0, &buttons);
     } else {
-        // The last game's winner, while the points still show.
         if let Some(best) = s.players.iter().map(|p| p.points).max().filter(|&n| n > 0) {
             let winners: Vec<&str> = s
                 .players
@@ -569,10 +533,8 @@ pub fn draw_lobby(c: &mut Canvas, s: &Session, g: &mut Guessr, scroll_speed: f64
     }
 }
 
-/// The strip over song select while picking a guess: the pattern to match, and the clock.
 pub fn draw_picking(c: &mut Canvas, g: &mut Guessr, scroll_speed: f64, now: Instant) {
     let w = c.width;
-    // At the bottom of the space it's drawn in (song select's own may be taller than 480).
     let (x, h) = (24.0, 92.0);
     let y = c.height - 8.0 - h;
     let bw = w - 48.0;
@@ -662,7 +624,6 @@ mod tests {
             song_key("Camellia", "Ghost"),
             song_key("Camellia", "Ghost (Extended)")
         );
-        // The artist and title don't run into each other.
         assert_ne!(song_key("ab", "c"), song_key("a", "bc"));
     }
 
@@ -672,7 +633,6 @@ mod tests {
         g.test_round(Some(beatmap::calibration_map(100.0, 0, 2000)));
         let r = g.round.as_mut().unwrap();
         let t0 = Instant::now();
-        // Frames 0.3 s apart (a notes' miss window is far shorter), then a 5 s gap.
         for k in 1..=20 {
             r.advance(t0 + Duration::from_millis(300 * k));
         }

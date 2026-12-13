@@ -1,12 +1,3 @@
-//! Profile pictures from the website (`/a/<name>`), shrunk to a square cell of the renderer's
-//! avatar texture. A picture is looked up on a background thread the first time it's drawn
-//! (`Canvas::avatar` asks); until then, and for players without one, their initial shows.
-//!
-//! Cells are kept on disk (`DIR` in the cache folder), so a picture seen before shows at once,
-//! after a restart, after it lost its slot in the texture, and offline. The website is asked
-//! again only once the copy is older than `REFRESH`, with the old picture up meanwhile. An empty
-//! file there: they had none.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,29 +11,19 @@ const SLOTS: usize = (GRID * GRID) as usize;
 const CELL_BYTES: usize = (CELL * CELL * 4) as usize;
 /// The folder in the cache the cells are kept in (named for `CELL`: another size starts afresh).
 pub const DIR: &str = "avatars-64";
-/// Fetches at once.
 const IN_FLIGHT: usize = 4;
-/// A picture is asked for again this long after it was last had from the website (it may have
-/// changed).
 const REFRESH: Duration = Duration::from_secs(60 * 60);
-/// A player without one is asked about again after this; a failed fetch after less.
 const RETRY_MISSING: Duration = Duration::from_secs(10 * 60);
 const RETRY_FAILED: Duration = Duration::from_secs(60);
-/// The largest picture read (the server takes up to 2 MB).
 const MAX_BYTES: u64 = 3 << 20;
-/// Cells on disk not had from the website for this long are deleted.
 const PRUNE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 enum Entry {
-    /// Being looked up for the first time (or again, after it was missing).
     Fetching,
-    /// In its slot (`slots`), as the website had it at `at`.
     Shown { at: Instant },
-    /// None on the server, or it couldn't be had: asked again after `retry`.
     Missing { at: Instant, retry: Duration },
 }
 
-/// What a lookup found.
 enum Found {
     Picture(Vec<u8>),
     None,
@@ -52,26 +33,19 @@ enum Found {
 struct Fetched {
     name: String,
     found: Found,
-    /// How long ago the website had it (a copy from disk), so it's asked about again in time.
     age: Duration,
-    /// The lookup is over: a stale copy from disk comes first, the website's answer after.
     last: bool,
 }
 
 pub struct Avatars {
-    /// Where the pictures are (`online::WEBSITE`); None: nowhere (another server, tests).
     base: Option<String>,
-    /// Where cells are kept between runs (`DIR`); None: nowhere.
     dir: Option<PathBuf>,
     entries: HashMap<String, Entry>,
-    /// What the renderer has, by name: their slots (handed to the canvas each frame).
     slots: Arc<HashMap<String, u32>>,
-    /// Each slot's name and when it was last drawn.
     owners: Vec<Option<(String, Instant)>>,
     fetching: usize,
     tx: Sender<Fetched>,
     rx: Receiver<Fetched>,
-    /// Pictures for the renderer: slot, `CELL` square premultiplied RGBA.
     uploads: Vec<(u32, Vec<u8>)>,
 }
 
@@ -94,12 +68,10 @@ impl Avatars {
         }
     }
 
-    /// The pictures the renderer has, for the canvas.
     pub fn slots(&self) -> Arc<HashMap<String, u32>> {
         self.slots.clone()
     }
 
-    /// Pictures to put in the renderer's texture.
     pub fn take_uploads(&mut self) -> Vec<(u32, Vec<u8>)> {
         std::mem::take(&mut self.uploads)
     }
@@ -140,7 +112,6 @@ impl Avatars {
             if !due || !valid_name(name) {
                 continue;
             }
-            // A picture being looked at again stays up meanwhile.
             if !matches!(self.entries.get(name), Some(Entry::Shown { .. })) {
                 self.entries.insert(name.clone(), Entry::Fetching);
             } else if let Some(Entry::Shown { at, .. }) = self.entries.get_mut(name) {
@@ -154,12 +125,10 @@ impl Avatars {
         }
     }
 
-    /// `name`'s picture goes up (drawn `now`, had from the website `at`).
     fn store(&mut self, name: String, rgba: Vec<u8>, now: Instant, at: Instant) {
         let slot = match self.slots.get(&name) {
             Some(&slot) => slot,
             None => {
-                // A free slot, else the one drawn longest ago.
                 let slot = self
                     .owners
                     .iter()
@@ -173,7 +142,6 @@ impl Avatars {
                     }) as u32;
                 if let Some((old, _)) = self.owners[slot as usize].take() {
                     Arc::make_mut(&mut self.slots).remove(&old);
-                    // Looked up again (on disk) when next drawn.
                     self.entries.remove(&old);
                 }
                 slot
@@ -186,14 +154,12 @@ impl Avatars {
     }
 
     fn forget(&mut self, name: String, now: Instant, retry: Duration) {
-        // A picture that was there and is gone (taken off) leaves its slot.
         if let Some(slot) = Arc::make_mut(&mut self.slots).remove(&name) {
             self.owners[slot as usize] = None;
         }
         let _ = self.entries.insert(name, Entry::Missing { at: now, retry });
     }
 
-    /// The website couldn't be asked: a picture that's up stays, and is asked about again soon.
     fn failed(&mut self, name: String, now: Instant) {
         match self.entries.get_mut(&name) {
             Some(Entry::Shown { at }) => {
@@ -209,7 +175,6 @@ impl Avatars {
     }
 }
 
-/// Names as accounts have them (so nothing odd goes into a URL or a file name).
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 32
@@ -218,8 +183,6 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// Looks `name` up: the copy on disk at `path` while it's fresh, else the website (`fetch`),
-/// keeping what it says. A stale copy is sent first, so it's up while the website is asked.
 fn lookup(
     name: String,
     path: Option<&Path>,
@@ -267,8 +230,6 @@ fn lookup(
     send(found, Duration::ZERO, true);
 }
 
-/// The copy at `path` (a cell, or None: they had none) and how long ago the website had it.
-/// A time in the future (a clock set back) counts as long ago.
 fn read_cached(path: &Path) -> Option<(Option<Vec<u8>>, Duration)> {
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
     let age = SystemTime::now()
@@ -282,7 +243,6 @@ fn read_cached(path: &Path) -> Option<(Option<Vec<u8>>, Duration)> {
     }
 }
 
-/// Keeps `px` (empty: none) at `path`, whole or not at all.
 fn write_cached(path: &Path, px: &[u8]) {
     let tmp = path.with_extension("tmp");
     let ok = path
@@ -295,8 +255,6 @@ fn write_cached(path: &Path, px: &[u8]) {
     }
 }
 
-/// Deletes the cells in `dir` the website hasn't been asked about for `PRUNE` (players not seen
-/// in a long while), and anything half written.
 fn prune(dir: &Path, now: SystemTime) {
     let Ok(files) = std::fs::read_dir(dir) else {
         return;
@@ -313,7 +271,6 @@ fn prune(dir: &Path, now: SystemTime) {
     }
 }
 
-/// The picture at `url` as a cell (None: the player has none).
 fn fetch(url: &str) -> Result<Option<Vec<u8>>, String> {
     crate::offline::url(url)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -375,7 +332,6 @@ mod tests {
         dir
     }
 
-    /// What a lookup sends, in order.
     fn looked_up(
         path: &Path,
         fetch: impl FnOnce() -> Result<Option<Vec<u8>>, String>,
@@ -403,21 +359,18 @@ mod tests {
     fn slots_go_to_the_pictures_drawn_last() {
         let mut a = Avatars::new(None, None);
         let blank = vec![0u8; CELL_BYTES];
-        // In the past, so that being drawn now is the latest.
         let t0 = Instant::now() - Duration::from_secs(1);
         for i in 0..SLOTS {
             let at = t0 + Duration::from_millis(i as u64);
             a.store(format!("p{i}"), blank.clone(), at, at);
         }
         assert!(a.owners.iter().all(Option::is_some));
-        // p0 is drawn again, so p1 is the one drawn longest ago.
         a.update(&["p0".to_string()]);
         let now = Instant::now();
         a.store("new".into(), blank.clone(), now, now);
         assert_eq!(a.slot_of("new"), Some(1));
         assert!(!a.slots().contains_key("p1") && a.slots().contains_key("p0"));
         assert_eq!(a.take_uploads().len(), SLOTS + 1);
-        // Taken off the website: its slot is free again.
         a.forget("new".into(), Instant::now(), RETRY_MISSING);
         assert!(a.owners[1].is_none() && !a.slots().contains_key("new"));
     }
@@ -433,18 +386,15 @@ mod tests {
         let dir = temp_dir("disk");
         let path = dir.join("p");
         let px = vec![7u8; CELL_BYTES];
-        // Nothing on disk: the website, and it's kept.
         let got = looked_up(&path, || Ok(Some(px.clone())));
         assert!(
             matches!(&got[..], [Fetched { found: Found::Picture(p), last: true, .. }] if *p == px)
         );
         assert_eq!(std::fs::read(&path).unwrap(), px);
-        // Fresh on disk: the website isn't asked.
         let got = looked_up(&path, || panic!("asked the website"));
         assert!(
             matches!(&got[..], [Fetched { found: Found::Picture(p), last: true, .. }] if *p == px)
         );
-        // Stale: the copy goes up, then the website's answer, which is kept.
         set_age(&path, REFRESH + Duration::from_secs(5));
         let newer = vec![9u8; CELL_BYTES];
         let got = looked_up(&path, || Ok(Some(newer.clone())));
@@ -456,7 +406,6 @@ mod tests {
             ] if *old == px && *new == newer
         ));
         assert_eq!(std::fs::read(&path).unwrap(), newer);
-        // Taken off the website: an empty file, which counts as none while fresh.
         set_age(&path, REFRESH + Duration::from_secs(5));
         looked_up(&path, || Ok(None));
         assert_eq!(std::fs::read(&path).unwrap(), Vec::<u8>::new());
@@ -469,7 +418,6 @@ mod tests {
                 ..
             }]
         ));
-        // Something else in the file: as if there were nothing.
         std::fs::write(&path, b"junk").unwrap();
         let got = looked_up(&path, || Err("offline".into()));
         assert!(matches!(
@@ -501,7 +449,6 @@ mod tests {
         a.update(&[]);
         assert_eq!(a.fetching, 0);
         assert!(a.slot_of("p").is_some());
-        // And it's asked about again soon, not after a whole `REFRESH`.
         let Some(Entry::Shown { at }) = a.entries.get("p") else {
             panic!("not shown");
         };

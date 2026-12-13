@@ -1,13 +1,6 @@
-//! The system clipboard: Ctrl+V pastes into whatever text is being typed, Ctrl+C copies, and
-//! F12 can put a screenshot on it.
-//! arboard does it natively (Windows, macOS, X11 and Wayland); on Linux the usual command line
-//! tools stand in when it can't (a Wayland compositor without the data-control protocol).
-
 #[cfg(not(target_os = "android"))]
 use std::sync::Mutex;
 
-/// One clipboard for the whole game: on X11 and Wayland what's copied is served by its owner,
-/// so it has to outlive the copy.
 #[cfg(not(target_os = "android"))]
 static BOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
 
@@ -28,13 +21,11 @@ thread_local! {
     static FAKE: std::cell::RefCell<Option<Option<String>>> = const { std::cell::RefCell::new(Some(None)) };
 }
 
-/// Tests: empties this thread's clipboard.
 #[cfg(test)]
 pub fn fake_for_this_thread() {
     FAKE.with(|f| *f.borrow_mut() = Some(None));
 }
 
-/// The clipboard's text, if it has any.
 pub fn get() -> Option<String> {
     #[cfg(test)]
     if let Some(text) = FAKE.with(|f| f.borrow().clone()) {
@@ -115,8 +106,6 @@ pub fn set_image(w: u32, h: u32, rgb: &[u8]) -> bool {
     .is_some()
 }
 
-/// The first of the clipboard tools that works (Linux only): reading its output, or writing
-/// `input` to it.
 #[allow(unused_variables)]
 fn tool(tries: &[(&str, &[&str])], input: Option<&[u8]>) -> Option<String> {
     if !crate::offline::may_spawn() {
@@ -149,7 +138,6 @@ fn tool(tries: &[(&str, &[&str])], input: Option<&[u8]>) -> Option<String> {
     None
 }
 
-/// Text pasted into a one-line field: its first line, without control characters.
 pub fn one_line(text: &str) -> String {
     text.lines()
         .find(|l| !l.trim().is_empty())

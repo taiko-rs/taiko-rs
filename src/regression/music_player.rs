@@ -1,11 +1,7 @@
-//! The music player: its own speed, moved with `[` `]` as in song select and kept apart from the
-//! game's, its keep-pitch switch and Daycore, and its music staying as loud with another window
-//! in front.
 use super::harness::{self, *};
 use super::maps;
 use crate::*;
 
-/// A client on the main menu with the player open, on one song.
 fn in_the_player(tag: &str, now: &mut Instant) -> State {
     let songs = Songs::new(tag, &[maps::basics()]);
     let mut s = state_with(harness::config(), songs.entries());
@@ -32,7 +28,6 @@ fn bracket(s: &mut State, right: bool, shift: bool, at: Instant) {
     s.modifiers_shift = false;
 }
 
-/// Clicks the middle of the area that takes `hit`, as last drawn.
 fn click(s: &mut State, now: &mut Instant, hit: hit::Hit) {
     *now += Duration::from_millis(16);
     frame(s, *now);

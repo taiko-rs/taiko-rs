@@ -1,15 +1,9 @@
-//! Local scores and replays: every finished play is saved as a replay (the judged inputs) and
-//! indexed, so song select can show a leaderboard per map and play any of them back. What a
-//! replay and an index line hold is taiko-logic's (`taiko_logic::scores`); here they are read
-//! from and written to the data folder.
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use taiko_logic::scores::{self as logic, rename_rows};
 pub use taiko_logic::scores::{DEVICE_KEYBOARD, DEVICE_TOUCH, Replay, ScoreRow, new_version, top};
 
-/// The replays' folder in the data folder, and the score index in it.
 pub const REPLAYS: &str = "replays";
 pub const INDEX: &str = "scores.tsv";
 
@@ -66,7 +60,6 @@ pub(crate) fn recover_index(store: &crate::store::Store, data: &Path) -> Result<
     Ok(())
 }
 
-/// Saves a replay and adds it to the index, with its pp.
 pub fn save(replay: &Replay, pp: Option<f64>) -> Result<ScoreRow, String> {
     let dir = dir().ok_or("no data folder")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -80,7 +73,6 @@ pub fn save(replay: &Replay, pp: Option<f64>) -> Result<ScoreRow, String> {
         .map_err(|e| e.to_string())?;
     f.write_all(row.line().as_bytes())
         .map_err(|e| e.to_string())?;
-    // And in the database (the index file is still written, for an older build).
     crate::store::with(|s| s.add_score(&row));
     Ok(row)
 }
@@ -88,8 +80,6 @@ pub fn save(replay: &Replay, pp: Option<f64>) -> Result<ScoreRow, String> {
 /// Failed plays' replays the player chose to keep, in the replays' folder: never indexed.
 pub const FAILED: &str = "failed";
 
-/// Writes a failed play's replay over the last one's (in the cache), to watch or export from its
-/// results; `keep_failed` saves it for good.
 pub fn save_last_failed(replay: &Replay) -> Result<PathBuf, String> {
     let dir = crate::config::cache_dir().ok_or("no data folder")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -136,8 +126,6 @@ fn write_replay(dir: &Path, replay: &Replay, bytes: &[u8]) -> Result<PathBuf, St
     unreachable!()
 }
 
-/// Works out the pp of saved scores from before pp (on a background thread): (replay file, pp)
-/// for each whose map is still there.
 pub fn backfill_pp(files: Vec<PathBuf>) -> std::sync::mpsc::Receiver<Vec<(PathBuf, f64)>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -145,7 +133,6 @@ pub fn backfill_pp(files: Vec<PathBuf>) -> std::sync::mpsc::Receiver<Vec<(PathBu
             .into_iter()
             .filter_map(|file| {
                 let r = load_replay(&file).ok()?;
-                // A map moved into taiko.rs's own folder since is found there.
                 let map = crate::custom::migrate::found_moved(
                     Path::new(&r.map_path),
                     &crate::config::custom_dir(),
@@ -160,7 +147,6 @@ pub fn backfill_pp(files: Vec<PathBuf>) -> std::sync::mpsc::Receiver<Vec<(PathBu
     rx
 }
 
-/// Writes the whole index again (after the pp of old scores were worked out).
 pub fn rewrite_index(rows: &[ScoreRow]) -> Result<(), String> {
     let index = index_path().ok_or("no data folder")?;
     let text: String = rows.iter().map(ScoreRow::line).collect();
@@ -171,8 +157,6 @@ pub fn rewrite_index(rows: &[ScoreRow]) -> Result<(), String> {
     Ok(())
 }
 
-/// Moves the local plays saved as `from` to the name `to`: the index right away, their replays
-/// in the background. Returns how many plays moved.
 pub fn rename_player(rows: &mut [ScoreRow], from: &str, to: &str) -> Result<usize, String> {
     let files = rename_rows(rows, from, to);
     if files.is_empty() {
@@ -207,7 +191,6 @@ pub fn load_replay(path: &Path) -> Result<Replay, String> {
     Replay::from_json(&bytes)
 }
 
-/// A replay game with no audio, at its start.
 pub fn replay_game(
     map: &crate::beatmap::Beatmap,
     track: &std::sync::Arc<crate::audio::Track>,
@@ -216,9 +199,6 @@ pub fn replay_game(
     logic::replay_game(map, track.clone(), r, &crate::game::settings())
 }
 
-/// Plays a replay through its map, silently, for everything the results screen shows that the
-/// replay doesn't keep (hit errors, drumrolls, big notes) and the hit windows. None if the map
-/// can't be read.
 pub fn simulate(map_path: &Path, r: &Replay) -> Option<(crate::game::Stats, crate::game::Windows)> {
     let map = crate::beatmap::load(map_path).ok()?;
     Some(logic::simulate(&map, r, &crate::game::settings()))
@@ -233,7 +213,6 @@ pub fn online_replay_path(id: u64) -> Option<PathBuf> {
     Some(dir.join(format!("{id}.json")))
 }
 
-/// Saves a replay fetched from the server where `online_replay_path` says.
 pub fn save_online(id: u64, replay: &Replay) -> Result<PathBuf, String> {
     let path = online_replay_path(id).ok_or("no data folder")?;
     if let Some(parent) = path.parent() {
@@ -243,13 +222,10 @@ pub fn save_online(id: u64, replay: &Replay) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// The letter of a saved play (the index has no counts: only an all-GREAT play is at 100%).
 fn row_grade(row: &ScoreRow) -> &'static str {
     crate::online::grade(1, u32::from(row.accuracy < 1.0), row.miss, row.accuracy)
 }
 
-/// The best letter of the plays on a map, like osu!'s song select shows (`Grades` keeps them
-/// for all maps).
 #[cfg(test)]
 pub fn best_grade(rows: &[ScoreRow], map_hash: u64) -> Option<&'static str> {
     let rank = |g: &str| ["D", "C", "B", "A", "S", "SS"].iter().position(|l| *l == g);
@@ -259,18 +235,13 @@ pub fn best_grade(rows: &[ScoreRow], map_hash: u64) -> Option<&'static str> {
         .max_by_key(|g| rank(g))
 }
 
-/// Each map's best letter (`best_grade`), worked out once for all the plays: song select shows
-/// one on every row, and looking each up along all the plays was a scan of them a row a frame.
-/// Worked out again when the plays change (`refresh`).
 #[derive(Default)]
 pub struct Grades {
-    /// What the plays it was worked out from come to (`fingerprint`).
     seen: Option<u64>,
     best: std::collections::HashMap<u64, &'static str>,
 }
 
 impl Grades {
-    /// Follows `rows`: works the letters out again if they changed since.
     pub fn refresh(&mut self, rows: &[ScoreRow]) {
         let now = fingerprint(rows);
         if self.seen == Some(now) {
@@ -288,14 +259,11 @@ impl Grades {
         }
     }
 
-    /// The best letter on the map `map_hash`, as `best_grade` has it.
     pub fn get(&self, map_hash: u64) -> Option<&'static str> {
         self.best.get(&map_hash).copied()
     }
 }
 
-/// What the plays come to, in what decides their letters: changes when one is added, taken
-/// away or changed (a cheap mix, not a hash of everything).
 fn fingerprint(rows: &[ScoreRow]) -> u64 {
     let mix = |h: u64, x: u64| (h.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95);
     rows.iter().fold(rows.len() as u64, |h, r| {
@@ -306,7 +274,6 @@ fn fingerprint(rows: &[ScoreRow]) -> u64 {
     })
 }
 
-/// "3d" style age of a Unix time (for "3d ago").
 pub fn age(date: u64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -355,12 +322,10 @@ mod grade_tests {
         for hash in [1, 2, 3, 4] {
             assert_eq!(grades.get(hash), best_grade(&rows, hash), "map {hash}");
         }
-        // A better play comes in: its letter shows.
         rows.push(row(2, 1.0, 0));
         grades.refresh(&rows);
         assert_eq!(grades.get(2), best_grade(&rows, 2));
         assert_eq!(grades.get(2), Some("SS"));
-        // A play deleted: it goes with it.
         rows.retain(|r| r.map_hash != 3);
         grades.refresh(&rows);
         assert_eq!(grades.get(3), None);

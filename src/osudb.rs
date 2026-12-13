@@ -1,14 +1,8 @@
-//! Reads osu! stable's `osu!.db` (for each map: its MD5, folder, file and when it was last
-//! played) and `collection.db` (named lists of map MD5s), next to the Songs folder.
-
 use std::collections::HashMap;
 use std::path::Path;
 
-/// Formats of the star rating pairs changed from Int-Double to Int-Float in this version.
 const FLOAT_STARS_VERSION: i32 = 20250107;
-/// Entries stopped starting with their size in bytes in this version.
 const NO_ENTRY_SIZE_VERSION: i32 = 20191106;
-/// Difficulty values became floats and star ratings were added in this version.
 const FLOAT_DIFF_VERSION: i32 = 20140609;
 
 pub struct DbMap {
@@ -61,7 +55,6 @@ impl<'a> Reader<'a> {
     fn skip(&mut self, n: usize) -> Option<()> {
         self.take(n).map(|_| ())
     }
-    /// 0x00 = empty, 0x0b = ULEB128 length + UTF-8.
     fn string(&mut self) -> Option<String> {
         match self.u8()? {
             0x00 => Some(String::new()),
@@ -88,7 +81,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// .NET DateTime ticks (100 ns since year 1) to Unix seconds.
 fn ticks_to_unix(ticks: i64) -> u64 {
     const EPOCH_TICKS: i64 = 621_355_968_000_000_000;
     if ticks <= EPOCH_TICKS {
@@ -101,10 +93,10 @@ fn ticks_to_unix(ticks: i64) -> u64 {
 fn parse_osu_db(b: &[u8]) -> Option<HashMap<String, DbMap>> {
     let mut r = Reader { b, at: 0 };
     let version = r.i32()?;
-    r.i32()?; // folder count
-    r.u8()?; // account unlocked
-    r.i64()?; // unlock date
-    r.string()?; // player name
+    r.i32()?;
+    r.u8()?;
+    r.i64()?;
+    r.string()?;
     let count = r.i32()?.max(0) as usize;
     let mut out = HashMap::new();
     for _ in 0..count {
@@ -112,21 +104,21 @@ fn parse_osu_db(b: &[u8]) -> Option<HashMap<String, DbMap>> {
             r.i32()?;
         }
         for _ in 0..5 {
-            r.string()?; // artist, artist unicode, title, title unicode, creator
+            r.string()?;
         }
-        let diff = r.string()?; // difficulty
-        r.string()?; // audio file
+        let diff = r.string()?;
+        r.string()?;
         let md5 = r.string()?;
         let file = r.string()?;
         let status = r.u8()?;
-        r.skip(6)?; // circles, sliders, spinners
-        r.i64()?; // last modified
+        r.skip(6)?;
+        r.i64()?;
         if version < FLOAT_DIFF_VERSION {
-            r.skip(4)?; // AR CS HP OD as bytes
+            r.skip(4)?;
         } else {
-            r.skip(16)?; // as floats
+            r.skip(16)?;
         }
-        r.skip(8)?; // slider velocity
+        r.skip(8)?;
         if version >= FLOAT_DIFF_VERSION {
             let pair = if version >= FLOAT_STARS_VERSION {
                 1 + 4 + 1 + 4
@@ -138,32 +130,32 @@ fn parse_osu_db(b: &[u8]) -> Option<HashMap<String, DbMap>> {
                 r.skip(n.checked_mul(pair)?)?;
             }
         }
-        r.skip(12)?; // drain time, total time, preview time
+        r.skip(12)?;
         let points = r.i32()?.max(0) as usize;
         r.skip(points.checked_mul(17)?)?;
         let id = |v: i32| u32::try_from(v).ok().filter(|&v| v > 0);
         let beatmap_id = id(r.i32()?);
         let set_id = id(r.i32()?);
-        r.i32()?; // thread id
-        r.skip(4)?; // grades
-        r.skip(2)?; // local offset
-        r.skip(4)?; // stack leniency
-        r.u8()?; // mode
-        r.string()?; // source
-        r.string()?; // tags
-        r.i16()?; // online offset
-        r.string()?; // font
-        r.u8()?; // unplayed
+        r.i32()?;
+        r.skip(4)?;
+        r.skip(2)?;
+        r.skip(4)?;
+        r.u8()?;
+        r.string()?;
+        r.string()?;
+        r.i16()?;
+        r.string()?;
+        r.u8()?;
         let last_played = r.i64()?;
-        r.u8()?; // osz2
+        r.u8()?;
         let folder = r.string()?;
-        r.i64()?; // last checked
-        r.skip(5)?; // ignore sounds / skin, disable storyboard / video, visual override
+        r.i64()?;
+        r.skip(5)?;
         if version < FLOAT_DIFF_VERSION {
             r.skip(2)?;
         }
-        r.i32()?; // last modification (?)
-        r.u8()?; // mania scroll speed
+        r.i32()?;
+        r.u8()?;
         if !md5.is_empty() {
             out.insert(
                 md5,
@@ -182,12 +174,10 @@ fn parse_osu_db(b: &[u8]) -> Option<HashMap<String, DbMap>> {
     Some(out)
 }
 
-/// `collection.db`'s format version (osu!'s build date, like 20250108).
 pub(crate) fn collections_version(b: &[u8]) -> Option<i32> {
     Reader { b, at: 0 }.i32()
 }
 
-/// `collection.db` as osu! stable writes it: version, count, then each name and its MD5s.
 pub(crate) fn write_collections(version: i32, collections: &[(String, Vec<String>)]) -> Vec<u8> {
     fn string(out: &mut Vec<u8>, s: &str) {
         if s.is_empty() {
@@ -222,7 +212,7 @@ pub(crate) fn write_collections(version: i32, collections: &[(String, Vec<String
 
 pub(crate) fn parse_collections(b: &[u8]) -> Option<Vec<(String, Vec<String>)>> {
     let mut r = Reader { b, at: 0 };
-    r.i32()?; // version
+    r.i32()?;
     let count = r.i32()?.max(0) as usize;
     let mut out = Vec::new();
     for _ in 0..count {
@@ -237,7 +227,6 @@ pub(crate) fn parse_collections(b: &[u8]) -> Option<Vec<(String, Vec<String>)>> 
     Some(out)
 }
 
-/// Reads the databases of the osu! install owning `songs` (its parent folder), if any.
 pub fn load(songs: &Path) -> Option<OsuDb> {
     let dir = songs.parent()?;
     let db = std::fs::read(dir.join("osu!.db")).ok()?;
@@ -300,11 +289,11 @@ mod tests {
     fn reads_a_minimal_osu_db_and_collections() {
         let mut b = Vec::new();
         b.extend_from_slice(&20250108i32.to_le_bytes());
-        b.extend_from_slice(&1i32.to_le_bytes()); // folders
+        b.extend_from_slice(&1i32.to_le_bytes());
         b.push(1);
         b.extend_from_slice(&0i64.to_le_bytes());
         s(&mut b, "me");
-        b.extend_from_slice(&1i32.to_le_bytes()); // one map
+        b.extend_from_slice(&1i32.to_le_bytes());
         for v in [
             "A",
             "A",
@@ -331,18 +320,17 @@ mod tests {
             b.extend_from_slice(&4.5f32.to_le_bytes());
         }
         b.extend_from_slice(&[0; 12]);
-        b.extend_from_slice(&1i32.to_le_bytes()); // one timing point
+        b.extend_from_slice(&1i32.to_le_bytes());
         b.extend_from_slice(&[0; 17]);
-        b.extend_from_slice(&75i32.to_le_bytes()); // beatmap id
-        b.extend_from_slice(&123i32.to_le_bytes()); // set id
+        b.extend_from_slice(&75i32.to_le_bytes());
+        b.extend_from_slice(&123i32.to_le_bytes());
         b.extend_from_slice(&[0; 4 + 4 + 2 + 4]);
-        b.push(1); // taiko
-        b.push(0); // source
-        b.push(0); // tags
+        b.push(1);
+        b.push(0);
+        b.push(0);
         b.extend_from_slice(&0i16.to_le_bytes());
-        b.push(0); // font
-        b.push(0); // unplayed
-        // 2021-01-01 00:00:00 UTC.
+        b.push(0);
+        b.push(0);
         b.extend_from_slice(
             &(621_355_968_000_000_000i64 + 1_609_459_200 * 10_000_000).to_le_bytes(),
         );
@@ -374,7 +362,6 @@ mod tests {
             write_collections(20250108, &parse_collections(&c).unwrap()),
             c
         );
-        // Long names (a two-byte length) and empty ones read back the same.
         let long = vec![("x".repeat(300), vec![String::new(), "abc".into()])];
         assert_eq!(
             parse_collections(&write_collections(1, &long)).unwrap(),

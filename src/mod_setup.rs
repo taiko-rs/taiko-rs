@@ -1,6 +1,3 @@
-//! The setup panels of the mods that have settings (opened from the mod select). The settings
-//! themselves, and what the mods do with them, live in the mods' own modules.
-
 pub mod multiverse;
 pub mod od_override;
 pub mod shapeshift;
@@ -10,8 +7,6 @@ pub mod tact;
 mod tests {
     #[test]
     fn the_mods_own_modules_draw_nothing() {
-        // The settings and what the mods do with them stay free of the drawing layers, so they can
-        // move to taiko-logic; their panels are drawn here.
         let logic = [
             (
                 "multiverse",

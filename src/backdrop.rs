@@ -1,8 +1,3 @@
-//! A picture for a TJA chart that names none (most don't: the games that play them draw a scene
-//! of their own behind every song). Drawn here from the chart's genre colour, or one its title
-//! picks, so a song isn't played over an empty screen: a dark wash with a glow and rings, like
-//! a drum's skin seen from above, placed by the title so songs of a genre differ.
-
 use std::path::PathBuf;
 
 use crate::beatmap::Meta;
@@ -10,10 +5,8 @@ use crate::beatmap::Meta;
 pub const WIDTH: u32 = 960;
 pub const HEIGHT: u32 = 540;
 
-/// Where the rings' centre can be, across the right half.
 const PLACES: u64 = 8;
 
-/// The colour it's drawn in: its first genre's, else one its title picks.
 pub fn colour(meta: &Meta) -> u32 {
     let first = meta.genres.trailing_zeros() as usize;
     match taiko_logic::genres::GENRES.get(first) {
@@ -22,7 +15,6 @@ pub fn colour(meta: &Meta) -> u32 {
     }
 }
 
-/// What it's told apart by, in place of a file's path: two charts with the same picture share it.
 pub fn key(meta: &Meta) -> PathBuf {
     PathBuf::from(format!(
         "<drawn {:06x} {}>",
@@ -61,19 +53,16 @@ pub fn rgba(meta: &Meta) -> Vec<u8> {
     out
 }
 
-/// The picture, ready for the renderer.
 pub fn image(meta: &Meta) -> crate::render::BgImage {
     crate::render::BgImage::from_rgba(WIDTH, HEIGHT, &rgba(meta))
 }
 
-/// The title's hash (FNV-1a): the same chart, the same picture.
 fn seed(meta: &Meta) -> u64 {
     meta.title.bytes().fold(0xcbf29ce484222325, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
     })
 }
 
-/// A bright, not glaring colour of hue `degrees`.
 fn hue(degrees: f32) -> u32 {
     let (s, v) = (0.55, 0.95);
     let c = v * s;
@@ -90,7 +79,6 @@ fn hue(degrees: f32) -> u32 {
     byte(r) << 16 | byte(g) << 8 | byte(b)
 }
 
-/// Noise in 0..1, the same for a pixel every time.
 fn dither(x: u32, y: u32) -> f32 {
     let mut h = x.wrapping_mul(0x9e37_79b1) ^ y.wrapping_mul(0x85eb_ca77);
     h ^= h >> 15;
@@ -139,7 +127,6 @@ mod tests {
             let i = ((y * WIDTH + x) * 4) as usize;
             px[i] as u32 + px[i + 1] as u32 + px[i + 2] as u32
         };
-        // Darkest at the top left, lit around the rings' centre; dark enough to read over.
         assert!(luma(0, 0) < luma(WIDTH * 3 / 4, HEIGHT * 58 / 100));
         assert!(px.chunks(4).all(|p| p[..3].iter().all(|&v| v < 200)));
         assert_ne!(

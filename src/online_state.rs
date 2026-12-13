@@ -294,7 +294,6 @@ impl State {
         }
         match &mut pending.stage {
             SetLinkStage::Local => {
-                // The existing library lookup also resolves website IDs from local manifests.
                 if custom
                     && !self.library.is_empty()
                     && (self.custom_asked.is_none() || self.custom_call.is_busy())
@@ -496,7 +495,6 @@ impl State {
         if let Some(a) = &self.audio {
             a.stop();
         }
-        // On disk before the new game reads it (saves are written in the background).
         self.cfg.save();
         config::flush_saves();
         if r.reason == RestartReason::Renderer {
@@ -609,7 +607,6 @@ impl State {
             self.cfg.discord_app_id.as_str()
         };
         if !self.cfg.discord_presence || app_id.is_empty() {
-            // Dropping the connection clears the status.
             self.discord = None;
             self.presence = None;
             return;
@@ -1099,8 +1096,6 @@ impl State {
         let due = self.custom_asked.is_none_or(|t| {
             self.scene.is_select() && now.saturating_duration_since(t) >= CUSTOM_REFRESH
         });
-        // taiko.rs's own folder is known by its manifests offline too; the rest (copies in osu!'s
-        // Songs folder) only with the website to ask.
         let official = online::is_official(&self.cfg.online_server);
         if due && self.custom_call.is_idle() && !self.library.is_empty() {
             self.custom_asked = Some(now);
@@ -1124,7 +1119,6 @@ impl State {
                 let mut ids: Vec<u32> = known.values().copied().collect();
                 ids.sort_unstable();
                 ids.dedup();
-                // A failed answer keeps them listed as custom, not approved.
                 let Some(sets) = custom::site_sets(&ids) else {
                     return (known, Vec::new(), None);
                 };
@@ -1147,7 +1141,6 @@ impl State {
             None => {}
             Some((folders, approved, outdated)) => {
                 if let Some(outdated) = outdated {
-                    // An update on its way keeps its state.
                     let updates = &mut self.select.custom_updates;
                     for &id in folders.values() {
                         if updates.get(&id) != Some(&ui::SetUpdate::Updating) {
@@ -1254,7 +1247,6 @@ impl State {
         };
         let loved: Option<ui::ServerLoved> = match (result, &ask) {
             (Ok(online::Reply::LovedMaps(maps)), _) => Some(maps.into_iter().collect()),
-            // Just the sets: the whole of each (the server doesn't love single difficulties yet).
             (Ok(online::Reply::LovedSets(sets)), LovedAsk::Maps | LovedAsk::Sets) => {
                 Some(sets.into_iter().map(|s| (s, Vec::new())).collect())
             }
@@ -1275,7 +1267,6 @@ impl State {
                 self.toast(format!("couldn't: {e}"));
                 None
             }
-            // A server from before `LovedMaps`: the sets alone.
             (Err(_), LovedAsk::Maps) => {
                 self.call_loved(LovedAsk::Sets);
                 None
@@ -1366,8 +1357,6 @@ impl State {
                             } else if fresh {
                                 self.mp_status = tr!("logged in as {name}", "{name} でログインしました", "ты вошёл как {name}"; [] [name]);
                             }
-                            // Local plays take the account's name. Plays under a local name (the
-                            // computer's user, at first) move to it; another account's stay theirs.
                             if self.cfg.mp_name != name {
                                 let local = self.cfg.mp_name != self.cfg.online_user;
                                 if local {
@@ -1390,7 +1379,6 @@ impl State {
                             }
                             if fresh {
                                 menu.cursor = 0;
-                                // A new login: reconnect the social side with its token.
                                 self.social = social::Social::default();
                                 if email == Some(false) {
                                     self.toast = Some(Toast::new(tr!("no email on your account: link one in the Online menu to reset a forgotten password", "アカウントにメールがありません: オンラインメニューで登録するとパスワードを再設定できます", "к аккаунту не привязана почта: привяжи её в меню онлайна, чтобы можно было сбросить пароль").into(), Duration::from_secs(8)));
@@ -1400,8 +1388,6 @@ impl State {
                             self.cfg.online_token = token;
                             self.cfg.save();
                             self.mp_menu.refresh(&self.cfg.online_server);
-                            // The server keeps the agreement: agreed on another install counts
-                            // here, and agreed here goes to the server.
                             self.terms_kept = online::keeps_terms(&features).then_some(terms_kept);
                             if self.terms_kept.is_some() && terms_kept > self.cfg.terms_version {
                                 self.cfg.terms_version = terms_kept;
@@ -1534,9 +1520,7 @@ impl State {
         if e.is_tja() {
             return Some(("TJA", ui::TJA_COLOUR));
         }
-        // Never for a map in taiko.rs's own folder: osu! isn't asked about those.
         let edited = self.select.edited.contains(&e.path) && !e.is_own();
-        // As the song list has it (`Select::status_of`): an edited copy is nobody's.
         let custom = e
             .path
             .parent()
@@ -1672,7 +1656,6 @@ impl State {
     }
 
     pub(super) fn start_status_sweep(&mut self) {
-        // A newer sweep (more maps came in) takes over from one still asking.
         static LATEST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         if cfg!(test) {
             return;
@@ -1701,8 +1684,6 @@ impl State {
         let verdict_tx = self.pp_verdict_tx.clone();
         std::thread::spawn(move || {
             let mut failed = 0;
-            // The server looks up what it doesn't know in the background (some 45 maps a second):
-            // ask again, now and then, about what's left.
             for round in 0..STATUS_ROUNDS {
                 if round > 0 {
                     std::thread::sleep(Duration::from_secs(STATUS_ROUND_SECS));
@@ -1739,7 +1720,6 @@ impl State {
                                 }
                             }
                         }
-                        // A server from before verdicts: the statuses alone.
                         Ok(online::Reply::SetStatuses(found)) => {
                             failed = 0;
                             let got: std::collections::HashSet<u32> =
@@ -1760,7 +1740,6 @@ impl State {
                     }
                 }
                 maps = left;
-                // Without a login the server only says what it has: nothing more will come.
                 if maps.is_empty() || failed >= 3 || token.is_empty() {
                     break;
                 }
@@ -1771,7 +1750,6 @@ impl State {
     pub(super) fn poll_set_status(&mut self, now: Instant) {
         let mut ensured = false;
         while let Ok((set, status)) = self.set_status_rx.try_recv() {
-            // The mirrors know graveyard from pending, which osu!.db doesn't: the search uses theirs.
             if let Some(code) = status.as_deref().and_then(search::status_code) {
                 if !ensured {
                     self.ensure_library_indices();
@@ -2066,8 +2044,6 @@ impl State {
                     // + 0.0: servers before the fix sent a new player's pp as -0.0 ("-0 pp").
                     let pp = pp + 0.0;
                     *mine = Some((pp, rank));
-                    // The server settles the play's pp off this answer: ask again shortly, and
-                    // drop a fetch already on its way, which may hold the total before the play.
                     self.me_fetch.cancel();
                     self.me_due = Some(Instant::now() + ME_AFTER_SUBMIT);
                     if let Some(screen) = self.scene.screen_mut::<ResultsScreen>()
@@ -2297,7 +2273,6 @@ impl State {
                 Ok(folder) => {
                     self.add_downloaded(&set, &folder);
                     if old {
-                        // Said after the "downloaded" toast, so it's the one that stays.
                         self.toast(format!(
                             "{} - {}: the mirrors only have an older version for now",
                             set.artist, set.title
@@ -2342,8 +2317,6 @@ impl State {
             let id = *id;
             let state = match rx.try_recv() {
                 Ok(Ok((outdated, edited))) => {
-                    // Like osu!stable: a difficulty whose file osu! doesn't know (edited from a
-                    // ranked one) isn't ranked, whatever its set is.
                     let mut added = false;
                     for p in edited {
                         added |= self.select.edited.insert(p);
@@ -2365,7 +2338,6 @@ impl State {
                 Err(mpsc::TryRecvError::Disconnected) => ui::SetUpdate::Unknown,
             };
             self.set_check = None;
-            // An update started meanwhile keeps its state.
             self.select
                 .updates
                 .entry(id)
@@ -2441,8 +2413,6 @@ impl State {
                     .iter()
                     .map(|(bid, version, md5, _)| (*bid, version.clone(), md5.clone()))
                     .collect();
-                // The first mirror's description of a set can be the old one: before saying
-                // there's a newer version, the newest description the mirrors have decides.
                 if download::outdated(&ids, &online)
                     && let Ok(fresh) = download::freshest_checksums(id)
                 {
@@ -2462,8 +2432,6 @@ impl State {
 
     pub(super) fn update_set(&mut self, entry: usize) {
         let e = &self.library[entry];
-        // A custom set keeps the IDs of the osu! set it was made from: its newer version is the
-        // website's, never osu!'s.
         if let Some((dir, &id)) = e
             .path
             .parent()
@@ -2542,8 +2510,6 @@ impl State {
         self.select
             .custom_updates
             .insert(id, ui::SetUpdate::Updating);
-        // In taiko.rs's own folder the new version takes the old one's place whole; an older copy
-        // in osu!'s Songs folder gets the archive's files over its own.
         let job = if folder.starts_with(&self.custom_dir) {
             download::start_custom(set, self.custom_dir.clone(), Some(folder))
         } else {
@@ -2568,7 +2534,6 @@ impl State {
     ) {
         self.reread_set(folder);
         if old {
-            // Not "updated": song select would say so again on the next launch.
             self.set_update_state(set, ui::SetUpdate::Available);
             self.toast(format!(
                 "{} - {}: the mirrors only have an older version for now, try again later",
@@ -2708,8 +2673,6 @@ impl State {
                 }
                 self.select.refilter(&self.library);
             }
-            // An archive from the website opened from the file manager: its marker says which
-            // custom set it is, so it isn't taken for the osu! set it was made from.
             None => match custom::sidecar_id(folder) {
                 Some(id) => {
                     self.select.custom_folder.insert(folder.to_path_buf(), id);
@@ -2745,7 +2708,6 @@ impl State {
         }
         self.reveal_maps(maps);
         let text = lobby_note.unwrap_or_else(|| match set.artist.is_empty() {
-            // An imported .osz: only its file name is known.
             true if n == 0 && rewritten > 0 => format!("updated {}", set.title),
             true if n == 0 => format!("{} is already in the list", set.title),
             true => format!("imported {} ({n} maps)", set.title),

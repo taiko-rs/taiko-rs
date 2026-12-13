@@ -1,8 +1,3 @@
-//! The client's side of the network: the wire format of every message it sends and reads (kept
-//! golden, so a rename can't silently break talking to the live server or older builds), and
-//! the client against a scripted room that answers like the server does. The server's own logic
-//! is not tested here.
-
 use super::harness::{self, *};
 use super::maps::{self, Player};
 use super::snapshot::assert_snapshot;
@@ -13,9 +8,6 @@ use std::fmt::Write as _;
 use std::io::{BufRead, Write as _};
 use std::sync::Mutex;
 use taiko_proto::mapping;
-
-// ---------------------------------------------------------------------------------------------
-// Wire format.
 
 fn map_info() -> net::MapInfo {
     net::MapInfo {
@@ -339,7 +331,6 @@ fn requests() -> Vec<Request> {
                 play_mark: None,
             }),
         },
-        // A play with its timeline.
         Request::SubmitScore {
             token: "t".into(),
             play: Box::new(submit_with_timeline(2)),
@@ -349,7 +340,6 @@ fn requests() -> Vec<Request> {
             map: 1,
             rate: 1.5,
         },
-        // A play with the mark its start got.
         Request::SubmitScore {
             token: "t".into(),
             play: Box::new(online::ScoreSubmit {
@@ -357,7 +347,6 @@ fn requests() -> Vec<Request> {
                 ..submit_with_timeline(0)
             }),
         },
-        // A TJA play, with its course's chart as the board knows it.
         Request::SubmitScore {
             token: "t".into(),
             play: Box::new(online::ScoreSubmit {
@@ -655,7 +644,6 @@ fn replies() -> Vec<Reply> {
             terms: 1,
             server: None,
         },
-        // A server that moved, telling the game where it is now.
         Reply::Account {
             name: "a".into(),
             token: "t".into(),
@@ -841,7 +829,6 @@ fn mapping_downs() -> Vec<mapping::MapDown> {
     ]
 }
 
-/// Each message as its JSON line, checked to read back into the same line.
 fn wire<T: serde::Serialize + serde::de::DeserializeOwned>(
     out: &mut String,
     title: &str,
@@ -946,7 +933,6 @@ fn messages_from_older_servers_still_read() {
         ServerMsg::LastManPrepare { next_map: None, .. }
     ));
 
-    // A room message from before mapguessr, Defense, passwords and slots.
     let room: ServerMsg = serde_json::from_str(
         r#"{"Room":{"players":[{"id":1,"name":"h","host":true,"ready":false,"has_map":true,"status":"Lobby","live":{"score":0,"combo":0,"accuracy":1.0,"miss":0,"progress":0.0},"result":null}],"map":{"hash":1,"artist":"a","title":"t","version":"v"},"in_match":false}}"#,
     )
@@ -968,28 +954,20 @@ fn messages_from_older_servers_still_read() {
     let map = map.unwrap();
     assert!((map.rate - 1.0).abs() < 1e-9, "no rate means 1x");
     assert!(map.mods.is_empty() && map.defense.is_none());
-    // An old lobby's Defense settings (before tag-ins, the shop and the maze).
     let d: net::Defense = serde_json::from_str(r#"{"lives":3,"bars":4}"#).unwrap();
     assert_eq!((d.tag_ins, d.shop, d.maze), (2, true, true));
-    // A tower bought by an old build (no `until`).
     let act: net::DefenseAct =
         serde_json::from_str(r#"{"Buy":{"item":"Shield","at":1.0}}"#).unwrap();
     assert!(matches!(act, net::DefenseAct::Buy { until, .. } if until == 0.0));
-    // An account reply from a server before features: no mapping sessions, so the game never
-    // sends it anything about them.
     let account: Reply =
         serde_json::from_str(r#"{"Account":{"name":"a","token":"t","nominator":false}}"#).unwrap();
     let Reply::Account { features, .. } = account else {
         panic!("not an account");
     };
     assert!(features.is_empty() && !mapping::supported(&features));
-    // A message this build doesn't know is skipped by the reader, not a disconnect: it just
-    // doesn't parse as a ServerMsg.
     assert!(serde_json::from_str::<ServerMsg>(r#"{"FutureThing":{"x":1}}"#).is_err());
 }
 
-/// A mapping session's connection against a scripted server: the request and its reply, the
-/// stream both ways, and the end of the connection reported.
 #[test]
 fn a_mapping_session_connects_streams_and_reports_the_end() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1016,13 +994,11 @@ fn a_mapping_session_connects_streams_and_reports_the_end() {
         )
         .unwrap();
         online::write_line(&mut out, &mapping::MapDown::State(mapping_state())).unwrap();
-        // A line from a newer server is passed over, not a disconnect.
         out.write_all(b"{\"FutureThing\":1}\n").unwrap();
         online::write_line(&mut out, &mapping::MapDown::Pong).unwrap();
         let up = online::read_line(&mut reader).unwrap();
         let up: mapping::MapUp = serde_json::from_str(&up).unwrap();
         assert_eq!(up, mapping::MapUp::Chat("hi".into()));
-        // The server goes away.
     });
     let link = mapping::Link::start(
         format!("127.0.0.1:{port}"),
@@ -1157,9 +1133,6 @@ fn online_lines_are_framed_as_json_lines() {
 
 #[test]
 fn the_encrypted_connection_does_not_name_the_server() {
-    // The first thing the game sends is the handshake's hello, in the clear. A VPN that reads a
-    // name there sends the connection to that name instead of the address dialed, which was the
-    // old forwarder: the game only saw "the connection dropped". So no name goes out.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let raw = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let client = std::thread::spawn(move || taiko_proto::tls::connect(raw).is_ok());
@@ -1183,11 +1156,6 @@ fn the_encrypted_connection_does_not_name_the_server() {
     assert!(!client.join().unwrap(), "no handshake without a server");
 }
 
-// ---------------------------------------------------------------------------------------------
-// A scripted room.
-
-/// A room server on this machine that records what the client sends and sends what the test
-/// tells it to. It answers pings itself with its clock equal to the client's.
 pub struct FakeRoom {
     pub addr: String,
     got: Arc<Mutex<Vec<ClientMsg>>>,
@@ -1268,7 +1236,6 @@ impl FakeRoom {
         send_to(&self.out, msg);
     }
 
-    /// Everything the client has sent so far (pings left out).
     pub fn received(&self) -> Vec<String> {
         self.got
             .lock()
@@ -1278,12 +1245,10 @@ impl FakeRoom {
             .collect()
     }
 
-    /// The client's clock (ms since it connected) at its last ping: the room's clock too.
     pub fn clock(&self) -> f64 {
         *self.last_ping.lock().unwrap()
     }
 
-    /// Waits until the client has sent something matching `what`.
     pub fn wait_for_msg(&self, what: impl Fn(&ClientMsg) -> bool) -> bool {
         let until = Instant::now() + Duration::from_secs(10);
         while Instant::now() < until {
@@ -1310,7 +1275,6 @@ fn send_to(out: &Mutex<Option<std::net::TcpStream>>, msg: &ServerMsg) {
     }
 }
 
-/// Draws frames (the client reads the room in them) until the room got a message matching `what`.
 fn pump(
     s: &mut State,
     now: &mut Instant,
@@ -1329,7 +1293,6 @@ fn pump(
     false
 }
 
-/// The kind of a client message (its JSON key), for logs that don't depend on timing.
 fn kind(json: &str) -> String {
     let v: serde_json::Value = serde_json::from_str(json).unwrap();
     match v {
@@ -1339,9 +1302,6 @@ fn kind(json: &str) -> String {
     }
 }
 
-/// The kinds in order, repeats of one kind in a row shown once. Live and Inputs are left out:
-/// the client batches them on a real-time timer (every 100 ms), so how many go out during a
-/// test depends on how fast the machine runs it.
 fn kinds(msgs: &[String]) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     for m in msgs {
@@ -1384,7 +1344,6 @@ fn the_client_says_hello_and_keeps_its_clock_with_the_room() {
         seen.iter().all(|m| !matches!(m, ServerMsg::Pong { .. })),
         "pongs stay inside"
     );
-    // The room's clock is the client's (see FakeRoom): its times map to local instants as sent.
     let t = room.clock() + 1000.0;
     let at = client.local_instant(t);
     let now = client.local_instant(room.clock());
@@ -1393,15 +1352,12 @@ fn the_client_says_hello_and_keeps_its_clock_with_the_room() {
         (diff - 1000.0).abs() < 50.0,
         "1 s on the room's clock is 1 s here ({diff} ms)"
     );
-    // A round that started before we connected (rejoining as a ghost) is that far back here
-    // too, not at our connection.
     let started = client.local_instant(room.clock() - 30_000.0);
     let ago = now.duration_since(started).as_secs_f64() * 1000.0;
     assert!(
         (ago - 30_000.0).abs() < 50.0,
         "30 s before the connection is 30 s ago ({ago} ms)"
     );
-    // The room going away is reported as a message, not a hang.
     room.close();
     let until = Instant::now() + Duration::from_secs(5);
     let mut gone = false;
@@ -1415,7 +1371,6 @@ fn the_client_says_hello_and_keeps_its_clock_with_the_room() {
     assert!(gone, "a dropped room reads as Disconnected");
 }
 
-/// A client on song select with `chart` in its library, joined to `room` as player 2.
 fn guest(tag: &str, chart: maps::Chart, room: &FakeRoom) -> (State, Songs, Instant) {
     let songs = Songs::new(tag, &[chart]);
     let mut s = state_with(harness::config(), songs.entries());
@@ -1473,7 +1428,6 @@ fn a_guest_plays_a_whole_match() {
     let (mut s, _songs, mut now) = guest("mp-match", maps::basics(), &room);
     let mut log = String::new();
     let map = lobby_map(&s);
-    // The lobby picks our map: we say we have it.
     room.send(&room_msg(Some(map.clone()), false));
     assert!(
         pump(&mut s, &mut now, &room, |m| matches!(
@@ -1491,7 +1445,6 @@ fn a_guest_plays_a_whole_match() {
         scene_name(&s),
         s.mp.as_ref().unwrap().have_map
     );
-    // The match: load, say so, start when the room says.
     room.send(&ServerMsg::Prepare(map.clone()));
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "MpWait"));
     let _ = writeln!(log, "prepare: {}", scene_name(&s));
@@ -1507,7 +1460,6 @@ fn a_guest_plays_a_whole_match() {
         "the match starts"
     );
     let _ = writeln!(log, "start: {}", scene_name(&s));
-    // Play it with the keyboard.
     let beatmap = harness::game(&s).unwrap().map().clone();
     let presses = maps::presses(&beatmap, Player::Perfect);
     let keys = s.cfg.keys;
@@ -1541,7 +1493,6 @@ fn a_guest_plays_a_whole_match() {
     let Ok(ClientMsg::Finished(f)) = serde_json::from_str(&finished) else {
         panic!("not a Finished message: {finished}");
     };
-    // Rounded: press instants turn into map times with sub-nanosecond noise.
     let _ = writeln!(
         log,
         "finished: score {} acc {} max combo {} great {} ok {} miss {} ur {} quit {}",
@@ -1554,7 +1505,6 @@ fn a_guest_plays_a_whole_match() {
         super::snapshot::num(f.ur, 2),
         f.quit
     );
-    // The room's results.
     room.send(&ServerMsg::Results(vec![
         player(1, "host", true),
         player(2, "me", false),
@@ -1567,9 +1517,6 @@ fn a_guest_plays_a_whole_match() {
     assert_snapshot("network-guest-match", &log);
 }
 
-/// The lobby calls a player back (a sound, and the taskbar while the game is in the background):
-/// a guest once everyone else is ready and waits only for them, the host once every other player
-/// is ready, everyone in a match as it starts. Once each time it changes, and not when turned off.
 #[test]
 fn the_lobby_calls_a_player_back_when_everyone_waits_and_as_the_match_starts() {
     use crate::multiplayer::LobbyCall;
@@ -1592,7 +1539,6 @@ fn the_lobby_calls_a_player_back_when_everyone_waits_and_as_the_match_starts() {
         }
     };
     let call = |s: &State| s.mp.as_ref().and_then(|m| m.called);
-    // Sends `msg`, and a chat line after it to know when it's been taken.
     let mut lines = 0;
     let mut send = |s: &mut State, now: &mut Instant, msg: ServerMsg| {
         room.send(&msg);
@@ -1645,7 +1591,6 @@ fn the_lobby_follows_the_room() {
     let room = FakeRoom::new();
     let (mut s, _songs, mut now) = guest("mp-lobby", maps::basics(), &room);
     let mut log = String::new();
-    // A map we don't have.
     let mut other = lobby_map(&s);
     other.hash ^= 1;
     room.send(&room_msg(Some(other.clone()), false));
@@ -1661,14 +1606,12 @@ fn the_lobby_follows_the_room() {
         "unknown map: have_map {}",
         s.mp.as_ref().unwrap().have_map
     );
-    // Preparing a match on it: we can't load it.
     room.send(&ServerMsg::Prepare(other));
     assert!(pump(&mut s, &mut now, &room, |m| matches!(
         m,
         ClientMsg::Loaded(false)
     )));
     let _ = writeln!(log, "prepare without the map: {}", scene_name(&s));
-    // Chat, filtered.
     room.send(&ServerMsg::Chat {
         from: "host".into(),
         text: "what the fuck".into(),
@@ -1678,13 +1621,11 @@ fn the_lobby_follows_the_room() {
     });
     let mp = s.mp.as_ref().unwrap();
     let _ = writeln!(log, "chat: {:?} unread {}", mp.chat, mp.chat_unread);
-    // Skip votes.
     room.send(&ServerMsg::SkipVotes { votes: 1, of: 2 });
     wait_for(&mut s, &mut now, |s| {
         s.mp.as_ref().is_some_and(|m| m.skip_votes.is_some())
     });
     let _ = writeln!(log, "skip votes: {:?}", s.mp.as_ref().unwrap().skip_votes);
-    // Typing in the lobby chat sends a line.
     press(&mut s, KeyCode::KeyT, now);
     type_text(&mut s, "hi all", now);
     press(&mut s, KeyCode::Enter, now);
@@ -1695,7 +1636,6 @@ fn the_lobby_follows_the_room() {
         |m| matches!(m, ClientMsg::Chat(t) if t == "hi all"),
     );
     let _ = writeln!(log, "typed chat sent: {sent}");
-    // Turned away: back to the multiplayer menu with the reason.
     room.send(&ServerMsg::Rejected("the room is full".into()));
     wait_for(&mut s, &mut now, |s| s.mp.is_none());
     let _ = writeln!(log, "rejected: {} status {:?}", scene_name(&s), s.mp_status);
@@ -1703,8 +1643,6 @@ fn the_lobby_follows_the_room() {
     assert_snapshot("network-lobby", &log);
 }
 
-/// The lobby's chat on screen is read: lines that come while the lobby shows don't light the
-/// friends tab, nor do our own lines; ones that come while away do, until the lobby is back.
 #[test]
 fn lobby_chat_seen_in_the_lobby_or_written_by_us_is_not_unread() {
     let room = FakeRoom::new();
@@ -1726,7 +1664,6 @@ fn lobby_chat_seen_in_the_lobby_or_written_by_us_is_not_unread() {
     frame(&mut s, now);
     assert_eq!(unread(&s), 0, "read in the lobby's chat");
 
-    // Away, picking a map in song select.
     s.picking_lobby_map = true;
     s.show_select();
     say("host", "pick oni");
@@ -1742,8 +1679,6 @@ fn lobby_chat_seen_in_the_lobby_or_written_by_us_is_not_unread() {
     assert_eq!(unread(&s), 0, "read once the lobby is back");
 }
 
-/// Reading `# lobby chat` in the F9 sidebar while away from the lobby (or typing in the lobby
-/// chat box) never flashes an unread badge on the frame a line arrives.
 #[test]
 fn lobby_chat_open_in_sidebar_while_away_does_not_flash_unread() {
     let room = FakeRoom::new();
@@ -1762,7 +1697,6 @@ fn lobby_chat_open_in_sidebar_while_away_does_not_flash_unread() {
         })
     };
 
-    // Send a message through the lobby CHAT panel and receive its echo.
     s.key(KeyCode::KeyT, false, None, now, None);
     for ch in "hello".chars() {
         let t = ch.to_string();
@@ -1773,7 +1707,6 @@ fn lobby_chat_open_in_sidebar_while_away_does_not_flash_unread() {
     assert!(wait_for(&mut s, &mut now, |s| lines(s) == 1));
     assert_eq!(unread(&s), 0, "own line echoed in the lobby isn't unread");
 
-    // Away in song select, reading `# lobby chat` in the F9 sidebar.
     s.picking_lobby_map = true;
     s.show_select();
     s.key(KeyCode::F9, false, None, now, None);
@@ -1783,8 +1716,6 @@ fn lobby_chat_open_in_sidebar_while_away_does_not_flash_unread() {
     assert_eq!(s.social.row(true), crate::social::Row::Lobby);
     assert!(s.social.in_conversation(true));
 
-    // A line from another player arrives while `# lobby chat` is open: unread must stay 0 on
-    // the very frame it arrives (no 1-frame badge flash before the next frame's `poll_social`).
     say("host", "ready?");
     assert!(wait_for(&mut s, &mut now, |s| lines(s) == 2));
     assert_eq!(
@@ -1793,7 +1724,6 @@ fn lobby_chat_open_in_sidebar_while_away_does_not_flash_unread() {
         "already reading # lobby chat in the F9 sidebar"
     );
 
-    // Case-insensitive own-name check while away and sidebar closed.
     s.key(KeyCode::F9, false, None, now, None);
     assert!(!s.social.open);
     say("ME", "omw");
@@ -1801,8 +1731,6 @@ fn lobby_chat_open_in_sidebar_while_away_does_not_flash_unread() {
     assert_eq!(unread(&s), 0, "own line with different casing isn't unread");
 }
 
-/// A chat line longer than the lobby's chat box wraps onto the lines under it: every word of it
-/// is on screen, none of it cut off with "...".
 #[test]
 fn a_long_lobby_chat_line_shows_whole() {
     let room = FakeRoom::new();
@@ -1860,10 +1788,6 @@ fn a_dropped_connection_mid_match_goes_back_to_the_menu() {
     assert!(!s.mp_status.is_empty(), "and says why");
 }
 
-/// A scripted mapping server for one game: answers `JoinMapping` for session 9 with a guest
-/// difficulty for player 2, the set's music, the snapshot and an op after it; then reads the
-/// game's lines until its first edit, and ends the session. Other connections (the account
-/// check, the social connection) are dropped. Hands back the game's lines.
 fn scripted_mapping_server(
     listener: std::net::TcpListener,
     music: Vec<u8>,
@@ -1953,7 +1877,6 @@ fn scripted_mapping_server(
                     },
                 );
             }
-            // The host put a note in our difficulty just after the snapshot.
             send(
                 &mut out,
                 mapping::MapDown::Op(mapping::Sequenced {
@@ -1975,7 +1898,6 @@ fn scripted_mapping_server(
                 let line = online::read_line(&mut reader).unwrap();
                 let up: mapping::MapUp = serde_json::from_str(&line).unwrap();
                 match &up {
-                    // As the real server: one piece for each ask.
                     mapping::MapUp::GetAsset { sha256, offset } => {
                         let from = (*offset as usize).min(music.len());
                         let to = (from + mapping::ASSET_PIECE).min(music.len());
@@ -2006,20 +1928,12 @@ fn scripted_mapping_server(
     })
 }
 
-/// An invite to a mapping session, accepted on its card in the host's conversation: the game
-/// fetches the set's music piece by piece and the snapshot
-/// from a scripted server, opens the editor on the difficulty given to it with the op that
-/// followed the snapshot, sends its own edit, and edits alone again when the session ends.
-/// The social connection declares `mapping/1` from its own reply, even while the account check
-/// started with it is still out: a game that waited for that check never declared it, and the
-/// server sent its invites as a plain notice with nothing to join from.
 #[test]
 fn the_social_link_declares_mapping_before_the_account_check_answers() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (tx, rx) = std::sync::mpsc::channel::<Up>();
     std::thread::spawn(move || {
-        // The account checks, held open and never answered.
         let mut held = Vec::new();
         while let Ok((stream, _)) = listener.accept() {
             let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
@@ -2101,7 +2015,6 @@ fn a_mapping_guest_keeps_the_previous_asset_in_a_legacy_folder() {
 fn join_and_edit_a_mapping_session(existing_legacy_set: bool) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    // Music longer than one piece, as any song is.
     let music: Vec<u8> = (0..mapping::ASSET_PIECE as u32 * 2 + 5000)
         .map(|i| (i % 253) as u8)
         .collect();
@@ -2114,7 +2027,6 @@ fn join_and_edit_a_mapping_session(existing_legacy_set: bool) {
     let mut now = Instant::now();
     ready(&mut s, &mut now);
     s.songs_dir = songs.dir.clone();
-    // A guest's copy goes into taiko.rs's own folder, not osu!'s.
     let custom = songs.dir.with_file_name(format!(
         "{}-custom",
         songs.dir.file_name().unwrap().to_string_lossy()
@@ -2132,7 +2044,6 @@ fn join_and_edit_a_mapping_session(existing_legacy_set: bool) {
         custom.join("1 Artist - Song")
     };
 
-    // A server without the feature: the invite (were it sent) leads nowhere.
     s.join_mapping(9);
     assert!(s.mapping_join.is_none(), "nothing asked of a legacy server");
     assert!(s.social_features().is_empty());
@@ -2145,8 +2056,6 @@ fn join_and_edit_a_mapping_session(existing_legacy_set: bool) {
         title: "Artist - Song".into(),
         mode: mapping::Mode::Guest,
     });
-    // The invite is a card in the conversation with the host (and a notification that opens
-    // that conversation); accepting it there joins.
     let note = s
         .social
         .notes
@@ -2188,7 +2097,6 @@ fn join_and_edit_a_mapping_session(existing_legacy_set: bool) {
             view.ed.chart.objects.iter().any(|o| o.time == 7000.0),
             "the op after the snapshot"
         );
-        // The session panel opens on joining, under its menu-bar button, and says what we map.
         assert!(view.session_panel_open());
         assert_eq!(
             view.collab.as_ref().unwrap().rights(),
@@ -2233,8 +2141,6 @@ fn join_and_edit_a_mapping_session(existing_legacy_set: bool) {
     let _ = std::fs::remove_dir_all(&custom);
 }
 
-/// Sessions live in the server's memory: after a restart, a resume is refused, and the link
-/// says so (the game then ends the session instead of trying again).
 #[test]
 fn a_resume_the_server_refuses_is_reported_as_refused() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2278,12 +2184,6 @@ fn a_resume_the_server_refuses_is_reported_as_refused() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------
-// The server being updated under the social link.
-
-/// A social server that lists `moving/1`. Once the game declared it on the first connection,
-/// the server is updated: it closes that connection, after `Down::Moving` when `says_moving`.
-/// Returns its address and how many social connections it took.
 fn updated_social_server(says_moving: bool) -> (String, Arc<AtomicUsize>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
@@ -2321,7 +2221,6 @@ fn updated_social_server(says_moving: bool) -> (String, Arc<AtomicUsize>) {
                 held.push(out);
                 continue;
             }
-            // The first connection: wait for the game's features, then move it.
             while let Ok(line) = online::read_line(&mut reader) {
                 if let Ok(Up::Features(features)) = serde_json::from_str::<Up>(&line) {
                     assert!(
@@ -2340,9 +2239,6 @@ fn updated_social_server(says_moving: bool) -> (String, Arc<AtomicUsize>) {
     (address, connects)
 }
 
-/// Runs the game against an updated social server until its link is back on a second
-/// connection. Returns whether the red "offline" note showed on the way, and how long the
-/// move took.
 fn moved_social_link(says_moving: bool) -> (bool, Duration) {
     let (server, connects) = updated_social_server(says_moving);
     let mut cfg = harness::config();
@@ -2373,17 +2269,10 @@ fn a_server_update_moves_the_social_link_without_calling_it_lost() {
         took < Duration::from_secs(2),
         "reconnects at once, took {took:?}"
     );
-    // The same close without the announcement is a lost connection, as before.
     let (offline, _) = moved_social_link(false);
     assert!(offline, "an unannounced close still shows the offline note");
 }
 
-// ---------------------------------------------------------------------------------------------
-// The server moving to another address.
-
-/// A server that answers every account check for `name` (with `moved_to` as where it says it
-/// is now), and holds every other connection open unanswered. Its address, and how many
-/// account checks it got.
 fn account_server(name: &str, moved_to: Option<String>) -> (String, Arc<AtomicUsize>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
@@ -2422,7 +2311,6 @@ fn account_server(name: &str, moved_to: Option<String>) -> (String, Arc<AtomicUs
     (address, checks)
 }
 
-/// A game logged in on `server` that takes every server for ours, as it does the real ones.
 fn logged_in_on(server: &str) -> State {
     let mut cfg = harness::config();
     cfg.online_server = server.into();
@@ -2433,9 +2321,6 @@ fn logged_in_on(server: &str) -> State {
     s
 }
 
-/// The server moved: its account reply says where it is now. The game checks that address
-/// answers for the same account, then makes it its server: settings, the lobby list and the
-/// social connection go there from then on.
 #[test]
 fn the_game_follows_its_server_to_the_address_it_moved_to() {
     let (new, new_checks) = account_server("me", None);
@@ -2454,11 +2339,8 @@ fn the_game_follows_its_server_to_the_address_it_moved_to() {
     assert_eq!(s.cfg.online_user, "me", "still logged in");
 }
 
-/// A new address that doesn't answer, or answers for someone else, isn't followed: the game
-/// keeps its server (and asks again at the next login).
 #[test]
 fn the_game_stays_when_the_new_address_doesnt_answer_for_it() {
-    // Nothing listens there.
     let closed = {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         format!("127.0.0.1:{}", listener.local_addr().unwrap().port())
@@ -2483,8 +2365,6 @@ fn the_game_stays_when_the_new_address_doesnt_answer_for_it() {
     }
 }
 
-/// Only our own servers are listened to: one that isn't (a LAN server, or anything reached
-/// without our certificate) can't send the game, and its login, somewhere else.
 #[test]
 fn a_server_that_isnt_ours_cant_move_the_game() {
     let (new, new_checks) = account_server("me", None);
@@ -2506,7 +2386,6 @@ fn a_server_that_isnt_ours_cant_move_the_game() {
     assert_eq!(s.cfg.online_server, old);
 }
 
-/// The lobby map's preview (P) opens over the lobby, stays up and goes back to the lobby.
 fn lobby_preview_stays(tag: &str, defense: Option<net::Defense>) {
     let room = FakeRoom::new();
     let (mut s, _songs, mut now) = guest(tag, maps::basics(), &room);
@@ -2524,7 +2403,6 @@ fn lobby_preview_stays(tag: &str, defense: Option<net::Defense>) {
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(scene_name(&s), "Preview", "the preview stays up");
-    // Past the fade between screens.
     s.scene_since = now - Duration::from_secs(5);
     press(&mut s, KeyCode::Escape, now);
     assert_eq!(scene_name(&s), "Lobby", "Esc goes back to the lobby");
@@ -2579,7 +2457,6 @@ fn the_mapguessr_host_types_the_rounds_and_right_clicks_them_down() {
         "after another key, a digit starts a new number"
     );
 
-    // The rounds button: a left click counts up, a right click down.
     now += Duration::from_millis(16);
     frame(&mut s, now);
     let button = s
@@ -2629,7 +2506,6 @@ fn the_lobby_map_picker_opens_mods_on_f1_and_picks_from_preview_play() {
         s.mp.as_ref().is_some_and(|m| m.is_host())
     }));
 
-    // M opens the lobby map picker; F1 opens Mods (and closes it) without leaving the picker.
     press(&mut s, KeyCode::KeyM, now);
     assert!(s.picking_lobby_map, "M opens the map picker");
     assert_eq!(scene_name(&s), "Select");
@@ -2646,8 +2522,6 @@ fn the_lobby_map_picker_opens_mods_on_f1_and_picks_from_preview_play() {
     assert!(s.mod_select.is_none(), "F1 again closes mods");
     assert!(s.picking_lobby_map, "closing mods stays in the map picker");
 
-    // Once the preview has loaded and a start marker is set on its timeline, clicking the
-    // preview's Play button picks the map for the lobby instead of starting it solo.
     let selected = s.select.selected().expect("a map is selected");
     s.preview.prime_with_marker(&s.library, selected, 5000.0);
     now += Duration::from_millis(16);
@@ -2673,12 +2547,6 @@ fn the_lobby_map_picker_opens_mods_on_f1_and_picks_from_preview_play() {
     );
 }
 
-// Downloads from the mirrors: a mirror can keep serving a set as it was before osu! updated it
-// (osu.direct gave Marika - Soul Release with three empty placeholder difficulties and old Oni
-// files after the set was ranked), and its description of the set can be years old (catboy.best
-// still described that set as it was in 2019).
-
-/// The .osu text of a difficulty, different for each `version` and `notes`.
 fn mirror_osu(version: &str, notes: usize) -> Vec<u8> {
     let mut text =
         format!("osu file format v14\n\n[Metadata]\nVersion:{version}\n\n[HitObjects]\n");
@@ -2688,7 +2556,6 @@ fn mirror_osu(version: &str, notes: usize) -> Vec<u8> {
     text.into_bytes()
 }
 
-/// An `.osz` holding `files` (name, contents).
 fn mirror_osz(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, bytes) in files {
@@ -2699,8 +2566,6 @@ fn mirror_osz(files: &[(&str, &[u8])]) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-/// A mirror's description of a set: when osu! last changed it, and each difficulty (beatmap
-/// ID, [Version], the .osu it has for it).
 fn mirror_json(last_updated: &str, maps: &[(u32, &str, &[u8])]) -> Vec<u8> {
     let beatmaps: Vec<serde_json::Value> = maps
         .iter()
@@ -2719,8 +2584,6 @@ fn mirror_json(last_updated: &str, maps: &[(u32, &str, &[u8])]) -> Vec<u8> {
     .unwrap()
 }
 
-/// Mirrors on this machine: each path in `routes` answers with its body (JSON when it starts
-/// with `{`, else an archive), anything else with 404; every path asked for is passed on.
 fn mirror_server(
     routes: Vec<(&'static str, Vec<u8>)>,
 ) -> (String, std::sync::mpsc::Receiver<String>) {
@@ -2736,7 +2599,6 @@ fn mirror_server(
                 continue;
             }
             let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
-            // The rest of the request's head.
             loop {
                 let mut header = String::new();
                 if reader.read_line(&mut header).unwrap_or(0) == 0 || header.trim().is_empty() {
@@ -2768,12 +2630,8 @@ fn mirror_server(
     (base, rx)
 }
 
-/// The files in a set's folder: (name, contents), by name.
 type SetFiles = Vec<(String, Vec<u8>)>;
 
-/// What a download from mirrors `a` and `b` (in that order; each a description and an archive)
-/// unpacks: each file in the set's folder, the paths the mirrors were asked for in order, and
-/// whether any archive was left lying in the Songs folder.
 fn download_from_mirrors(
     name: &str,
     a: (Vec<u8>, Vec<u8>),
@@ -2859,8 +2717,6 @@ fn a_mirror_serving_an_old_version_of_a_set_is_passed_over_for_one_with_osus() {
         ],
         "the second mirror's current archive is the one unpacked"
     );
-    // The first mirror's archive, its description, then every description (to be sure it's the
-    // archive that's old), then the second archive.
     assert_eq!(asked, ["/a/d/1", "/a/s/1", "/a/s/1", "/b/s/1", "/b/d/1"]);
     assert!(!left, "no archive is left in the Songs folder");
 }
@@ -2896,7 +2752,6 @@ fn an_old_description_doesnt_make_a_current_archive_look_old() {
         ),
     );
     assert_eq!(maps, vec![("oni.osu".to_string(), oni)]);
-    // The second mirror's archive is never downloaded.
     assert_eq!(asked, ["/a/d/1", "/a/s/1", "/a/s/1", "/b/s/1"]);
 }
 
@@ -2924,7 +2779,6 @@ fn when_no_mirror_has_the_current_version_the_closest_archive_is_unpacked() {
         ],
         "the archive with one of osu!'s two files beats the one with none"
     );
-    // Each mirror's archive is downloaded once: no loop over old archives.
     assert_eq!(
         asked.iter().filter(|p| p.contains("/d/")).count(),
         2,
@@ -2963,11 +2817,6 @@ fn the_newest_description_of_a_set_is_the_one_believed() {
     );
 }
 
-/// The host takes the mods for everyone (F in the lobby): a guest's mod select shows the
-/// host's, the guest can't switch them, the room hears none of the guest's own and the match
-/// plays the host's. When the host gives them back, the ones the host had become the guest's
-/// own instead of vanishing. OD Override is a mod of a player's own like the rest (a play with
-/// it just isn't saved).
 #[test]
 fn the_host_picks_the_mods_for_everyone_and_gives_them_back() {
     use crate::mods::{Mod, Mods};
@@ -3002,7 +2851,6 @@ fn the_host_picks_the_mods_for_everyone_and_gives_them_back() {
         "the guest's own HD isn't told to the room"
     );
     let _ = writeln!(log, "the room hears none of the guest's own");
-    // The match plays the host's.
     room.send(&ServerMsg::Prepare(map.clone()));
     assert!(pump(&mut s, &mut now, &room, |m| matches!(
         m,
@@ -3017,7 +2865,6 @@ fn the_host_picks_the_mods_for_everyone_and_gives_them_back() {
         "match plays: {}",
         harness::game(&s).unwrap().mods().label()
     );
-    // Back in the lobby, the host gives the mods back: the host's others are now ours.
     s.scene = crate::screens::lobby::Lobby::scene();
     s.play = None;
     map.host_mods = false;
@@ -3039,7 +2886,6 @@ fn the_host_picks_the_mods_for_everyone_and_gives_them_back() {
         ClientMsg::Mods(list) if list == &["HR", "FL"]
     )));
     let _ = writeln!(log, "the room hears them as the guest's own");
-    // OD Override goes with them, and to the match.
     s.toggle_mod(Mod::OdOverride);
     assert!(pump(&mut s, &mut now, &room, |m| matches!(
         m,
@@ -3054,9 +2900,7 @@ fn the_host_picks_the_mods_for_everyone_and_gives_them_back() {
     assert_snapshot("network-host-mods", &log);
 }
 
-/// Keeps what a slow link takes in ahead of it small (connections accepted inherit it): the
-/// system would otherwise take megabytes in at once (macOS does on loopback) and stand for a
-/// fast link, the backlog left in the sender's socket.
+// Cap receive buffer so macOS loopback doesn't absorb megabytes ahead of the throttle.
 #[cfg(unix)]
 fn small_receive_buffer(listener: &std::net::TcpListener) {
     use std::os::fd::AsRawFd;
@@ -3076,10 +2920,7 @@ fn small_receive_buffer(listener: &std::net::TcpListener) {
 #[cfg(not(unix))]
 fn small_receive_buffer(_listener: &std::net::TcpListener) {}
 
-/// How long a new map may take to come past a set being sent. On macOS the test's slow link
-/// doesn't hold the set back the way it does elsewhere (CI took about 3-5 s there, with the
-/// client's own limits in place, and it's not known yet where on the way it waits), so there
-/// only its coming at all is checked.
+// macOS loopback doesn't hold transfers back as tightly; allow 9 s there.
 fn quick(limit: Duration) -> Duration {
     if cfg!(target_os = "macos") {
         Duration::from_secs(9)
@@ -3088,8 +2929,6 @@ fn quick(limit: Duration) -> Duration {
     }
 }
 
-/// A way to `to` that carries what the client sends at about `bytes_per_s` (what comes back is
-/// passed straight on): a player on a slow upload. Takes one connection.
 fn slow_upload(to: String, bytes_per_s: usize) -> String {
     use std::io::Read as _;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3119,8 +2958,6 @@ fn slow_upload(to: String, bytes_per_s: usize) -> String {
     addr
 }
 
-/// Draws a frame of each client at `now` until `done` holds (true) or `limit` of real time
-/// passes (false).
 fn both_until(
     a: &mut State,
     b: &mut State,
@@ -3141,9 +2978,6 @@ fn both_until(
     done(a, b)
 }
 
-/// A room with a host on a slow upload (1 MB/s: a 4 MB set takes about 5 s to send) and a
-/// guest, both in its lobby. The host has two maps, the first with a big song file; the guest
-/// has `guest_has` of them. Hands back (host, guest, both libraries, the frames' clock).
 fn slow_host_lobby(
     tag: &str,
     guest_has: &[maps::Chart],
@@ -3187,14 +3021,12 @@ fn slow_host_lobby(
     (h, g, (host_songs, guest_songs), now)
 }
 
-/// The lobby map's title as a client has it.
 fn lobby_title(s: &State) -> Option<String> {
     s.mp.as_ref()
         .and_then(|m| m.map.as_ref())
         .map(|m| m.title.clone())
 }
 
-/// The host picks the `i`th song of its list for the lobby (M, then Enter).
 fn pick_for_lobby(h: &mut State, i: usize, now: Instant) {
     press(h, KeyCode::KeyM, now);
     assert!(h.picking_lobby_map, "M opens the map picker");
@@ -3204,8 +3036,6 @@ fn pick_for_lobby(h: &mut State, i: usize, now: Instant) {
     assert_eq!(scene_name(h), "Lobby", "a pick goes back to the lobby");
 }
 
-/// The host picks the big map, which the guest doesn't have: the guest asks the host for its
-/// set, and its first part has arrived.
 fn guest_receiving_the_big_set(h: &mut State, g: &mut State, now: &mut Instant) {
     pick_for_lobby(h, 0, *now);
     assert!(
@@ -3216,10 +3046,6 @@ fn guest_receiving_the_big_set(h: &mut State, g: &mut State, now: &mut Instant) 
     );
 }
 
-/// The host picks a map the guest doesn't have, so the guest asks the host for its set and the
-/// host starts sending it on a slow upload. The host changes its mind: the new map reaches the
-/// room at once, not after the whole set has gone up, and the guest, who has the new map, isn't
-/// left waiting on the old one's transfer.
 #[test]
 fn the_host_changes_the_map_while_sending_a_set() {
     let (mut h, mut g, _songs, mut now) = slow_host_lobby("mp-change", &[maps::big_notes()]);
@@ -3230,7 +3056,6 @@ fn the_host_changes_the_map_while_sending_a_set() {
         "guest gets the first map from the host: {}",
         g.host_transfer.is_some()
     );
-    // The host picks the map the guest has, while the set is still going up.
     pick_for_lobby(&mut h, 1, now);
     let picked = Instant::now();
     let arrived = both_until(&mut h, &mut g, &mut now, Duration::from_secs(10), |h, g| {
@@ -3244,7 +3069,6 @@ fn the_host_changes_the_map_while_sending_a_set() {
         "the new map waited {waited:?} behind the set being sent"
     );
     let _ = writeln!(log, "the room has the new map within 1.5 s: true");
-    // The guest has it: no transfer left hanging on the old one, ready to play.
     assert!(both_until(
         &mut h,
         &mut g,
@@ -3272,9 +3096,6 @@ fn the_host_changes_the_map_while_sending_a_set() {
     assert_snapshot("network-host-changes-map-mid-transfer", &log);
 }
 
-/// As above, but the guest doesn't have the new map either: the host stops sending the old set,
-/// and the guest asks for the new one at once and gets it, instead of after the old set has
-/// gone up (or never, waiting on it).
 #[test]
 fn a_new_lobby_map_comes_from_the_host_without_waiting_for_the_old_set() {
     let (mut h, mut g, _songs, mut now) = slow_host_lobby("mp-change-both", &[]);
@@ -3290,7 +3111,6 @@ fn a_new_lobby_map_comes_from_the_host_without_waiting_for_the_old_set() {
     });
     let waited = picked.elapsed();
     assert!(got, "the guest gets the new map from the host");
-    // The old set had about 4 s left to go up.
     assert!(
         waited < quick(Duration::from_millis(2500)),
         "the new map came {waited:?} after it was picked: behind the old set"
@@ -3307,11 +3127,8 @@ fn a_new_lobby_map_comes_from_the_host_without_waiting_for_the_old_set() {
     assert_snapshot("network-new-lobby-map-skips-the-old-set", &log);
 }
 
-/// A TJA chart with two courses that plays `song.ogg`, as a host has it in its TJA folder.
 const LOBBY_TJA: &str = "TITLE:Lobby TJA\nSUBTITLE:--Tester\nBPM:120\nWAVE:song.ogg\nOFFSET:0\n\nCOURSE:Oni\nLEVEL:8\n#START\n1020,\n3040,\n#END\n\nCOURSE:Easy\nLEVEL:2\n#START\n1000,\n1000,\n#END\n";
 
-/// A client's map folders (osu!'s Songs, taiko.rs's custom maps, its TJA charts) under `root`,
-/// gone when the test is.
 struct TjaPlayer {
     root: std::path::PathBuf,
 }
@@ -3337,14 +3154,12 @@ impl TjaPlayer {
         self.root.join("Tja")
     }
 
-    /// Writes `bytes` as `Tja/<path>`.
     fn put(&self, path: &str, bytes: &[u8]) {
         let p = self.tja().join(path);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, bytes).unwrap();
     }
 
-    /// A client looking through these folders.
     fn client(&self, now: &mut Instant) -> State {
         let mut s = state_with(harness::config(), Vec::new());
         s.songs_dir = self.songs();
@@ -3367,7 +3182,6 @@ impl Drop for TjaPlayer {
     }
 }
 
-/// The files under `dir`, by their paths from it, sorted.
 fn files_under(dir: &std::path::Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -3385,16 +3199,12 @@ fn files_under(dir: &std::path::Path) -> Vec<String> {
     out
 }
 
-/// A room of a host whose TJA folder holds `LOBBY_TJA` (beside a file it doesn't name) and a
-/// guest whose holds `guest_has` (path, contents), with the host picking its Oni course;
-/// `tja_files`: the host's server lets TJA charts through.
 fn tja_lobby(
     tag: &str,
     guest_has: &[(&str, &[u8])],
     tja_files: bool,
 ) -> (State, State, TjaPlayer, TjaPlayer, Instant) {
     let (host_dirs, guest_dirs) = (TjaPlayer::new(tag, "host"), TjaPlayer::new(tag, "guest"));
-    // Named like an osu! set's folder, which it isn't.
     host_dirs.put("1234 Lobby Song/song.tja", LOBBY_TJA.as_bytes());
     host_dirs.put("1234 Lobby Song/song.ogg", &[7u8; 64 << 10]);
     host_dirs.put("1234 Lobby Song/notes.txt", b"not the chart's");
@@ -3404,7 +3214,6 @@ fn tja_lobby(
     let mut now = Instant::now();
     let mut h = host_dirs.client(&mut now);
     let mut g = guest_dirs.client(&mut now);
-    // The server lets TJA charts through (`online::TJA_LOBBY_FILES_FEATURE`).
     h.tja_lobby_files = tja_files;
     let server = net::host(0, false).unwrap();
     let room = format!("127.0.0.1:{}", server.port);
@@ -3443,15 +3252,11 @@ fn tja_lobby(
     (h, g, host_dirs, guest_dirs, now)
 }
 
-/// Whether `s` has the lobby map and the room knows it.
 fn has_lobby_map(s: &State) -> bool {
     s.mp.as_ref()
         .is_some_and(|m| m.have_map && m.me().is_some_and(|p| p.has_map))
 }
 
-/// The host picks a course of a TJA chart the guest doesn't have: the guest gets it from the
-/// host like any lobby map, as the chart with the music and pictures it names, into its TJA
-/// folder (the only place charts are read from), and can play it.
 #[test]
 fn a_tja_chart_comes_from_the_lobby_host_into_the_tja_folder() {
     let (mut h, mut g, _host_dirs, guest_dirs, mut now) = tja_lobby("get", &[], true);
@@ -3505,7 +3310,6 @@ fn a_tja_chart_comes_from_the_lobby_host_into_the_tja_folder() {
         times(&host_entry.path),
         "the guest plays the host's chart"
     );
-    // A match on it stays off the online server, like a TJA play on its own.
     assert!(
         h.live_is_tja() && g.live_is_tja(),
         "the lobby's map is a TJA chart"
@@ -3513,12 +3317,9 @@ fn a_tja_chart_comes_from_the_lobby_host_into_the_tja_folder() {
     assert_snapshot("network-tja-chart-from-the-host", &log);
 }
 
-/// A guest with the same chart written otherwise (CRLF, a comment, another folder) has the
-/// host's course already: nothing is sent.
 #[test]
 fn a_guest_with_the_same_tja_chart_plays_it_without_a_transfer() {
     let copy = format!("// my copy\r\n{}", LOBBY_TJA.replace('\n', "\r\n"));
-    // On a server that passes no TJA charts on: none is needed.
     let (mut h, mut g, _host_dirs, guest_dirs, mut now) = tja_lobby(
         "have",
         &[
@@ -3541,8 +3342,6 @@ fn a_guest_with_the_same_tja_chart_plays_it_without_a_transfer() {
     );
 }
 
-/// On a server that doesn't list `TJA_LOBBY_FILES_FEATURE` (switched off) the host sends no TJA
-/// chart: the guest is told so, gets nothing, and doesn't look for it on the mirrors.
 #[test]
 fn a_host_sends_no_tja_chart_through_a_server_that_doesnt_pass_them_on() {
     let (mut h, mut g, _host_dirs, guest_dirs, mut now) = tja_lobby("off", &[], false);
@@ -3555,7 +3354,6 @@ fn a_host_sends_no_tja_chart_through_a_server_that_doesnt_pass_them_on() {
         "the guest is told the host can't send it: {:?}",
         toast(&g)
     );
-    // A little longer: nothing more comes.
     let _ = both_until(
         &mut h,
         &mut g,
@@ -3574,7 +3372,6 @@ fn a_host_sends_no_tja_chart_through_a_server_that_doesnt_pass_them_on() {
     );
 }
 
-/// A difficulty as osu! serves it: its beatmap ID, the music it plays and `notes` notes.
 fn osu_diff(id: u32, version: &str, audio: &str, notes: usize) -> Vec<u8> {
     let mut text = format!(
         "osu file format v14\n\n[General]\nAudioFilename: {audio}\nMode: 1\n\n[Metadata]\nTitle:Song\nArtist:Band\nCreator:me\nVersion:{version}\nBeatmapID:{id}\nBeatmapSetID:1\n\n[HitObjects]\n"
@@ -3585,9 +3382,6 @@ fn osu_diff(id: u32, version: &str, audio: &str, notes: usize) -> Vec<u8> {
     text.into_bytes()
 }
 
-/// What a download unpacks when the first mirror (`a`: description, archive) may hold an old
-/// version of the set and osu! answers `osu` (beatmap ID, file) for its own files: the set's
-/// folder, the paths asked for in order, and whether it's flagged as an older version.
 fn download_with_osus_files(
     name: &str,
     a: (Vec<u8>, Vec<u8>),
@@ -3665,8 +3459,6 @@ fn an_old_archive_is_made_current_with_osus_own_files_without_asking_the_next_mi
         osu_diff(1, "Oni", "audio.mp3", 40),
         osu_diff(2, "Kantan", "audio.mp3", 12),
     );
-    // As osu.direct had a set ranked a week before: the Oni before its last fix, the Kantan an
-    // empty placeholder.
     let (old_oni, empty_kantan) = (
         osu_diff(1, "Oni", "audio.mp3", 39),
         osu_diff(2, "Kantan", "audio.mp3", 0),
@@ -3707,7 +3499,6 @@ fn an_old_archive_is_made_current_with_osus_own_files_without_asking_the_next_mi
 
 #[test]
 fn osus_file_needing_music_the_archive_lacks_leaves_it_to_the_next_mirror() {
-    // The update brought new music: an old archive can't be made current with .osu files.
     let oni = osu_diff(1, "Oni", "new.mp3", 40);
     let old_oni = osu_diff(1, "Oni", "audio.mp3", 39);
     let current = [(1, "Oni", oni.as_slice())];
@@ -3736,7 +3527,6 @@ fn osus_file_needing_music_the_archive_lacks_leaves_it_to_the_next_mirror() {
 
 #[test]
 fn an_empty_answer_from_osu_leaves_it_to_the_next_mirror() {
-    // osu! answers a difficulty it can't hand out with an empty file.
     let oni = osu_diff(1, "Oni", "audio.mp3", 40);
     let old_oni = osu_diff(1, "Oni", "audio.mp3", 39);
     let current = [(1, "Oni", oni.as_slice())];
@@ -3765,7 +3555,6 @@ fn an_empty_answer_from_osu_leaves_it_to_the_next_mirror() {
 
 #[test]
 fn an_old_version_unpacked_for_want_of_a_current_one_is_said_to_be_old() {
-    // Song select would offer the update again on every launch: the game must not call it done.
     let oni = osu_diff(1, "Oni", "audio.mp3", 40);
     let old_oni = osu_diff(1, "Oni", "audio.mp3", 39);
     let current = [(1, "Oni", oni.as_slice())];
@@ -3786,7 +3575,6 @@ fn an_old_version_unpacked_for_want_of_a_current_one_is_said_to_be_old() {
     assert!(older);
 }
 
-/// A set's folder for an update: each file (name, contents).
 fn set_folder(name: &str, files: &[(&str, &[u8])]) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "taiko-rs-regression-update-{name}-{}",
@@ -3836,7 +3624,6 @@ fn an_update_takes_only_the_changed_files_from_osu_and_leaves_edits_alone() {
         osu_diff(1, "Oni", "audio.mp3", 40),
     );
     let kantan = osu_diff(2, "Kantan", "audio.mp3", 12);
-    // A copy with a rate baked in keeps the original's IDs under another name.
     let rate = osu_diff(1, "Oni 1.2x", "audio.mp3", 39);
     let dir = set_folder(
         "only-changed",
@@ -3895,7 +3682,6 @@ fn an_update_needing_new_music_leaves_the_folder_as_it_was() {
 
 #[test]
 fn a_difficulty_uploaded_again_under_a_new_id_replaces_its_old_file_by_name() {
-    // Fractal Vertex: the archive's Endless Vortex still has the ID of the upload osu! deleted.
     let vortex = osu_diff(5939066, "Endless Vortex", "audio.mp3", 40);
     let old_vortex = osu_diff(5776969, "Endless Vortex", "audio.mp3", 39);
     let current = [(5939066, "Endless Vortex", vortex.as_slice())];
@@ -3927,10 +3713,8 @@ fn a_difficulty_uploaded_again_under_a_new_id_replaces_its_old_file_by_name() {
 
 #[test]
 fn an_update_replaces_the_old_file_of_a_difficulty_uploaded_again_under_a_new_id() {
-    // TUYU - Kako ni Torawarete Iru: the folder's [Bow down] has the ID osu! deleted with it.
     let old_bow = osu_diff(2250000, "Bow down", "audio.mp3", 39);
     let bow = osu_diff(2589409, "Bow down", "audio.mp3", 40);
-    // A home-made difficulty without an ID, and one that's another set's, stay.
     let mine = osu_diff(0, "Bow down", "audio.mp3", 10);
     let dir = set_folder(
         "uploaded-again",
@@ -3956,7 +3740,6 @@ fn an_update_replaces_the_old_file_of_a_difficulty_uploaded_again_under_a_new_id
 
 #[test]
 fn an_update_goes_by_the_name_in_osus_file_not_the_mirrors_wording_of_it() {
-    // osu.direct calls a mania difficulty "[4K] Bow down"; its file says "Bow down".
     let old_bow = osu_diff(2589409, "Bow down", "audio.mp3", 39);
     let bow = osu_diff(2589409, "Bow down", "audio.mp3", 40);
     let rate = osu_diff(2589409, "Bow down 1.2x", "audio.mp3", 39);
@@ -4017,9 +3800,6 @@ fn update_from_mirrors_falls_back_when_first_mirror_has_stale_osu() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A mirror that turns the game away (403, catboy.best's guard) is asked once per download, not
-/// again on every pass: asking again only keeps the guard shut, and the waits between passes
-/// held the error back for no gain.
 #[test]
 fn a_mirror_refusing_a_download_is_not_asked_again() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -4078,13 +3858,9 @@ fn a_mirror_refusing_a_download_is_not_asked_again() {
     assert!(err.contains("403"), "{err}");
     let asked: Vec<String> = asked.try_iter().collect();
     assert_eq!(asked, ["/none/d/1", "/guard/d/1"]);
-    // No pass after the first, so none of the waits between them.
     assert!(started.elapsed() < std::time::Duration::from_secs(4));
 }
 
-/// When the primary mirror fails (e.g. osu.direct 503) and a fallback (mirror.nekoha.moe)
-/// answers, future searches — including after a restart — go straight to the working mirror
-/// instead of stalling on the broken one every time.
 #[test]
 fn failing_mirror_switches_search_permanently_to_nekoha_fallback() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -4179,7 +3955,6 @@ fn failing_mirror_switches_search_permanently_to_nekoha_fallback() {
         .build()
         .into();
 
-    // First search: primary 503s -> falls back to nekoha -> succeeds and switches permanently.
     let (sets, more) = crate::download::search_status_from(
         &agent,
         &mirrors,
@@ -4206,7 +3981,6 @@ fn failing_mirror_switches_search_permanently_to_nekoha_fallback() {
     assert!(first_round[1].contains("order=desc"));
     assert!(first_round[1].contains("q=hubris"));
 
-    // Second search: goes straight to nekoha without touching the failing primary.
     let (sets2, _) = crate::download::search_status_from(
         &agent,
         &mirrors,
@@ -4223,7 +3997,6 @@ fn failing_mirror_switches_search_permanently_to_nekoha_fallback() {
     assert_eq!(second_round.len(), 1);
     assert!(second_round[0].starts_with("/nekoha/search?"));
 
-    // Fresh router (simulated restart): loads persisted order and still goes straight to nekoha.
     let restarted = std::sync::Mutex::new(crate::download::MirrorRouter::new(
         defaults,
         Some(state_path),
@@ -4247,8 +4020,6 @@ fn failing_mirror_switches_search_permanently_to_nekoha_fallback() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A geo-blocked mirror (403) is demoted and skipped on subsequent `set_status` calls, while a
-/// 404 on one set does not demote a healthy mirror.
 #[test]
 fn blocked_mirror_is_skipped_on_subsequent_set_status_lookups() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -4313,7 +4084,6 @@ fn blocked_mirror_is_skipped_on_subsequent_set_status_lookups() {
         .build()
         .into();
 
-    // First lookup: blocked returns 403 -> good returns ranked -> blocked is demoted & cooled down.
     assert_eq!(
         crate::download::set_status_from(&agent, &mirrors, &router, 1).unwrap(),
         "ranked"
@@ -4323,7 +4093,6 @@ fn blocked_mirror_is_skipped_on_subsequent_set_status_lookups() {
         ["/blocked/s/1", "/good/s/1"]
     );
 
-    // Next lookup skips the blocked mirror completely; 404 returns MISSING without hurting good.
     assert_eq!(
         crate::download::set_status_from(&agent, &mirrors, &router, 999).unwrap(),
         crate::setstatus::MISSING
@@ -4331,9 +4100,6 @@ fn blocked_mirror_is_skipped_on_subsequent_set_status_lookups() {
     assert_eq!(asked.try_iter().collect::<Vec<_>>(), ["/good/s/999"]);
 }
 
-/// A mirror cooling down after a transient failure is still asked when the healthy ones don't
-/// have the set: only when every mirror that could answer said 404 is the set missing (that
-/// answer is kept for two weeks).
 #[test]
 fn a_set_only_a_cooling_mirror_has_is_not_marked_missing() {
     let (base, asked) = mirror_server(vec![("/primary/s/7", br#"{"status":"ranked"}"#.to_vec())]);
@@ -4370,8 +4136,6 @@ fn a_set_only_a_cooling_mirror_has_is_not_marked_missing() {
         asked.try_iter().collect::<Vec<_>>(),
         ["/fallback/s/7", "/primary/s/7"]
     );
-    // Its answer ended osu.direct's cooldown: it's asked first again. A set neither has is
-    // missing, once both were asked.
     assert_eq!(
         crate::download::set_status_from(&agent, &mirrors, &router, 8).unwrap(),
         crate::setstatus::MISSING
@@ -4382,10 +4146,6 @@ fn a_set_only_a_cooling_mirror_has_is_not_marked_missing() {
     );
 }
 
-/// Unpacking failing on this computer (here the folder it's unpacked into first can't be made)
-/// is no fault of the
-/// mirror that sent a good archive: it isn't put on cooldown, while one that sends something
-/// that isn't an archive is.
 #[test]
 fn a_local_unpacking_failure_does_not_cool_down_the_mirror() {
     let good = mirror_osz(&[("a.osu", b"osu file format v14\n"), ("audio.mp3", b"mp3")]);
@@ -4445,7 +4205,6 @@ fn refreshing_the_library_in_a_lobby_re_resolves_the_lobby_map_entry() {
     now += Duration::from_millis(16);
     frame(&mut s, now);
 
-    // Pick library[1] as the lobby map.
     let e = &s.library[1];
     let map = net::MapInfo {
         hash: e.hash(),
@@ -4470,13 +4229,11 @@ fn refreshing_the_library_in_a_lobby_re_resolves_the_lobby_map_entry() {
     }));
     assert!(s.mp.as_ref().unwrap().have_map);
 
-    // 1. Replacing the library with the lobby map shifted to index 0 updates map_entry.
     let shifted = vec![songs.entries().swap_remove(1)];
     s.use_library(shifted, None);
     assert_eq!(s.mp.as_ref().unwrap().map_entry, Some(0));
     assert!(s.mp.as_ref().unwrap().have_map);
 
-    // 2. Replacing the library without the lobby map clears map_entry and reports HasMap(false).
     s.mp.as_mut().unwrap().ready = true;
     let other = vec![songs.entries().swap_remove(0)];
     s.use_library(other, None);
@@ -4515,7 +4272,6 @@ fn leaving_or_disconnecting_aborts_in_progress_host_transfer() {
     assert!(wait_for(&mut s, &mut now, |s| {
         s.mp.as_ref().is_some_and(|m| m.map.is_some())
     }));
-    // Start a partial host map transfer (first 16 bytes of 1000).
     s.host_map_asked = true;
     room.send(&ServerMsg::MapFile(net::MapPart {
         name: "999999 Other - Missing".into(),
@@ -4527,12 +4283,10 @@ fn leaving_or_disconnecting_aborts_in_progress_host_transfer() {
     assert!(wait_for(&mut s, &mut now, |s| s.host_transfer.is_some()));
     assert!(!s.downloads.is_empty());
 
-    // Leaving the room aborts the transfer and removes the dead download entry.
     s.leave_room("left the room");
     assert!(s.host_transfer.is_none());
     assert!(s.downloads.is_empty());
 
-    // Disconnecting mid-transfer does the same.
     let room2 = FakeRoom::new();
     let client2 = net::Client::connect(&room2.addr, "me", None).unwrap();
     s.mp = Some(multiplayer::joined(client2, "regression room 2"));
@@ -4556,8 +4310,6 @@ fn leaving_or_disconnecting_aborts_in_progress_host_transfer() {
     assert!(s.downloads.is_empty());
 }
 
-/// Crawling or rate-limited mirrors fail over promptly without leaving a reserve-only mirror
-/// promoted ahead of healthy full mirrors.
 #[test]
 fn slow_and_rate_limited_mirrors_fail_over_without_promoting_reserve() {
     use std::io::{BufRead, Write};
@@ -4702,7 +4454,6 @@ fn the_host_picking_a_map_shows_in_everyones_lobby() {
         .is_some_and(|m| !m.host_picking())));
     assert!(!texts(&s).iter().any(|t| t.contains("picking")));
 
-    // Our turn as host: the room hears when we go to pick and when we're back.
     room.send(&lobby(true, false));
     assert!(wait_for(&mut s, &mut now, |s| s
         .mp
@@ -4752,7 +4503,6 @@ fn the_lobby_previews_its_map_and_its_ready_button_turns_green_once_ready() {
     );
     assert!(!harness::shows(&c, "last match"));
 
-    // The Ready button's block: the shape filling its hit area.
     let ready_fill = |c: &crate::hit::Canvas| {
         let rect = c
             .hits
@@ -4786,8 +4536,6 @@ fn the_lobby_previews_its_map_and_its_ready_button_turns_green_once_ready() {
     assert!(harness::shows(&c, "Unready"));
 }
 
-/// Freestyle: a guest picks another difficulty of the set in the lobby, the room hears which,
-/// the match plays it, and the results go by accuracy.
 #[test]
 fn a_freestyle_guest_plays_the_difficulty_they_picked_and_accuracy_wins() {
     let room = FakeRoom::new();
@@ -4865,7 +4613,6 @@ fn a_freestyle_guest_plays_the_difficulty_they_picked_and_accuracy_wins() {
         "the match plays the difficulty picked"
     );
 
-    // The results: a better score doesn't beat better accuracy.
     let finished = |id: u32, name: &str, score: u64, accuracy: f64| {
         let mut p = player(id, name, id == 1);
         p.result = Some(net::Final {
@@ -4939,8 +4686,6 @@ fn the_host_turns_freestyle_on_with_v_and_defense_turns_it_off() {
     )));
 }
 
-/// A player's card keeps its width for their name and difficulty: the host's kick and host
-/// buttons only come up over it while it's under the pointer.
 #[test]
 fn the_host_sees_each_players_whole_difficulty_and_their_buttons_on_hover() {
     let room = FakeRoom::new();
@@ -4982,7 +4727,6 @@ fn the_host_sees_each_players_whole_difficulty_and_their_buttons_on_hover() {
 
     let k = s.window_h / crate::render::VIRTUAL_HEIGHT;
     s.mouse = (f64::from(difficulty[0] * k), f64::from(difficulty[1] * k));
-    // A frame hands back the hits of the one before it.
     for _ in 0..2 {
         now += Duration::from_millis(16);
         frame(&mut s, now);
@@ -4996,8 +4740,6 @@ fn the_host_sees_each_players_whole_difficulty_and_their_buttons_on_hover() {
     }
 }
 
-/// The lobby's buttons carry their own keys, so no line of hotkeys runs under them, and Start is
-/// a flat button in the accent like the rest.
 #[test]
 fn the_lobby_buttons_name_their_keys_and_start_is_a_flat_accent_button() {
     let room = FakeRoom::new();
@@ -5016,7 +4758,6 @@ fn the_lobby_buttons_name_their_keys_and_start_is_a_flat_accent_button() {
         s.mp.as_ref()
             .is_some_and(|m| m.is_host() && m.map.is_some())
     }));
-    // A frame hands back the hits of the one before it.
     now += Duration::from_millis(16);
     frame(&mut s, now);
     now += Duration::from_millis(16);
@@ -5035,7 +4776,6 @@ fn the_lobby_buttons_name_their_keys_and_start_is_a_flat_accent_button() {
         harness::shows(&c, "Write a message..."),
         "the chat's own key cap"
     );
-    // The buttons left of Start keep within the players' column.
     let column_end = 24.0 + ((c.width - 64.0) * 0.6).max(300.0);
     for h in c.hits.iter().filter(|h| h.rect[1] == 424.0) {
         if h.hit != crate::hit::Hit::Key(KeyCode::Enter) {
@@ -5076,9 +4816,6 @@ fn the_lobby_buttons_name_their_keys_and_start_is_a_flat_accent_button() {
     );
 }
 
-/// Freestyle with many long difficulty names: inline chips and the overflow button stay inside the
-/// map panel across 4:3, 16:10, 16:9 and ultrawide, and every difficulty (including the last) is
-/// reachable and selectable by mouse and keyboard.
 #[test]
 fn freestyle_many_long_difficulties_stay_in_bounds_and_remain_selectable() {
     let room = FakeRoom::new();
@@ -5140,8 +4877,6 @@ fn freestyle_many_long_difficulties_stay_in_bounds_and_remain_selectable() {
     let last_name = choices.last().unwrap().1.clone();
     let first_idx = choices.first().unwrap().0;
 
-    // 1. Across 4:3, 16:10, 16:9 and ultrawide: every inline difficulty chip and the overflow
-    // toggle stay strictly inside the map panel's inner horizontal bounds `[ix, ix + iw]`.
     for width in [640.0_f32, 768.0, 853.3, 1120.0] {
         now += Duration::from_millis(16);
         let _ = harness::frame_on(&mut s, now, width);
@@ -5173,7 +4908,6 @@ fn freestyle_many_long_difficulties_stay_in_bounds_and_remain_selectable() {
         }
     }
 
-    // 2. Open the popover via click and verify it fits inside the viewport across all aspects.
     s.click(crate::hit::Hit::LobbyDifficultyMenu, None);
     for width in [640.0_f32, 768.0, 853.3, 1120.0] {
         now += Duration::from_millis(16);
@@ -5194,7 +4928,6 @@ fn freestyle_many_long_difficulties_stay_in_bounds_and_remain_selectable() {
         );
     }
 
-    // 3. Mouse path: scroll down in the popover until the last difficulty is visible, then click it.
     let mut found_last = false;
     for _ in 0..8 {
         now += Duration::from_millis(16);
@@ -5229,7 +4962,6 @@ fn freestyle_many_long_difficulties_stay_in_bounds_and_remain_selectable() {
         ClientMsg::Difficulty(Some(v)) if v == &last_name
     )));
 
-    // After picking the last difficulty, it stays visible as an inline chip on the row.
     now += Duration::from_millis(16);
     let _ = frame(&mut s, now);
     assert!(
@@ -5239,8 +4971,6 @@ fn freestyle_many_long_difficulties_stay_in_bounds_and_remain_selectable() {
         "selected difficulty stays visible on the inline row"
     );
 
-    // 4. Keyboard path: open popover, navigate to the first difficulty with Home + Enter, and
-    // verify Escape closes the popover without leaving the lobby.
     s.click(crate::hit::Hit::LobbyDifficultyMenu, None);
     s.key(KeyCode::Home, false, None, now, None);
     s.key(KeyCode::Enter, false, None, now, None);
@@ -5253,7 +4983,6 @@ fn freestyle_many_long_difficulties_stay_in_bounds_and_remain_selectable() {
 
     s.click(crate::hit::Hit::LobbyDifficultyMenu, None);
     assert!(s.mp.as_ref().is_some_and(|m| m.difficulty_menu.is_some()));
-    // Mouse wheel scrolls the open popover down so the last difficulty becomes visible.
     for _ in 0..4 {
         s.wheel(-1);
     }
@@ -5265,7 +4994,6 @@ fn freestyle_many_long_difficulties_stay_in_bounds_and_remain_selectable() {
             .any(|h| h.hit == crate::hit::Hit::LobbyDifficulty(last_idx)),
         "mouse wheel scrolling reveals the last difficulty"
     );
-    // Clicking outside closes the popover without leaving the lobby.
     s.click(crate::hit::Hit::LobbyDifficultyMenuClose, None);
     assert!(s.mp.as_ref().is_some_and(|m| m.difficulty_menu.is_none()));
     assert_eq!(scene_name(&s), "Lobby");
@@ -5455,7 +5183,6 @@ fn a_freestyle_players_live_pp_and_match_state_follow_their_picked_difficulty() 
     assert_eq!(s.mp.as_ref().unwrap().playing_entry(), Some(own_idx));
     assert_eq!(s.offset_entry(), Some(own_idx));
 
-    // Refreshing the library mid-lobby re-resolves both map_entry and picked difficulty.
     let mut reversed = songs.entries();
     reversed.reverse();
     s.use_library(reversed, None);
@@ -5465,7 +5192,6 @@ fn a_freestyle_players_live_pp_and_match_state_follow_their_picked_difficulty() 
     assert_eq!(s.mp.as_ref().unwrap().difficulty, Some(own_idx));
     assert_eq!(s.mp.as_ref().unwrap().playing_entry(), Some(own_idx));
 
-    // Preparing with the host's map still loads the player's picked freestyle difficulty.
     room.send(&ServerMsg::Prepare(host_map.clone()));
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "MpWait"));
     assert!(pump(&mut s, &mut now, &room, |m| matches!(
@@ -5490,13 +5216,11 @@ fn a_freestyle_players_live_pp_and_match_state_follow_their_picked_difficulty() 
     });
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "MpPlay"));
 
-    // Refreshing the library during active MpPlay updates the screen's entry index in place.
     s.use_library(songs.entries(), None);
     host_idx = find_ver(&s.library, &host_version);
     own_idx = find_ver(&s.library, &own_version);
     assert_eq!(s.scene.map_entry(), Some(own_idx));
 
-    // Hit 80 notes on stream (past low_od's 24 total notes) and read live PP while still playing.
     play_mp_notes(&mut s, &mut now, Player::Perfect, Some(80), None);
     let until = Instant::now() + Duration::from_secs(10);
     while Instant::now() < until {
@@ -5534,7 +5258,6 @@ fn a_freestyle_players_live_pp_and_match_state_follow_their_picked_difficulty() 
         "live pp {live} should not evaluate host difficulty {wrong_host}"
     );
 
-    // Host preview set_match_start uses playing_entry (the host's freestyle pick).
     let host_room = FakeRoom::new();
     let (_h_songs, h_entries) =
         freestyle_pair_songs("mp-freestyle-host-preview", maps::low_od(), maps::stream());
@@ -5883,7 +5606,6 @@ fn last_man_snapshot(finished: bool) -> taiko_proto::last_man::Snapshot {
     }
 }
 
-/// Round 6 with us (Rin, id 2) out: a ghost, with the next round's twists to vote for.
 fn ghost_snapshot(struck: bool) -> taiko_proto::last_man::Snapshot {
     use taiko_proto::last_man::Twist;
 
@@ -6245,7 +5967,6 @@ fn a_last_man_round_plays_at_its_own_rate_and_mods_whatever_song_select_holds() 
     let game = harness::game(&s).unwrap();
     assert_eq!(game.rate(), 1.0);
     assert_eq!(game.mods().list(), ["AH"]);
-    // Scroll speed only changes how far ahead the notes show: it stays the player's own.
     assert_eq!(game.scroll_speed(), 1.7);
 }
 
@@ -6355,9 +6076,6 @@ fn the_last_man_cues_the_server_countdown_once_for_both_start_leads() {
             "the match-start alert fired"
         );
         let start = start_time(&s).unwrap();
-        // The start is placed by the wall clock and the frames run on their own clock, so on a
-        // slow runner the frame that met the start can already stand in a ticked second (the
-        // lead's, or the one before it): that second's tick is heard there, not again later.
         let first = crate::last_man::round_seconds(start.saturating_duration_since(now));
         let early: &[audio::Sfx] = if first <= crate::last_man::TICKED_SECONDS {
             &[audio::Sfx::LastManTick]
@@ -6468,7 +6186,6 @@ fn the_last_man_countdown_ticks_nothing_before_its_ten_seconds() {
             .filter(|cmd| matches!(cmd, audio::Cmd::Sfx(audio::Sfx::LastManTick, _)))
             .count()
     };
-    // A clock offset puts the start a bit over the server's ten-second lead away.
     let ahead = now.saturating_duration_since(Instant::now());
     room.send(&ServerMsg::LastManStart {
         round: 6,
@@ -6498,7 +6215,6 @@ fn the_last_man_skips_a_long_intro_once_more_than_half_of_the_round_asks() {
     ready(&mut s, &mut now);
     let room = FakeRoom::new();
     prepare_last_man(&mut s, &mut now, &room, last_man_rules(10_000), None);
-    // Frames run ahead of the wall clock: the start is a second past the frames' time.
     let ahead = now.saturating_duration_since(Instant::now());
     room.send(&ServerMsg::LastManStart {
         round: 6,
@@ -7018,7 +6734,6 @@ fn a_last_man_ghost_strikes_an_alive_player_and_votes_for_the_next_twist() {
     assert!(shows(&c, "The Last Man"));
     assert!(shows(&c, "R6/10"));
     assert!(shows(&c, "Sprint"));
-    // Alive players only, never ourselves.
     assert_eq!(strike_targets(&c), [1, 3, 4, 5]);
     assert_snapshot("last-man-ghost", &screen(&c, &["fps"]));
 
@@ -7039,7 +6754,6 @@ fn a_last_man_ghost_strikes_an_alive_player_and_votes_for_the_next_twist() {
         }
     )));
 
-    // The strike is spent for this round: the board says so and takes no more.
     room.send(&ServerMsg::LastManState(ghost_snapshot(true)));
     assert!(wait_for(&mut s, &mut now, |s| {
         s.mp.as_ref()
@@ -7065,31 +6779,26 @@ fn the_last_man_play_overlay_cycles_with_tab_and_respects_scoreboard_hud() {
     let room = FakeRoom::new();
     start_last_man(&mut s, &mut now, &room, last_man_rules(8200));
 
-    // Compact mode (default): shows neighbors around Rin, hides distant eliminated Kuro.
     let c = frame(&mut s, now);
     assert!(shows(&c, "R6/10"));
     assert!(shows(&c, "> Rin"));
     assert!(!shows(&c, "Kuro"));
 
-    // Tab -> Minimal: keeps round/alive pill, drops individual rows.
     press(&mut s, KeyCode::Tab, now);
     let c = frame(&mut s, now);
     assert!(shows(&c, "R6/10"));
     assert!(!shows(&c, "> Rin"));
 
-    // Tab -> Hidden: hides the overlay completely.
     press(&mut s, KeyCode::Tab, now);
     let c = frame(&mut s, now);
     assert!(!shows(&c, "R6/10"));
     assert!(!shows(&c, "> Rin"));
 
-    // Tab -> Compact again.
     press(&mut s, KeyCode::Tab, now);
     let c = frame(&mut s, now);
     assert!(shows(&c, "R6/10"));
     assert!(shows(&c, "> Rin"));
 
-    // Shift+Tab (interface hidden) hides the overlay via Part::Scoreboard.
     s.cfg.interface_hidden = true;
     let c = frame(&mut s, now);
     assert!(!shows(&c, "R6/10"));
@@ -7107,7 +6816,6 @@ fn the_last_man_play_panel_ranks_the_table_by_points_lost_and_marks_strike_relat
     let room = FakeRoom::new();
     start_last_man(&mut s, &mut now, &room, last_man_rules(8_200));
     let mut standings = last_man_snapshot(false);
-    // Points lost order the table whatever the HP: Maeko, Kitsune, Rin, Oniko, Yuki.
     for (row, lost) in standings.players.iter_mut().zip([2, 6, 4, 8, 10]) {
         row.lost = lost;
     }
@@ -7174,7 +6882,6 @@ fn the_last_man_play_panel_ranks_the_table_by_points_lost_and_marks_strike_relat
         .observed_strikes()
         == Some((0, 1))));
     let hit = frame(&mut s, now);
-    // The header calls the hit out; the rows show no numbers.
     assert!(shows(&hit, "Hit by Oniko"));
     assert_eq!(
         hit.texts
@@ -7251,7 +6958,6 @@ fn a_last_man_watch_plays_out_a_stopped_round_before_its_results() {
     start_last_man_spectate(&mut s, &mut now, &room, vec![(1, "Maeko".into())]);
     let stopped = now;
     room.send(&ServerMsg::LastManStop { round: 6 });
-    // The players are SPECTATE_DELAY ahead: the stop must not cut the watch off at once.
     assert!(wait_for(&mut s, &mut now, |s| s
         .scene
         .screen_as::<Spectate>()
@@ -7698,7 +7404,6 @@ fn a_late_last_man_spectator_finds_the_players_past_a_skipped_intro() {
     let mut map = lobby_map(&s);
     map.mods = vec!["AH".into()];
     map.host_mods = true;
-    // The round started 20 s ago; its intro was skipped 5 s in, to 2 s before the first note.
     let clock = room.clock();
     room.send(&ServerMsg::Spectate {
         map,
@@ -7716,9 +7421,6 @@ fn a_late_last_man_spectator_finds_the_players_past_a_skipped_intro() {
     let time = s.scene.screen_as::<Spectate>().unwrap().view.games[0]
         .1
         .time();
-    // The harness clock runs ahead of the wall clock: measure the time since the skip on it. A
-    // game without audio still keeps some wall-clock time, hence the loose bound; ignoring the
-    // skip is off by the whole intro (15 s here).
     let skipped =
         s.mp.as_ref()
             .unwrap()
@@ -7844,7 +7546,6 @@ fn an_opened_last_man_is_a_note_that_joins_it_in_one_click() {
     assert_eq!(s.mp_status, "joining The Last Man...");
 }
 
-/// An online server that refuses every request, and the lobbies The Last Man was joined in.
 fn refusing_event_server() -> (String, Arc<Mutex<Vec<u32>>>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
@@ -8070,7 +7771,6 @@ fn the_live_featured_card_starts_spectating_once_the_map_is_available() {
     room.send(&ServerMsg::LastManState(standings));
     assert!(wait_for(&mut s, &mut now, |s| watch_tiles(s) == ids[1..]));
 
-    // A survivor's stream can resume scoring after the misses that would end an ordinary AH run.
     room.send(&ServerMsg::Inputs {
         from: 3,
         inputs: vec![(7000.0, 1)],
@@ -8168,8 +7868,6 @@ fn a_finished_last_man_is_not_joined_again_when_its_connection_drops() {
     assert!(joins.lock().unwrap().is_empty());
 }
 
-/// An online server that lets every Last Man join in and then closes the link: a lobby that
-/// keeps dropping its players.
 fn flapping_event_server() -> (String, Arc<Mutex<Vec<u32>>>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
@@ -8288,7 +7986,6 @@ fn a_room_link_that_drops_before_the_clock_syncs_still_reports_the_drop() {
         if let Some(stream) = out.lock().unwrap().take() {
             let _ = stream.shutdown(std::net::Shutdown::Write);
         }
-        // Pings are read and never answered: the clock never syncs.
         let mut sink = Vec::new();
         let _ = std::io::Read::read_to_end(&mut reader, &mut sink);
     });
@@ -8430,7 +8127,6 @@ fn a_contestant_still_without_the_map_sees_the_load_clock_and_a_retry() {
     }));
 }
 
-/// `count` contestants with long names, Rin (us, id 2) among them.
 fn crowd_snapshot(count: u32, started: bool, finished: bool) -> taiko_proto::last_man::Snapshot {
     use taiko_proto::last_man::{Snapshot, Standing};
 
@@ -8469,8 +8165,6 @@ fn crowd_snapshot(count: u32, started: bool, finished: bool) -> taiko_proto::las
     }
 }
 
-/// Saves `c` as `name`-`width`.png under `TAIKO_LAYOUT_SHOTS` and returns what the layout
-/// audit finds wrong with it.
 fn reviewed(c: &Canvas, name: &str, width: f32) -> Vec<String> {
     if let Some(dir) = std::env::var_os("TAIKO_LAYOUT_SHOTS") {
         let (w, h, rgb) = crate::debug::rasterize(c, 2.0);
@@ -8491,7 +8185,6 @@ fn event_of(s: &State) -> &last_man::Session {
 fn the_last_man_screens_fit_every_width_with_a_full_field() {
     let mut problems = Vec::new();
 
-    // The event lobby before the start, 50 players, the map loaded by some.
     let (mut s, mut now, room) = ghost_lobby(true);
     let upcoming = map_info();
     s.auto_fetched = Some(upcoming.hash);
@@ -8506,14 +8199,12 @@ fn the_last_man_screens_fit_every_width_with_a_full_field() {
         problems.extend(reviewed(&frame_on(&mut s, now, width), "lm-lobby", width));
     }
 
-    // A ghost's lobby mid-event: strikes and the twist vote.
     room.send(&ServerMsg::LastManState(ghost_snapshot(false)));
     assert!(wait_for(&mut s, &mut now, |s| event_of(s).snapshot.round == 6));
     for width in crate::layout_tests::WIDTHS {
         problems.extend(reviewed(&frame_on(&mut s, now, width), "lm-ghost", width));
     }
 
-    // The final standings of a full field.
     room.send(&ServerMsg::LastManState(crowd_snapshot(50, true, true)));
     assert!(wait_for(&mut s, &mut now, |s| event_of(s)
         .snapshot
@@ -8535,7 +8226,6 @@ fn the_last_man_screens_fit_every_width_with_a_full_field() {
         ));
     }
 
-    // Playing, hit by a player with a long name.
     let songs = Songs::new("last-man-review", &[maps::stream()]);
     let mut s = state_with(harness::config(), songs.entries());
     let mut now = Instant::now();
@@ -8559,8 +8249,6 @@ fn the_last_man_screens_fit_every_width_with_a_full_field() {
         problems.extend(reviewed(&frame_on(&mut s, now, width), "lm-play", width));
     }
 
-    // The same game watched by a ghost: the spectating banner over it. A spectating view
-    // only starts with audio, which tests don't have, so the banner is put on the play.
     s.play.as_mut().unwrap().view.banner =
         Some("SPECTATING  (1/50)  -  AnExtremelyLongPlayerName".into());
     for width in crate::layout_tests::WIDTHS {
@@ -8625,7 +8313,6 @@ fn the_last_man_round_intro_calls_out_the_duel_the_catch_up_and_a_curse() {
         "level on lives, not cursed: {shown}"
     );
 
-    // Two lives behind Maeko's three.
     let mut snapshot = last_man_snapshot(false);
     snapshot.players[1].lives = 1;
     room.send(&ServerMsg::LastManState(snapshot.clone()));
@@ -8639,7 +8326,6 @@ fn the_last_man_round_intro_calls_out_the_duel_the_catch_up_and_a_curse() {
         "{shown}"
     );
 
-    // A ghost's curse for this round, level on lives.
     snapshot.players[1].lives = 3;
     snapshot.players[1].curse = Some(6);
     room.send(&ServerMsg::LastManState(snapshot.clone()));
@@ -8650,7 +8336,6 @@ fn the_last_man_round_intro_calls_out_the_duel_the_catch_up_and_a_curse() {
     let shown = screen(&frame(&mut s, now), &[]);
     assert!(shown.contains("Ghost curse · Misses hurt more"), "{shown}");
 
-    // The final duel.
     snapshot.players[1].curse = None;
     snapshot.duel = true;
     room.send(&ServerMsg::LastManState(snapshot));
@@ -8860,7 +8545,6 @@ fn the_last_man_sidebar_shows_the_duel_and_who_is_cursed() {
     let c = frame(&mut s, now);
     assert!(shows(&c, "FINAL DUEL"));
     assert!(!shows(&c, "R6/10"));
-    // The cursed row (Maeko) gets a ghost mark before its stats.
     let curse_marks = c.shapes.len();
     let mut uncursed = last_man_snapshot(false);
     uncursed.duel = true;

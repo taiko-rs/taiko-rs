@@ -15,7 +15,6 @@ fn startup_update_gate_downloads_and_restarts_before_splash() {
     s.updater
         .set_test_state(update::Status::Checking, true, 0, 0);
 
-    // Before the label delay, only the dark ground is shown and the splash stays blocked.
     let c = frame_on(&mut s, t0 + Duration::from_millis(50), WIDTH);
     assert!(s.startup_blocking());
     assert!(s.splash.is_some());
@@ -24,7 +23,6 @@ fn startup_update_gate_downloads_and_restarts_before_splash() {
         "label should wait past the delay so fast checks don't flash"
     );
 
-    // After the label delay, the checking card appears while still holding back the splash.
     let c = frame_on(&mut s, t0 + Duration::from_millis(400), WIDTH);
     assert!(
         c.texts
@@ -35,7 +33,6 @@ fn startup_update_gate_downloads_and_restarts_before_splash() {
     );
     assert!(s.splash.is_some());
 
-    // Simulate download in progress with real byte counts.
     let total = 28 * 1024 * 1024;
     let done = 12 * 1024 * 1024;
     s.startup_update = Some(StartupUpdate {
@@ -77,8 +74,6 @@ fn startup_update_gate_downloads_and_restarts_before_splash() {
         .unwrap();
     }
 
-    // Once installed, the startup gate transitions into the smooth restart overlay without
-    // setting skip_splash (so the updated binary still plays the splash once).
     s.updater
         .set_test_state(update::Status::Installed, false, total, total);
     let c = frame_on(&mut s, t0 + Duration::from_millis(600), WIDTH);
@@ -156,7 +151,6 @@ fn background_installed_update_waits_for_player_instead_of_kicking() {
     s.updater
         .set_test_state(update::Status::Installed, false, 100, 100);
 
-    // Drawing and ticking in the menu must NOT auto-restart the client.
     let c = frame_on(&mut s, t0 + Duration::from_millis(100), WIDTH);
     assert!(!s.quit, "must not kick the player out of the menu");
     assert!(s.restarting.is_none());
@@ -176,7 +170,6 @@ fn background_installed_update_waits_for_player_instead_of_kicking() {
         "expected one-shot toast when background update finishes"
     );
 
-    // Clicking the badge starts the smooth restart with skip_splash = true.
     s.click(hit::Hit::Update, None);
     let r = s
         .restarting

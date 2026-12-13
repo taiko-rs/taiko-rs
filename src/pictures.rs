@@ -1,14 +1,3 @@
-//! A `.tko` map's own pictures (the layers of its clips), read from the map's folder.
-//!
-//! The canvas lists the pictures drawn each frame (`Canvas::pictures_wanted`); this loads them
-//! from the folder of the map being played or edited, off the main thread, squeezes each into a
-//! `render::PICTURE_CELL` square and hands it to the renderer (`Renderer::set_picture`). The
-//! picture keeps its own shape on screen: the canvas stretches the square back by its aspect.
-//!
-//! Animated GIF, WebP and PNG (APNG) pictures play: their frames are kept here and the one for
-//! the time the canvas asks (`Canvas::picture_times`, ms since the layer began, looping) goes
-//! into the slot whenever it changes.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,7 +7,6 @@ use std::time::{Duration, Instant};
 use crate::render::{PICTURE_CELL, PICTURE_SLOTS};
 use crate::services::workers::{self, Ticket};
 
-/// Larger files are left alone (a picture this big is a mistake, and a slow one).
 const MAX_BYTES: u64 = 24 * 1024 * 1024;
 
 /// Names starting with this are the download tab's result covers, read from
@@ -28,28 +16,17 @@ pub const COVER_PREFIX: &str = "@cover/";
 /// Names starting with this are read from a path of their own (`Canvas::picture_cover`).
 pub use crate::render::PATH_PICTURE_PREFIX as PATH_PREFIX;
 
-/// A picture that doesn't come from the followed map folder.
 fn external(name: &str) -> bool {
     name.starts_with(COVER_PREFIX) || name.starts_with(PATH_PREFIX)
 }
 
-/// At most this many pictures read by path at once (song select's cards and banner): flying
-/// through the list or spamming Random would start a read for every set passing by, and all of
-/// them decoding at once makes the game stutter. The ones still wanted next frame are asked again.
 const MAX_PATH_READS: usize = 3;
-/// How many read pictures go into their slots (and up to the GPU) a frame.
 const PLACE_PER_FRAME: usize = 3;
-/// How many of them may be pictures read by path (song select's banner, 2.7 MB each): one, or a
-/// fast scroll sent several up in one frame beside the cards' strips and the background.
 const PATH_PLACE_PER_FRAME: usize = 1;
-/// What one picture takes to send up: its cell, RGBA.
 const PICTURE_BYTES: usize = (PICTURE_CELL * PICTURE_CELL * 4) as usize;
 
-/// How long a picture that couldn't be read waits before it is looked for again.
 const RETRY: Duration = Duration::from_secs(2);
 
-/// What one animation's frames may take together: past it they're kept smaller, at the next of
-/// `SIDES`, and blown back up to the cell when shown.
 const MAX_ANIMATION_BYTES: usize = 160 << 20;
 const SIDES: [u32; 5] = [
     PICTURE_CELL,
@@ -62,10 +39,7 @@ const SIDES: [u32; 5] = [
     192,
     128,
 ];
-/// The most frames kept of one animation; it loops over those.
 const MAX_FRAMES: usize = 1200;
-/// Frames saved to show for 10 ms or less show for this long, as browsers do (a GIF saved with
-/// no delay means "as fast as you like", not "at once").
 const SHORT_DELAY_MS: f64 = 100.0;
 
 /// A picture read: its frames (one for a still), each a `side` square, premultiplied RGBA;
@@ -78,7 +52,6 @@ pub struct Image {
 }
 
 impl Image {
-    /// The frame at `t` ms into the animation (it loops).
     fn frame_at(&self, t: f64) -> usize {
         let total = self.ends.last().copied().unwrap_or(0.0);
         if self.frames.len() < 2 || total.is_nan() || total <= 0.0 || !t.is_finite() {
@@ -90,7 +63,6 @@ impl Image {
             .min(self.frames.len() - 1)
     }
 
-    /// Frame `i` as the slot takes it: a `PICTURE_CELL` square.
     fn cell(&self, i: usize) -> Vec<u8> {
         let px = &self.frames[i];
         if self.side == PICTURE_CELL {
@@ -108,30 +80,20 @@ impl Image {
     }
 }
 
-/// A picture read (none: called off before its turn, see `workers::Ticket`).
 type Loaded = (PathBuf, String, Option<Result<Image, String>>);
 
 pub struct Pictures {
     dir: Option<PathBuf>,
     slots: Arc<HashMap<String, (u32, f32)>>,
-    /// What each slot holds, by slot.
     held: Vec<Option<String>>,
-    /// Being read (each with the ticket that calls it off), or unreadable (and not asked again
-    /// for this folder).
     pending: HashMap<String, Ticket>,
     failed: Vec<String>,
-    /// When the failed ones are tried again (a file put in the folder later, or fixed).
     retry_at: Instant,
     uploads: Vec<(u32, Vec<u8>)>,
-    /// Read and waiting for their slot: a few go up a frame (`update`).
     arrived: Vec<(String, Image)>,
-    /// Where small copies of the pictures read by path are kept (`read_by_path`); none in tests.
     thumbs: Option<PathBuf>,
-    /// Calls off the copies being made ahead (`prewarm`).
     prewarm: Option<Arc<std::sync::atomic::AtomicBool>>,
-    /// Holds them while a song is played (`hold`).
     paused: Arc<std::sync::atomic::AtomicBool>,
-    /// The animated pictures in slots, and the frame each slot shows.
     playing: HashMap<String, (Image, usize)>,
     tx: Sender<Loaded>,
     rx: Receiver<Loaded>,
@@ -168,7 +130,6 @@ impl Pictures {
         self.slots.clone()
     }
 
-    /// Tests: `name` is in a slot, `aspect` wide per unit high, as if it had been read.
     #[cfg(test)]
     pub fn pretend_loaded(&mut self, name: &str, aspect: f32) {
         let mut slots = (*self.slots).clone();
@@ -177,9 +138,6 @@ impl Pictures {
         self.slots = Arc::new(slots);
     }
 
-    /// Makes the small copies of the pictures at `paths` that aren't made yet, on a thread of
-    /// its own, one at a time with a pause between: song select's cards then read in a few ms
-    /// each, the first time they're seen too. A new call stops the last one's work.
     pub fn prewarm(&mut self, paths: Vec<PathBuf>) {
         use std::sync::atomic::{AtomicBool, Ordering};
         let Some(thumbs) = self.thumbs.clone() else {
@@ -195,7 +153,6 @@ impl Pictures {
             .name("picture copies".into())
             .spawn(move || {
                 lower_priority();
-                // The copies made as PNGs (`THUMB_VERSION` 2) are no longer read.
                 for old in std::fs::read_dir(&thumbs).into_iter().flatten().flatten() {
                     if !wait_turn(&stop, &paused) {
                         return;
@@ -227,12 +184,10 @@ impl Pictures {
         }
     }
 
-    /// Holds the copies being made ahead while a song is played (`on`), or lets them go on.
     pub fn hold(&self, on: bool) {
         self.paused.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Tests: the copies made ahead are held.
     #[cfg(test)]
     pub fn held(&self) -> bool {
         self.paused.load(std::sync::atomic::Ordering::Relaxed)
@@ -242,9 +197,6 @@ impl Pictures {
         std::mem::take(&mut self.uploads)
     }
 
-    /// Follows the map folder `dir`, loads the pictures `wanted` (lowercase file names) and
-    /// moves the animated ones to their frames at `times` (ms into them, by name).
-    /// Tests: with a whole frame's budget each call.
     #[cfg(test)]
     pub fn update(
         &mut self,
@@ -283,7 +235,6 @@ impl Pictures {
         budget: &mut usize,
     ) {
         if self.dir.as_deref() != dir {
-            // The covers and the pictures read by path don't come from the folder: they stay.
             let cover = |n: &String| external(n);
             self.dir = dir.map(Path::to_path_buf);
             let slots = Arc::make_mut(&mut self.slots);
@@ -314,7 +265,6 @@ impl Pictures {
             if !ours {
                 continue;
             }
-            // Called off: nothing came, and it's asked again if it's wanted again.
             let Some(got) = got else {
                 continue;
             };
@@ -328,9 +278,6 @@ impl Pictures {
                 }
             }
         }
-        // A few a frame go into their slots and up to the GPU (up to 3 MB each: many in one frame
-        // is a hitch), drawn ones first in draw order, then preloaded ones in timeline order. Read
-        // ones no longer drawn wait their turn; past a texture's worth the oldest are let go.
         let mut by_path = 0;
         for _ in 0..PLACE_PER_FRAME {
             let path_blocked = by_path >= PATH_PLACE_PER_FRAME || *budget < PICTURE_BYTES;
@@ -364,8 +311,6 @@ impl Pictures {
         }
         let over = self.arrived.len().saturating_sub(PICTURE_SLOTS as usize);
         self.arrived.drain(..over);
-        // A picture read by path no longer drawn (the banner of a set the selection has left) is
-        // called off: the reading threads skip it instead of decoding it for nothing.
         self.pending.retain(|n, ticket| {
             let keep = !n.starts_with(PATH_PREFIX) || wanted.contains(n);
             if !keep {
@@ -393,7 +338,6 @@ impl Pictures {
             {
                 continue;
             }
-            // Read by path: the file the canvas named it for (no folder to stay inside).
             if name.starts_with(PATH_PREFIX) {
                 let Some((dir, file)) = paths
                     .iter()
@@ -431,7 +375,6 @@ impl Pictures {
                 self.retry_at = Instant::now() + RETRY;
                 continue;
             }
-            // A map's own pictures and the covers are read whenever they were asked for.
             let ticket = Ticket::default();
             self.pending.insert(name.clone(), ticket.clone());
             let (tx, name, file) = (self.tx.clone(), name.clone(), file.to_string());
@@ -450,16 +393,12 @@ impl Pictures {
             let i = image.frame_at(*t);
             if i != *shown {
                 *shown = i;
-                // A frame not yet on the GPU is replaced, not queued behind.
                 self.uploads.retain(|(s, _)| *s != slot);
                 self.uploads.push((slot, image.cell(i)));
             }
         }
     }
 
-    /// Picks a slot for `name`: a free one, one holding a picture neither drawn nor preloaded, or
-    /// (when `name` is drawn or earlier in `preload`) the non-drawn slot furthest ahead in
-    /// `preload`.
     fn pick_slot(&self, name: &str, wanted: &[String], preload: &[String]) -> Option<usize> {
         if let Some(slot) = self.held.iter().position(Option::is_none) {
             return Some(slot);
@@ -492,7 +431,6 @@ impl Pictures {
         }
     }
 
-    /// Puts a loaded picture in `slot` and queues its first frame for upload.
     fn place_at(&mut self, slot: usize, name: String, image: Image) {
         let slots = Arc::make_mut(&mut self.slots);
         if let Some(old) = self.held[slot].take() {
@@ -511,7 +449,6 @@ impl Pictures {
 
 pub use crate::tko::clips::safe_name;
 
-/// The picture `name` in `dir` (matched ignoring case, as maps from Windows expect).
 fn read(dir: &Path, name: &str) -> Result<Image, String> {
     let path = locate(dir, name);
     let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
@@ -522,10 +459,6 @@ fn read(dir: &Path, name: &str) -> Result<Image, String> {
     decode(&bytes)
 }
 
-/// Where the small copy of the picture at `path` goes in `thumbs` (by the file, its size and
-/// when it was changed, and the cell's size), and the copy if it's there.
-/// The small copies' kind, in their names: 1 were default-quality JPEGs, 2 were PNGs (huge on
-/// large libraries), 3 are quality-85 JPEGs with a disk budget.
 const THUMB_VERSION: u32 = 3;
 const THUMB_JPEG_QUALITY: u8 = 85;
 const MAX_THUMB_CACHE_BYTES: u64 = 128 * 1024 * 1024;
@@ -537,8 +470,6 @@ pub(crate) fn encode_jpeg(rgb: &image::RgbImage, quality: u8) -> Option<Vec<u8>>
     Some(out)
 }
 
-/// Drops the oldest cached files with `ext` in `dir` until total size is at most `max_bytes`.
-/// Returns the remaining total size in bytes.
 pub(crate) fn prune_cache(dir: &Path, ext: &str, max_bytes: u64) -> u64 {
     let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = std::fs::read_dir(dir)
         .into_iter()
@@ -588,10 +519,6 @@ fn thumb_path(path: &Path, thumbs: &Path) -> Option<(PathBuf, Option<PathBuf>)> 
     Some((stem, found))
 }
 
-/// `read`, for a picture read by path (song select's backgrounds), through a small copy of it
-/// in `thumbs`: the copy is the picture no wider or taller than a cell (its own shape kept, so
-/// its aspect too), encoded as a quality-85 JPEG to keep large libraries compact on disk.
-/// Animations aren't copied.
 fn read_by_path(dir: &Path, name: &str, thumbs: Option<&Path>) -> Result<Image, String> {
     let path = locate(dir, name);
     let Some((stem, found)) = thumbs.and_then(|t| thumb_path(&path, t)) else {
@@ -630,7 +557,6 @@ fn read_by_path(dir: &Path, name: &str, thumbs: Option<&Path>) -> Result<Image, 
     Ok(still(small))
 }
 
-/// A still picture, squeezed into its cell.
 fn still(img: image::DynamicImage) -> Image {
     let aspect = img.width().max(1) as f32 / img.height().max(1) as f32;
     Image {
@@ -641,7 +567,6 @@ fn still(img: image::DynamicImage) -> Image {
     }
 }
 
-/// The file `name` in `dir`, matched ignoring case when it isn't there as written.
 fn locate(dir: &Path, name: &str) -> PathBuf {
     let mut path = dir.join(name);
     if !path.is_file()
@@ -662,12 +587,10 @@ fn locate(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
-/// `bytes` (an image file), every frame of it if it is animated.
 pub fn decode(bytes: &[u8]) -> Result<Image, String> {
     decode_within(bytes, MAX_ANIMATION_BYTES)
 }
 
-/// `decode`, an animation's frames kept within `budget` bytes.
 fn decode_within(bytes: &[u8], budget: usize) -> Result<Image, String> {
     use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
     use image::{AnimationDecoder, ImageFormat};
@@ -721,7 +644,6 @@ fn decode_within(bytes: &[u8], budget: usize) -> Result<Image, String> {
         if image.frames.is_empty() {
             image.aspect = buf.width().max(1) as f32 / buf.height().max(1) as f32;
         }
-        // Too many for this size: those kept so far go down to the next one.
         let count = image.frames.len() + 1;
         while count * (image.side as usize).pow(2) * 4 > budget {
             let Some(&next) = SIDES.iter().find(|&&s| s < image.side) else {
@@ -746,8 +668,6 @@ fn decode_within(bytes: &[u8], budget: usize) -> Result<Image, String> {
     Ok(image)
 }
 
-/// `img` squeezed into a `side` square (premultiplied first when `straight`, as image files
-/// are).
 fn squeeze(img: image::RgbaImage, side: u32, straight: bool) -> Vec<u8> {
     let mut px =
         image::imageops::resize(&img, side, side, image::imageops::FilterType::Triangle).into_raw();
@@ -790,7 +710,6 @@ pub fn cell(bytes: &[u8]) -> Result<(Vec<u8>, f32), String> {
     Ok((px, aspect))
 }
 
-/// Whether `name` is a kind of picture a map can show.
 pub fn is_picture(name: &str) -> bool {
     let l = name.to_ascii_lowercase();
     [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"]
@@ -798,7 +717,6 @@ pub fn is_picture(name: &str) -> bool {
         .any(|x| l.ends_with(x))
 }
 
-/// Whether `name` is a video (which a map can't show: see the editor's hint on dropping one).
 pub fn is_video(name: &str) -> bool {
     let l = name.to_ascii_lowercase();
     [".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v"]
@@ -821,12 +739,8 @@ pub fn in_folder(dir: &Path) -> Vec<String> {
     out
 }
 
-/// How often work held while a song is played looks again whether it may go on.
 const HELD_POLL: Duration = Duration::from_millis(100);
 
-/// For work made ahead (`prewarm`), before each piece: waits while it's `held` (a song being
-/// played: decoding pictures takes a whole core, which a low-end CPU can't spare without the game
-/// stuttering), and says whether to go on at all (false once `stop`ped).
 pub(crate) fn wait_turn(
     stop: &std::sync::atomic::AtomicBool,
     held: &std::sync::atomic::AtomicBool,
@@ -838,9 +752,6 @@ pub(crate) fn wait_turn(
     !stop.load(Ordering::Relaxed)
 }
 
-/// Puts the calling thread at the lowest priority (Linux: nice 19, Windows: the lowest thread
-/// priority; this thread alone), so work made ahead only takes the CPU the game and the desktop
-/// leave.
 pub(crate) fn lower_priority() {
     workers::set_priority(workers::Priority::Lowest);
 }
@@ -890,7 +801,6 @@ mod tests {
         107, 78, 108, 190, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
     ];
 
-    /// A GIF of `frames` (colours) `w`×`h`, each shown `delays` ms (in tens, as GIF keeps them).
     fn gif(w: u32, h: u32, frames: &[([u8; 4], u32)]) -> Vec<u8> {
         use image::codecs::gif::{GifEncoder, Repeat};
         use image::{Delay, Frame};
@@ -917,7 +827,6 @@ mod tests {
         let red = [255, 0, 0, 255];
         let green = [0, 255, 0, 255];
         let blue = [0, 0, 255, 255];
-        // A frame saved with no delay shows for 100 ms, as in a browser.
         let img = decode(&gif(30, 10, &[(red, 100), (green, 0), (blue, 50)])).unwrap();
         assert_eq!(img.frames.len(), 3);
         assert_eq!(img.ends, vec![100.0, 200.0, 250.0]);
@@ -942,7 +851,6 @@ mod tests {
             img.cell(2).len(),
             (PICTURE_CELL * PICTURE_CELL * 4) as usize
         );
-        // A GIF of one frame is a still.
         let still = decode(&gif(4, 4, &[(red, 100)])).unwrap();
         assert_eq!(still.frames.len(), 1);
         assert_eq!(still.frame_at(500.0), 0);
@@ -956,7 +864,6 @@ mod tests {
             assert_eq!(img.ends, vec![100.0, 140.0, 200.0], "{what}");
             assert!((img.aspect - 2.0).abs() < 1e-6, "{what}");
             assert_eq!(&img.frames[0][..4], &[255, 0, 0, 255], "{what}");
-            // Half see-through blue, premultiplied.
             let p = &img.frames[2][..4];
             assert!(
                 p[2].abs_diff(128) <= 1 && p[3].abs_diff(128) <= 1,
@@ -970,7 +877,6 @@ mod tests {
 
     #[test]
     fn a_long_animation_is_kept_smaller_and_shown_full_size() {
-        // Room for 4 full-size frames: 20 go down to fit.
         let budget = 4 * (PICTURE_CELL as usize).pow(2) * 4;
         let frames: Vec<([u8; 4], u32)> = (0..20u32)
             .map(|i| ([i as u8 * 10, 0, 0, 255], 400))
@@ -992,8 +898,6 @@ mod tests {
         assert_eq!(shown.len(), (PICTURE_CELL * PICTURE_CELL * 4) as usize);
         assert_eq!(shown[0], 150, "the frame's colour, blown up");
         assert_eq!(img.ends.last().copied(), Some(8000.0));
-        // Past the smallest size, what fits is kept and the rest dropped... never more than the
-        // frame cap.
         assert!(MAX_FRAMES * (SIDES[SIDES.len() - 1] as usize).pow(2) * 4 <= MAX_ANIMATION_BYTES);
     }
 
@@ -1022,7 +926,6 @@ mod tests {
         assert_eq!(first.len(), 2, "each picture once");
         let fx = first.iter().find(|u| u.0 == slot).unwrap();
         assert_eq!(&fx.1[..4], &red);
-        // Same frame: nothing goes up again; the next frame: just the animation's.
         p.update(Some(&dir), &wanted, &at(50.0), &[]);
         assert!(p.take_uploads().is_empty());
         p.update(Some(&dir), &wanted, &at(150.0), &[]);
@@ -1030,13 +933,11 @@ mod tests {
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].0, slot);
         assert_eq!(&next[0].1[..4], &green);
-        // Two frames within one: only the last goes up.
         p.update(Some(&dir), &wanted, &at(210.0), &[]);
         p.update(Some(&dir), &wanted, &at(310.0), &[]);
         let ups = p.take_uploads();
         assert_eq!(ups.len(), 1);
         assert_eq!(&ups[0].1[..4], &green, "310 ms: the second frame again");
-        // Another folder: the animation goes with it.
         p.update(None, &wanted, &at(0.0), &[]);
         assert!(p.playing.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1055,7 +956,6 @@ mod tests {
         assert!(!waiter.is_finished(), "held: it waits");
         held.store(false, Ordering::Relaxed);
         assert!(waiter.join().unwrap(), "let go: it goes on");
-        // Stopped while held: it ends at once instead of waiting for the song to end.
         held.store(true, Ordering::Relaxed);
         let (s, h) = (stop.clone(), held.clone());
         let waiter = std::thread::spawn(move || wait_turn(&s, &h));
@@ -1081,7 +981,6 @@ mod tests {
         p.update(None, &wanted, &[], &paths);
         assert_eq!(p.pending.len(), MAX_PATH_READS, "only a few read at once");
         let mut most = 0;
-        // By a deadline, not a count of tries: a slow CI runner reads them in seconds.
         let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < until {
             p.update(None, &wanted, &[], &paths);
@@ -1116,7 +1015,6 @@ mod tests {
         p.update_within(None, &[], &[], &[], &[], &mut budget);
         assert_eq!(p.slots().len(), 1, "one banner a frame");
         assert_eq!(budget, crate::UPLOAD_BUDGET - PICTURE_BYTES);
-        // Something else took the frame's budget first: none this frame.
         let mut budget = PICTURE_BYTES - 1;
         p.update_within(None, &[], &[], &[], &[], &mut budget);
         assert_eq!(p.slots().len(), 1, "it waits");
@@ -1135,11 +1033,9 @@ mod tests {
         let mut p = Pictures::default();
         p.update(None, std::slice::from_ref(&key), &[], &paths);
         let ticket = p.pending.get(&key).cloned().expect("asked for");
-        // The selection moved on: its banner isn't drawn any more.
         p.update(None, &[], &[], &paths);
         assert!(!p.pending.contains_key(&key), "no longer waited for");
         assert!(!ticket.wanted() || p.failed.contains(&key));
-        // A map's own picture (no path of its own) is read whether drawn this frame or not.
         p.update(Some(&dir), &["layer.png".to_string()], &[], &[]);
         let own = p.pending.get("layer.png").cloned();
         p.update(Some(&dir), &[], &[], &[]);
@@ -1167,7 +1063,6 @@ mod tests {
             small.height().abs_diff(PICTURE_CELL / 2) <= 1,
             "its shape kept"
         );
-        // Read again: from the copy, the same shape and size.
         let again = read_by_path(&dir, "bg.png", Some(&thumbs)).unwrap();
         assert_eq!((again.aspect, again.side), (first.aspect, first.side));
         assert!((again.aspect - 2.0).abs() < 0.01, "{}", again.aspect);
@@ -1175,7 +1070,6 @@ mod tests {
             again.frames[0].len(),
             (PICTURE_CELL * PICTURE_CELL * 4) as usize
         );
-        // The picture changed: a copy of its own.
         std::fs::write(dir.join("BG.png"), png(big, big, [0, 0, 200, 255])).unwrap();
         let changed = read_by_path(&dir, "bg.png", Some(&thumbs)).unwrap();
         assert!((changed.aspect - 1.0).abs() < 0.01, "{}", changed.aspect);
@@ -1189,7 +1083,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let (dir, thumbs) = (base.join("set"), base.join("thumbs"));
         std::fs::create_dir_all(&dir).unwrap();
-        // Dark red over its left half, dark blue over its right: a card's shade over a picture.
         let (w, h) = (PICTURE_CELL * 2, PICTURE_CELL);
         let img = image::RgbaImage::from_fn(w, h, |x, _| {
             if x < w / 2 {
@@ -1203,7 +1096,6 @@ mod tests {
         let (_, made) = thumb_path(&locate(&dir, "bg.png"), &thumbs).unwrap();
         let bytes = std::fs::read(made.expect("a copy")).unwrap();
         let copy = image::load_from_memory(&bytes).unwrap().to_rgb8();
-        // Away from where the two meet, quality-85 JPEG keeps flat colours within +-2.
         let edge = copy.width() / 2;
         for (x, _, p) in copy.enumerate_pixels() {
             if x + 8 < edge {
@@ -1271,7 +1163,6 @@ mod tests {
         assert_eq!(p.slots().get("logo.png").map(|s| s.1), Some(2.0));
         assert_eq!(p.take_uploads().len(), 1);
         assert_eq!(p.failed, vec!["missing.png".to_string()]);
-        // Put in the folder afterwards, it is found on a later look (not straight away).
         std::fs::write(dir.join("missing.png"), png(10, 10, [0, 0, 0, 255])).unwrap();
         p.update(Some(&dir), &wanted, &[], &[]);
         assert!(!p.slots().contains_key("missing.png"));
@@ -1284,7 +1175,6 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(p.slots().contains_key("missing.png"), "{:?}", p.failed);
-        // Another folder: nothing of this one is kept.
         p.update(None, &wanted, &[], &[]);
         assert!(p.slots().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1299,7 +1189,6 @@ mod tests {
         let name = format!("{COVER_PREFIX}{file}");
         let mut p = Pictures::default();
         let wanted = vec![name.clone()];
-        // Without a map folder too.
         for _ in 0..400 {
             p.update(None, &wanted, &[], &[]);
             if p.slots().contains_key(&name) {
@@ -1313,7 +1202,6 @@ mod tests {
             p.slots().contains_key(&name),
             "a cover outlives the map folder"
         );
-        // Nothing climbs out of the covers' folder either.
         let bad = format!("{COVER_PREFIX}../x.png");
         p.update(None, std::slice::from_ref(&bad), &[], &[]);
         assert!(p.failed.contains(&bad));
@@ -1325,7 +1213,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("taiko-rs-by-path-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("Set A")).unwrap();
-        // The file as a map names it, in another case than on disk.
         std::fs::write(
             dir.join("Set A").join("BG.png"),
             png(32, 18, [1, 2, 3, 255]),
@@ -1357,7 +1244,6 @@ mod tests {
         );
         p.update(Some(&dir), &wanted, &[], &paths);
         assert!(p.slots().contains_key(&name), "it outlives the map folder");
-        // Without its path given there's nothing to read: it isn't asked for or failed.
         let other = crate::render::path_picture_key(&dir.join("nope.png"));
         p.update(None, std::slice::from_ref(&other), &[], &[]);
         assert!(!p.pending.contains_key(&other) && !p.failed.contains(&other));
@@ -1373,7 +1259,6 @@ mod tests {
             aspect: 1.0,
         };
         let mut p = Pictures::default();
-        // Workers completed out of order (4th before 1st): timeline order in `preload` wins.
         let preload: Vec<String> = (1..=4).map(|i| format!("p{i}.png")).collect();
         for i in (1..=4).rev() {
             p.arrived.push((format!("p{i}.png"), still()));
@@ -1393,8 +1278,6 @@ mod tests {
         p.update_within(None, &[], &preload, &[], &[], &mut budget);
         assert!(p.slots().contains_key("p4.png"), "placed on next frame");
 
-        // When all slots are full with preloaded clips, an earlier clip evicts the furthest
-        // upcoming clip rather than an earlier one.
         let mut full = Pictures::default();
         let timeline: Vec<String> = (0..=PICTURE_SLOTS as usize)
             .map(|i| format!("clip{i:02}.png"))
@@ -1420,7 +1303,6 @@ mod tests {
             "earlier clips stay in their slots"
         );
 
-        // Leaving the map folder cancels pending map picture reads and clears all map state.
         let dir =
             std::env::temp_dir().join(format!("taiko-rs-pictures-cancel-{}", std::process::id()));
         let mut leaving = Pictures::default();

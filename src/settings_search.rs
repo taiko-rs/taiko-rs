@@ -1,6 +1,3 @@
-//! Finding a setting by what it's called, in any of the game's languages whichever one is on, by
-//! what people call it instead, by what it says it does, or by the key it's on.
-
 use std::sync::OnceLock;
 
 use crate::lang::{self, Lang};
@@ -43,7 +40,6 @@ fn entries() -> &'static [Entry] {
     })
 }
 
-/// How well `word` is found in `text`: from its start 0, from a word's start 1, inside a word 2.
 fn found(text: &str, word: &str) -> Option<u32> {
     let mut best = None;
     for (at, _) in text.match_indices(word) {
@@ -57,7 +53,6 @@ fn found(text: &str, word: &str) -> Option<u32> {
     best
 }
 
-/// How far down the list a setting goes for `word`; None if it doesn't have it.
 fn rank(entry: &Entry, key: &str, word: &str) -> Option<u32> {
     found(&entry.label, word)
         .or_else(|| {
@@ -69,7 +64,6 @@ fn rank(entry: &Entry, key: &str, word: &str) -> Option<u32> {
         .or_else(|| found(&entry.help, word).map(|_| 6))
 }
 
-/// The same keys pressed on the other keyboard layout (`pderr` for `звук`).
 fn other_layout(text: &str) -> String {
     const EN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
     const RU: &str = "йцукенгшщзхъфывапролджэячсмитьбюе";
@@ -85,8 +79,6 @@ fn other_layout(text: &str) -> String {
         .collect()
 }
 
-/// The rows of `ITEMS` matching `query`, best first. `key` gives a key setting's key as shown and
-/// `shown` whether a row is in the list at all.
 pub fn find(query: &str, key: &dyn Fn(Item) -> String, shown: &dyn Fn(Item) -> bool) -> Vec<usize> {
     let run = |query: &str| {
         let words: Vec<&str> = query.split_whitespace().collect();
@@ -107,7 +99,6 @@ pub fn find(query: &str, key: &dyn Fn(Item) -> String, shown: &dyn Fn(Item) -> b
                 Some((total, i))
             })
             .collect();
-        // A tie goes to the setting itself over a hotkey for it.
         hits.sort_by_key(|&(rank, i)| (rank, ITEMS[i].1.kind() == Kind::Key));
         hits.into_iter().map(|(_, i)| i).collect::<Vec<usize>>()
     };

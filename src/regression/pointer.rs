@@ -1,9 +1,3 @@
-//! The song preview and the pointer: its autoplay box, seek graph and play button take clicks,
-//! the wheel and the hover cursor only where nothing is drawn over them.
-//!
-//! These clients have no sound, so song select's graph never gets music to seek in; the
-//! fullscreen preview's graph seeks without it.
-
 use super::harness::{self, *};
 use super::maps;
 use crate::hit::{Hit, HitBox};
@@ -19,15 +13,12 @@ fn client(tag: &str) -> (State, Songs, Instant) {
     (s, songs, now)
 }
 
-/// Draws the next frame. Its clickable areas are kept in `State::hits` (the canvas is handed
-/// back with the frame before's): what the pointer meets until the frame after.
 fn next_frame<'a>(s: &'a mut State, now: &mut Instant) -> &'a [HitBox] {
     *now += Duration::from_millis(16);
     frame(s, *now);
     &s.hits
 }
 
-/// The preview's own areas on a frame, in drawing order.
 fn regions(hits: &[HitBox]) -> Vec<[f32; 4]> {
     hits.iter()
         .filter(|h| matches!(h.hit, Hit::Preview))
@@ -43,7 +34,6 @@ fn middle([x, y, w, h]: [f32; 4]) -> (f32, f32) {
     (x + w / 2.0, y + h / 2.0)
 }
 
-/// A spot of `rect` where `want` is the topmost thing in `hits`.
 fn spot_where(
     hits: &[HitBox],
     [x, y, w, h]: [f32; 4],
@@ -55,7 +45,6 @@ fn spot_where(
         .find(|&(px, py)| top(hits, px, py).is_some_and(want))
 }
 
-/// Moves the pointer to (`x`, `y`) in virtual units; the cursor shown there.
 fn point(s: &mut State, (x, y): (f32, f32)) -> CursorIcon {
     let k = (s.window_h / render::VIRTUAL_HEIGHT) as f64;
     let (px, py) = (x as f64 * k, y as f64 * k);
@@ -69,8 +58,6 @@ fn click(s: &mut State) {
     s.mouse_button(false, None);
 }
 
-/// Song select's autoplay box and seek graph (the play button shows only once a start point is
-/// picked, which takes music: `preview`'s own tests draw it).
 fn box_and_graph(hits: &[HitBox]) -> ([f32; 4], [f32; 4]) {
     match regions(hits)[..] {
         [b, g] => (b, g),
@@ -78,13 +65,11 @@ fn box_and_graph(hits: &[HitBox]) -> ([f32; 4], [f32; 4]) {
     }
 }
 
-/// From song select, a click on the autoplay box: the fullscreen preview, and its graph.
 fn open_fullscreen(s: &mut State, now: &mut Instant) -> [f32; 4] {
     let hits = next_frame(s, now).to_vec();
     point(s, middle(box_and_graph(&hits).0));
     click(s);
     assert_eq!(scene_name(s), "Preview");
-    // Past the fade between screens.
     s.scene_since = *now - Duration::from_secs(5);
     let hits = next_frame(s, now).to_vec();
     match regions(&hits)[..] {
@@ -99,7 +84,6 @@ fn with_nothing_over_it_the_preview_takes_the_pointer() {
     let hits = next_frame(&mut s, &mut now).to_vec();
     let (bx, graph) = box_and_graph(&hits);
 
-    // The graph before its music: on top, but nothing to seek in, so no hand and no seek.
     let on_graph = middle(graph);
     assert!(s.preview_on_top(on_graph.0, on_graph.1));
     assert_eq!(point(&mut s, on_graph), CursorIcon::Default);
@@ -297,7 +281,6 @@ fn the_mod_select_and_open_drop_downs_keep_the_pointer_off_the_preview() {
     assert!(!s.preview_on_top(x, y), "a settings drop-down");
     s.settings_ui.dropdown = None;
 
-    // The download tab's drop-down is drawn before the preview, its click-away area under it.
     s.scene = crate::screens::download::Download::scene();
     assert!(s.preview_on_top(x, y));
     s.browse.menu = Some(browse::Menu::Sort);
@@ -311,8 +294,6 @@ fn the_mod_select_and_open_drop_downs_keep_the_pointer_off_the_preview() {
 fn anything_drawn_over_the_preview_takes_the_pointer_and_the_wheel() {
     let (mut s, _songs, mut now) = client("pointer-overlay");
     let graph = open_fullscreen(&mut s, &mut now);
-    // The wheel resizes the playfield here (down: it starts full screen) wherever the graph
-    // doesn't take it.
     s.cfg.wheel_resizes_playfield = true;
     let area = s.cfg.playfield_area.describe();
     let on_graph = middle(graph);
@@ -324,7 +305,6 @@ fn anything_drawn_over_the_preview_takes_the_pointer_and_the_wheel() {
         "the graph takes the wheel"
     );
 
-    // An overlay over the whole screen, drawn after the preview.
     next_frame(&mut s, &mut now);
     s.hits.push(HitBox {
         rect: [0.0, 0.0, f32::MAX, render::VIRTUAL_HEIGHT],

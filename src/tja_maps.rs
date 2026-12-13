@@ -1,14 +1,3 @@
-//! TJA charts in the library (`taiko_logic::tja` reads them). A `.tja` file holds every course
-//! of a song, and each course is an entry of its own, at the file's path with `#` and the
-//! course after it (`song.tja#oni`), so everything that tells maps apart by their path keeps
-//! doing so, and the entry's folder is the file's. Nothing opens that path as a file:
-//! `beatmap::load`, `beatmap::read_meta_file`, `library::file_stats`, `Entry::hash` and the
-//! map info read the `.tja` it names.
-//!
-//! TJA charts are read from their own folder only (`folder_for`, `Tja` beside `Custom` unless
-//! the settings name another), never from osu!'s Songs, and stay on this computer: their plays
-//! go to no server.
-
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
@@ -16,19 +5,14 @@ use taiko_logic::tja::{self, Course, CourseKind, Song};
 
 use crate::beatmap::{Beatmap, Meta};
 
-/// The TJA folders the library has read (`add_root`). Only ever added to, so a file read
-/// while another test runs is never taken for one of them.
 static ROOTS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
-/// The TJA folder for the folder picked in settings: that one, else `Tja` in the game's data
-/// folder (`config::tja_dir`; None in tests that pick none).
 pub fn folder_for(picked: Option<&Path>) -> Option<PathBuf> {
     picked
         .map(Path::to_path_buf)
         .or_else(crate::config::tja_dir)
 }
 
-/// Makes `dir` a folder `.tja` files are read from.
 pub fn add_root(dir: &Path) {
     let mut roots = ROOTS.write().unwrap_or_else(|e| e.into_inner());
     if !roots.iter().any(|r| r == dir) {
@@ -36,7 +20,6 @@ pub fn add_root(dir: &Path) {
     }
 }
 
-/// Whether `dir` is a TJA folder itself.
 pub fn is_root(dir: &Path) -> bool {
     ROOTS
         .read()
@@ -45,7 +28,6 @@ pub fn is_root(dir: &Path) -> bool {
         .any(|r| r == dir)
 }
 
-/// The TJA folder `path` is in (the innermost, if one is in another).
 pub fn root_of(path: &Path) -> Option<PathBuf> {
     ROOTS
         .read()
@@ -56,7 +38,6 @@ pub fn root_of(path: &Path) -> Option<PathBuf> {
         .cloned()
 }
 
-/// Whether `path` is in a TJA folder, where `.tja` files are read.
 pub fn in_folder(path: &Path) -> bool {
     ROOTS
         .read()
@@ -65,13 +46,11 @@ pub fn in_folder(path: &Path) -> bool {
         .any(|r| path.starts_with(r))
 }
 
-/// A `.tja` file, by its name.
 pub fn is_tja_file(path: &Path) -> bool {
     path.extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("tja"))
 }
 
-/// The entry path of course `kind` of the chart file `file`.
 pub fn course_path(file: &Path, kind: CourseKind) -> PathBuf {
     let mut path = file.as_os_str().to_owned();
     path.push("#");
@@ -79,7 +58,6 @@ pub fn course_path(file: &Path, kind: CourseKind) -> PathBuf {
     path.into()
 }
 
-/// The chart file and course an entry path names; None for any other path.
 pub fn split(path: &Path) -> Option<(PathBuf, CourseKind)> {
     let name = path.file_name()?.to_str()?;
     let (file, course) = name.rsplit_once('#')?;
@@ -89,23 +67,19 @@ pub fn split(path: &Path) -> Option<(PathBuf, CourseKind)> {
     Some((path.with_file_name(file), CourseKind::parse(course)?))
 }
 
-/// The file a library path is read from: a TJA course's chart file, else the path itself.
 pub fn file_of(path: &Path) -> PathBuf {
     split(path).map_or_else(|| path.to_path_buf(), |(file, _)| file)
 }
 
-/// Whether `path` is a TJA course's entry path.
 pub fn is_course(path: &Path) -> bool {
     split(path).is_some()
 }
 
-/// The chart file at `file`, read.
 pub fn read(file: &Path) -> Result<Song, String> {
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     tja::parse_bytes(&bytes).map_err(|e| format!("{}: {e}", file.display()))
 }
 
-/// The course an entry path names, read from its file.
 pub fn course(path: &Path) -> Result<Course, String> {
     let (file, kind) =
         split(path).ok_or_else(|| format!("{}: not a TJA course", path.display()))?;
@@ -128,12 +102,10 @@ pub fn entries(file: &Path) -> Option<Vec<(PathBuf, Meta)>> {
     )
 }
 
-/// A course's chart, for play.
 pub fn load(path: &Path) -> Result<Beatmap, String> {
     course(path).map(|c| c.map)
 }
 
-/// A course's chart as its online board knows it, sent with its plays.
 pub fn board(path: &Path) -> Option<taiko_logic::tja::BoardChart> {
     course(path)
         .ok()
@@ -165,7 +137,6 @@ pub fn files_named(file: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Whether `dir` is a folder with a `.tja` file in it, or in a folder in it.
 pub fn holds_tja(dir: &Path) -> bool {
     let has = |d: &Path| {
         std::fs::read_dir(d)
@@ -181,8 +152,6 @@ pub fn holds_tja(dir: &Path) -> bool {
                 .is_ok_and(|rd| rd.flatten().any(|e| e.path().is_dir() && has(&e.path()))))
 }
 
-/// Copies a `.tja` file (with the audio it names) or a folder holding one into the TJA folder
-/// `root`, into a folder of its own named after it: where it went.
 pub fn import(from: &Path, root: &Path) -> Result<PathBuf, String> {
     if from.starts_with(root) {
         return Err("it's in the TJA folder already".into());
@@ -220,7 +189,6 @@ pub fn import(from: &Path, root: &Path) -> Result<PathBuf, String> {
             .map_err(|e| format!("{}: {e}", src.display()))
     };
     copy(from, &to.join(file_name))?;
-    // Its audio and pictures, where the chart says they are (beside it, or in a folder below).
     for named in std::iter::once(&song.wave).chain(&song.images) {
         let file = Path::new(named);
         let below = file
@@ -233,7 +201,6 @@ pub fn import(from: &Path, root: &Path) -> Result<PathBuf, String> {
     Ok(to)
 }
 
-/// `root/name`, or `root/name (2)` and so on when that's taken.
 fn free_folder(root: &Path, name: &str) -> PathBuf {
     let mut to = root.join(name);
     let mut n = 2;
@@ -244,7 +211,6 @@ fn free_folder(root: &Path, name: &str) -> PathBuf {
     to
 }
 
-/// Copies the folder `from` (and what's in it) to `to`.
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
     let rd = std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?;
@@ -322,14 +288,11 @@ mod tests {
         assert!(to.join("Song.tja").is_file() && to.join("snd/song.ogg").is_file());
         assert!(to.join("snd/bg.png").is_file() && to.join("cover.jpg").is_file());
         assert!(!to.join("other.txt").exists());
-        // Again: beside it, not over it.
         assert_eq!(import(&chart, &root).unwrap(), root.join("Song (2)"));
-        // A folder holding a chart, whole.
         let folder = import(&from, &root).unwrap();
         assert!(folder.join("other.txt").is_file() && folder.join("Song.tja").is_file());
         assert!(import(&to, &root).is_err(), "already there");
         assert!(import(&from.join("snd"), &root).is_err(), "no chart in it");
-        // A folder holding the TJA folder is refused, not copied into itself.
         let outer = tmp.join("outer");
         std::fs::create_dir_all(&outer).unwrap();
         std::fs::write(

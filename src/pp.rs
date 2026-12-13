@@ -1,5 +1,3 @@
-//! `taiko_logic::pp` over the map files: the crate takes a map's bytes, these read the file.
-
 use std::path::Path;
 
 use taiko_logic::pp as logic;
@@ -11,7 +9,6 @@ pub fn play_pp(path: &Path, p: &Play) -> Option<f64> {
     logic::play_pp(&read(path)?, p)
 }
 
-/// `logic::prepare` on the map at `path`.
 pub fn prepare(path: &Path, p: &Play) -> Option<Prepared> {
     logic::prepare(&read(path)?, p)
 }

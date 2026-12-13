@@ -1,16 +1,3 @@
-//! Startup splash, timed to its voice clip (`assets/splash.ogg`, ~2.3 s, an angry shout): the screen
-//! powers on like a CRT, a boot log of what is really loading types itself out and a pixel portrait
-//! (one of several, picked at random) assembles from don/kat-coloured pixels. Then the shout: every
-//! word punches the portrait at the camera with impact frames, shockwaves and screen shake, the
-//! loudest stretch turns into a deep-fried rage (speed lines, red vignette, colour split), the hiss
-//! glitches the picture, the title stamps in, a loading bar jumps to READY and the screen powers off
-//! into song select. Effects follow the clip's loudness. Any key or click skips to the power-off.
-//! Settings -> System -> *Startup splash* turns it off.
-//!
-//! Before all that, a warning about flashing lights (the splash itself flashes, and so do mods
-//! and map effects) holds the screen for a few seconds; any key or click closes it. *Epilepsy
-//! warning* in the same place turns it off. Either one can show without the other.
-
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -18,7 +5,6 @@ use crate::audio::{self, Engine, Track};
 use crate::hit::Canvas;
 use crate::render::{VIRTUAL_HEIGHT, rgba};
 
-/// Pixel portraits, one picked at random each start.
 const PORTRAITS: [&[u8]; 9] = [
     include_bytes!("../assets/splash.png"),
     include_bytes!("../assets/splash2.png"),
@@ -32,20 +18,12 @@ const PORTRAITS: [&[u8]; 9] = [
 ];
 const VOICE: &[u8] = include_bytes!("../assets/splash.ogg");
 
-/// Size of one portrait pixel (virtual units); the title's font pixels are a bit bigger.
 const PX: f32 = 3.0;
 const TEXT_SIZE: f32 = 7.0 * 4.0;
 
-// The clip, in ms: a mic click at 100, then three words. The first 470-700 (syllables at 470 and
-// 610), the second and loudest 710-1190 (syllables at 710 and 910), a decay, then the third
-// 1430-1900: a hiss 1430-1630, a low vowel at 1650, a stop and a short vowel at 1830. Quiet
-// from 2000.
 const POWER_ON: f32 = 100.0;
-/// Input this soon after the splash starts (or while it waits for the window) doesn't skip it.
 const SKIP_AFTER: std::time::Duration = std::time::Duration::from_millis(400);
 const ASSEMBLE: (f32, f32) = (120.0, 470.0);
-/// Every syllable hits: when, a kat (blue) rather than a don (red), and how hard (1 = impact
-/// frame, big shockwave, heavy shake).
 const HITS: [(f32, bool, f32); 7] = [
     (470.0, false, 0.4),
     (610.0, true, 0.4),
@@ -55,13 +33,9 @@ const HITS: [(f32, bool, f32); 7] = [
     (1650.0, false, 0.6),
     (1830.0, false, 1.0),
 ];
-/// The loudest word: rage mode.
 const RAGE: (f32, f32) = (700.0, 1200.0);
-/// The hiss: glitches.
 const GLITCH: (f32, f32) = (1420.0, 1640.0);
-/// The title, in parts that stamp in on syllables.
 const TITLE: [(&str, f32); 2] = [("taiko", 710.0), (".rs", 1830.0)];
-/// Loading bar progress keyframes (ms, 0..1): it crawls, then the words kick it forward.
 const LOADING: [(f32, f32); 10] = [
     (120.0, 0.0),
     (460.0, 0.17),
@@ -77,7 +51,6 @@ const LOADING: [(f32, f32); 10] = [
 const POWER_OFF: f32 = 2150.0;
 const POWER_OFF_LEN: f32 = 380.0;
 
-/// The warning: how long it holds (unless closed), and its fades in and out (ms).
 const WARNING_HOLD: std::time::Duration = std::time::Duration::from_millis(4000);
 const WARNING_FADE_IN: f32 = 250.0;
 const WARNING_FADE_OUT: f32 = 300.0;
@@ -88,33 +61,22 @@ const KAT: u32 = 0x438EAD;
 const BG: u32 = 0x0b0b10;
 
 pub struct Splash {
-    /// When it was made (startup), for the log.
     created: Instant,
-    /// When it started: once the window is up and focused (see `draw`).
     started: Option<Instant>,
-    /// When the window was first ready to show it.
     ready_since: Option<Instant>,
-    /// The clip's playback position drives the timeline, unless it drifts from the wall clock.
     audio_clock: bool,
-    /// Portrait pixels: grid position and colour.
     pixels: Vec<(u32, u32, [f32; 4])>,
     size: (u32, u32),
     voice: Option<Arc<Track>>,
-    /// Loudness of the clip per 10 ms, 0..1.
     envelope: Vec<f32>,
-    /// Splash time the power-off starts from when skipped.
     skipped_at: Option<f32>,
-    /// The flashing-lights warning, while it's up (before the animation).
     warning: Option<Warning>,
-    /// The animation follows the warning (off: the warning alone).
     animated: bool,
 }
 
 #[derive(Default)]
 struct Warning {
-    /// When it first showed (once the window is ready).
     shown: Option<Instant>,
-    /// When a key or click closed it early.
     closed: Option<Instant>,
 }
 
@@ -132,7 +94,6 @@ fn ease_out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
-/// Overshoots a little before settling, like something landing.
 fn ease_out_back(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0) - 1.0;
     let (c1, c3) = (1.70158, 2.70158);
@@ -148,7 +109,6 @@ fn with_alpha(mut c: [f32; 4], a: f32) -> [f32; 4] {
     c
 }
 
-/// "Deep-fried": more contrast and saturation, pushed toward red, by `amount` (0..1).
 fn fry(c: [f32; 4], amount: f32) -> [f32; 4] {
     let l = (c[0] + c[1] + c[2]) / 3.0;
     let mut out = c;
@@ -159,7 +119,6 @@ fn fry(c: [f32; 4], amount: f32) -> [f32; 4] {
     mix(out, [1.0, 0.2, 0.1, c[3]], 0.25 * amount)
 }
 
-/// Piecewise-linear lookup in (time, value) keyframes.
 fn keyframes(keys: &[(f32, f32)], t: f32) -> f32 {
     let Some(i) = keys.iter().position(|k| k.0 > t) else {
         return keys.last().map(|k| k.1).unwrap_or(0.0);
@@ -171,8 +130,6 @@ fn keyframes(keys: &[(f32, f32)], t: f32) -> f32 {
     v0 + (v1 - v0) * (t - t0) / (t1 - t0)
 }
 
-/// How much of a fast-decaying kick from the hits is left at `t`: (punch 0..1, the strongest
-/// hit's impact frame 0..1 for its first 110 ms).
 fn kicks(t: f32) -> (f32, f32) {
     let mut punch = 0.0f32;
     let mut impact = 0.0f32;
@@ -218,7 +175,6 @@ impl Splash {
     }
 
     fn animation(rate: Option<u32>) -> Option<Splash> {
-        // TAIKO_SPLASH=<n> picks portrait n (1-based) instead.
         let pick = std::env::var("TAIKO_SPLASH")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
@@ -267,9 +223,6 @@ impl Splash {
         })
     }
 
-    /// Splash time (ms): the clip's position while it plays, so the picture stays on the voice,
-    /// else time since it started. A position far from the wall clock (an audio device reporting
-    /// odd timestamps) would race through the whole splash, so then the wall clock takes over.
     fn clock(&mut self, now: Instant, engine: Option<&Engine>) -> f32 {
         let wall = self
             .started
@@ -327,7 +280,6 @@ impl Splash {
         if self.skipped_at.is_none() && t < POWER_OFF {
             eprintln!("splash: skipped by {why} at {t:.0} ms ({launch} ms after launch)");
             self.skipped_at = Some(t);
-            // The clock is wall time from here on: restart it where the clip was.
             self.started = Some(now - std::time::Duration::from_secs_f32(t / 1000.0));
             if let (Some(e), Some(_)) = (engine, &self.voice) {
                 e.stop();
@@ -373,7 +325,6 @@ impl Splash {
             let fade_in = (since / WARNING_FADE_IN).min(1.0);
             let out = (ms(now.saturating_duration_since(close)) / WARNING_FADE_OUT).min(1.0);
             if out < 1.0 {
-                // Without the animation after it, the game shows through as it fades.
                 let bg = if self.animated { 1.0 } else { 1.0 - out };
                 let left = (1.0 - since / ms(WARNING_HOLD)).clamp(0.0, 1.0);
                 draw_warning(c, bg, fade_in.min(1.0 - out), left);
@@ -383,7 +334,6 @@ impl Splash {
             if !self.animated {
                 return false;
             }
-            // The window was ready for the warning: the animation starts right away.
             self.ready_since = now.checked_sub(std::time::Duration::from_millis(150));
         }
         if self.started.is_none() && self.skipped_at.is_none() {
@@ -417,7 +367,6 @@ impl Splash {
             );
             return false;
         }
-        // Frozen where it was when skipped, so the power-off shows the picture as it was.
         let t = t.min(off_from);
         let w = c.width;
         let bg_alpha = 1.0 - ((off - 0.75) / 0.25).clamp(0.0, 1.0);
@@ -444,7 +393,6 @@ impl Splash {
         let (pw, ph) = (gw * PX, gh * PX);
         let (cx, cy) = (w / 2.0, 40.0 + ph / 2.0);
 
-        // Red flash after an impact frame, and a red vignette that pulses with the rage.
         let flash = if impact > 0.0 {
             0.0
         } else {
@@ -460,7 +408,6 @@ impl Splash {
             );
         }
 
-        // Speed lines rushing out from the face while the loudest word lasts.
         if rage > 0.05 {
             let rays = 56;
             let shift = (t / 60.0) as u32;
@@ -486,7 +433,6 @@ impl Splash {
             }
         }
 
-        // Shockwaves burst out behind the portrait on every hit.
         for &(at, kat, strength) in &HITS {
             let p = (t - at) / (350.0 + 250.0 * strength);
             if (0.0..1.0).contains(&p) {
@@ -504,7 +450,6 @@ impl Splash {
                 }
             }
         }
-        // A glow that breathes with the voice.
         c.glow(
             cx,
             cy,
@@ -517,8 +462,6 @@ impl Splash {
             ),
         );
 
-        // The portrait: assembles from flying pixels, then gets punched at the camera on every
-        // syllable, zooms and wobbles with the rage, tears on the hiss.
         let split = (glitch * 6.0).max(rage * 7.0).max(punch * 5.0);
         let scale = 1.0 + punch * 0.28 + rage * 0.12;
         let wobble = rage * (t * 0.045).sin() * 0.18;
@@ -548,16 +491,13 @@ impl Splash {
                 rage.max(punch * 0.6),
             );
             colour[3] = (p * 3.0).min(1.0);
-            // An impact frame: the face goes to a black silhouette on a white screen.
             if impact > 0.0 {
                 colour = [0.0, 0.0, 0.0, 1.0];
             }
-            // Slightly oversized so neighbouring pixels leave no seams.
             let s = (PX * scale + 0.4) * (0.4 + 0.6 * ease_out_cubic(p));
             placed.push((px - s / 2.0, py - s / 2.0, s, colour, p >= 1.0));
         }
         if impact > 0.0 {
-            // Oversized: the screen shake mustn't uncover its edges.
             c.rect(
                 -20.0,
                 -20.0,
@@ -566,7 +506,6 @@ impl Splash {
                 rgba(0xffffff, 0.9 * impact.sqrt()),
             );
         }
-        // The split colour copies all go underneath, so they only show around the edges.
         if split > 0.5 && impact <= 0.0 {
             for &(x, y, s, _, _) in placed.iter().filter(|p| p.4) {
                 c.rect(x - split, y, s, s, rgba(0xff2a4a, 0.4));
@@ -588,13 +527,11 @@ impl Splash {
                     [v, v, v, 0.7 * glitch],
                 );
             }
-            // Whole-screen flicker on the hiss.
             if hash(bucket, 0, 12) > 0.6 {
                 c.rect(0.0, 0.0, w, VIRTUAL_HEIGHT, rgba(0xffffff, 0.12 * glitch));
             }
         }
 
-        // The title stamps in: each part slams down from huge, then shakes with the voice.
         let full: String = TITLE.iter().map(|(s, _)| *s).collect();
         let tw = Canvas::text_width(TEXT_SIZE, &full);
         let ty = cy + ph / 2.0 + 24.0;
@@ -640,7 +577,6 @@ impl Splash {
             x += pw_part;
         }
 
-        // A little lane under the title: notes scroll in and get hit on the syllables.
         let lane_y = ty + TEXT_SIZE + 22.0;
         let lane_w = tw + 40.0;
         let lane_in = ease_out_cubic((t - 200.0) / 300.0);
@@ -657,7 +593,6 @@ impl Splash {
             let hit_x = cx - lw / 2.0 + 20.0;
             c.ring(hit_x, lane_y, 9.0, rgba(0xffffff, 0.4 * lane_in), 1.5);
             for &(at, kat, strength) in &HITS {
-                // Notes travel 0.35 units per ms and flash when they reach the hit circle.
                 let col = if kat { KAT } else { DON };
                 let r = if strength >= 1.0 { 11.0 } else { 8.0 };
                 let since = t - at;
@@ -676,7 +611,6 @@ impl Splash {
             }
         }
 
-        // Boot log, bottom left: one line every ~300 ms, typed out.
         for (i, line) in boot.iter().enumerate() {
             let at = 180.0 + i as f32 * 300.0;
             if t < at {
@@ -699,7 +633,6 @@ impl Splash {
             );
         }
 
-        // Loading bar, bottom centre.
         let progress = keyframes(&LOADING, t);
         let (bw, by) = (260.0f32.min(w - 40.0), 440.0);
         let bx = cx - bw / 2.0;
@@ -720,7 +653,6 @@ impl Splash {
                 rgba(DON, 1.0),
                 0.0,
             );
-            // A shine running along the filled part.
             let shine = bx + 2.0 + ((t * 0.4) % ((bw - 4.0) * progress).max(1.0));
             c.rect(shine, by + 2.0, 6.0, 6.0, rgba(0xffffff, 0.35));
         }
@@ -741,7 +673,6 @@ impl Splash {
             &label,
         );
 
-        // Red vignette closing in with the rage.
         let edge = rage.max(punch * 0.5);
         if edge > 0.02 {
             for i in 0..8 {
@@ -755,7 +686,6 @@ impl Splash {
             }
         }
 
-        // CRT: scanlines, a rolling bright band, and the power-on flash.
         for i in 0..(VIRTUAL_HEIGHT / 4.0) as usize {
             c.rect(0.0, i as f32 * 4.0, w, 1.2, rgba(0x000000, 0.22));
         }
@@ -773,8 +703,6 @@ impl Splash {
             );
         }
 
-        // Shake everything (harder on the big hits and the rage), then the power-off: squash to a
-        // line, shrink the line to a dot.
         let shake = punch * 12.0 + rage * 5.0 + glitch * 3.0;
         if shake > 0.1 {
             let (dx, dy) = ((t * 0.11).sin() * shake, (t * 0.17).cos() * shake);
@@ -807,8 +735,6 @@ impl Splash {
     }
 }
 
-/// The flashing-lights warning: the screen covered by `bg`, the text at `alpha`, `left` (1..0)
-/// of its time to go.
 pub(crate) fn draw_warning(c: &mut Canvas, bg: f32, alpha: f32, left: f32) {
     let w = c.width;
     c.rect(0.0, 0.0, w, VIRTUAL_HEIGHT, rgba(BG, bg));
@@ -849,13 +775,11 @@ pub(crate) fn draw_warning(c: &mut Canvas, bg: f32, alpha: f32, left: f32) {
     c.text_centered(cx, y, small, rgba(0x9a9ab0, alpha), hint);
     let below = y + Canvas::text_height(small) + 8.0;
     c.text_centered(cx, below, small, rgba(0x6a6a80, alpha), off);
-    // How long until it goes on by itself.
     let (bar, by) = (160.0, VIRTUAL_HEIGHT - 30.0);
     c.rect(cx - bar / 2.0, by, bar, 2.0, rgba(0x2a2a36, alpha));
     c.rect(cx - bar / 2.0, by, bar * left, 2.0, rgba(WARNING, alpha));
 }
 
-/// Peak-normalised loudness per 10 ms of a stereo track at `rate`.
 fn envelope(track: &Track, rate: u32) -> Vec<f32> {
     let window = (rate as usize / 100).max(1) * 2;
     let rms: Vec<f32> = track
@@ -864,7 +788,6 @@ fn envelope(track: &Track, rate: u32) -> Vec<f32> {
         .map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt())
         .collect();
     let peak = rms.iter().copied().fold(0.0f32, f32::max).max(1e-6);
-    // A gentle curve so quieter parts still move things a little.
     rms.iter().map(|v| (v / peak).powf(0.7)).collect()
 }
 
@@ -876,14 +799,11 @@ mod tests {
     fn early_input_does_not_skip() {
         let mut s = Splash::new(None, true, false).unwrap();
         let now = Instant::now();
-        // Still waiting for the window.
         s.skip(now, None, "test");
         assert!(s.skipped_at.is_none());
-        // Just started.
         s.started = Some(now);
         s.skip(now + std::time::Duration::from_millis(100), None, "test");
         assert!(s.skipped_at.is_none());
-        // Well into it: skips.
         s.skip(now + std::time::Duration::from_millis(900), None, "test");
         assert!(s.skipped_at.is_some_and(|t| (t - 900.0).abs() < 1.0));
     }
@@ -899,7 +819,6 @@ mod tests {
     fn a_key_closes_the_warning_and_not_the_animation() {
         let mut s = Splash::new(None, true, true).unwrap();
         let now = Instant::now();
-        // Not up yet, then only just up: ignored.
         s.skip(now, None, "test");
         s.warning.as_mut().unwrap().shown = Some(now);
         s.skip(now + std::time::Duration::from_millis(100), None, "test");
@@ -907,7 +826,6 @@ mod tests {
         let at = now + std::time::Duration::from_millis(900);
         s.skip(at, None, "test");
         assert_eq!(s.warning.as_ref().unwrap().closed, Some(at));
-        // The animation wasn't touched.
         assert!(s.started.is_none() && s.skipped_at.is_none());
     }
 }

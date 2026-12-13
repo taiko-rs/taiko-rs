@@ -121,7 +121,6 @@ impl LibraryIndices {
     }
 
     pub(super) fn record_install(&mut self, library: &[Entry], gone: &HashSet<PathBuf>, id: u32) {
-        // Archives opened from disk can have a placeholder ID.
         if id != 0 {
             self.installed_mut(library, gone).insert(id);
         }

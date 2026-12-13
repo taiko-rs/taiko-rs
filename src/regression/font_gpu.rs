@@ -1,6 +1,3 @@
-//! Hardware check of the production text shader, texture layout and uploads. Run with
-//! `cargo test --locked --features gpu-tests font_gpu` on a machine with a GPU.
-//! The regular headless regression suite also checks that canvas transforms preserve UV sizes.
 use super::*;
 use wgpu::util::DeviceExt;
 
@@ -209,7 +206,6 @@ impl Gpu {
     }
 }
 
-/// Linear filtering of the independent CPU raster, with transparent padding around the glyph.
 fn sample(glyph: &crate::system_font::Glyph, x: f32, y: f32) -> f32 {
     let (x, y) = (x - 0.5, y - 0.5);
     let (left, top) = (x.floor() as i32, y.floor() as i32);
@@ -339,7 +335,6 @@ fn font_gpu_samples_the_same_glyph_at_every_screen_and_canvas_scale() {
     let _reset = ResetFont;
     assert!(system_font::select("Abel"));
     let mut gpu = Gpu::new();
-    // Switch away and back to exercise reusing GPU atlas slots with fresh uploads too.
     for _ in 0..2 {
         system_font::select("");
         system_font::select("Abel");
@@ -457,7 +452,6 @@ fn card_pictures_gpu_draw_their_own_strip() {
             .flat_map(|_| [rgb[0], rgb[1], rgb[2], 255])
             .collect()
     };
-    // Its neighbours in the texture, beside and below it, in other colours.
     let per = CARD_SIDE[0] / w;
     let slot = per + 1;
     for (s, rgb) in [
@@ -474,7 +468,6 @@ fn card_pictures_gpu_draw_their_own_strip() {
         card_slots: std::sync::Arc::new([(path_picture_key(path), slot)].into()),
         ..Default::default()
     };
-    // As wide as the target and a third of it tall: its middle, cut to it.
     assert!(canvas.card_picture(
         path,
         [8.0, 40.0, 240.0, 48.0],
@@ -491,11 +484,9 @@ fn card_pictures_gpu_draw_their_own_strip() {
     for (x, y) in [(10, 42), (128, 64), (245, 85), (128, 41), (128, 86)] {
         assert_eq!(at(x, y), [0, 255, 0, 255], "its own strip at {x}, {y}");
     }
-    // As tall as the rect (its width is cut by the canvas's clip, which this doesn't apply).
     assert_eq!(at(128, 36)[3], 0, "nothing above it");
     assert_eq!(at(128, 92)[3], 0, "nothing below it");
 
-    // Rounded: its corners are cut, the rest of it is its strip as before.
     let mut canvas = Canvas::<()> {
         card_slots: std::sync::Arc::new([(path_picture_key(path), slot)].into()),
         ..Default::default()
@@ -532,7 +523,6 @@ fn card_pictures_gpu_go_grey_towards_the_faded_side() {
         card_slots: std::sync::Arc::new([(path_picture_key(path), 0)].into()),
         ..Default::default()
     };
-    // `config::CardFade::ToRight`: all its colour at the left, grey at the right.
     let greys = crate::config::CardFade::ToRight.greys();
     assert!(canvas.card_picture(path, [8.0, 40.0, 240.0, 48.0], [1.0; 4], 0.0, greys, None));
     let (width, _, pixels) = gpu.draw(&canvas.shapes, 1.0);
@@ -561,7 +551,6 @@ fn card_pictures_gpu_come_in_across_out_of_nothing_with_no_edge() {
         card_slots: std::sync::Arc::new([(path_picture_key(path), 0)].into()),
         ..Default::default()
     };
-    // Song select's cards: nothing of it over the left third, all of it at the right edge.
     let come = Some([1.0 / 3.0, 1.0]);
     assert!(canvas.card_picture(
         path,
@@ -577,7 +566,6 @@ fn card_pictures_gpu_come_in_across_out_of_nothing_with_no_edge() {
         assert_eq!(alpha(x), 0, "none of it at {x}");
     }
     assert!(alpha(246) > 245, "all of it at the right: {}", alpha(246));
-    // Coming in a little at a time: no step anywhere along it.
     let along: Vec<u8> = (88..247).map(alpha).collect();
     for pair in along.windows(2) {
         assert!(pair[1] >= pair[0], "only ever more of it: {along:?}");
@@ -588,11 +576,9 @@ fn card_pictures_gpu_come_in_across_out_of_nothing_with_no_edge() {
 #[test]
 fn song_selects_ground_in_one_shape_looks_as_the_shapes_it_replaced_did() {
     let mut gpu = Gpu::new();
-    // 250 x 100 units at 1 px each: the bands are 2 px tall, the side shades 50 px wide.
     let (w, h) = (250.0, 100.0);
     let under = |c: &mut Canvas<()>| c.rect(0.0, 0.0, 256.0, 128.0, rgba(0xd0a040, 1.0));
     let (ground, dim, edge) = (0x0a0c14, 0.72, 0.6);
-    // As `style::ground` drew it: a tint, a shade in from each side, eight bands top and bottom.
     let mut old = Canvas::<()>::default();
     under(&mut old);
     old.rect(0.0, 0.0, w, h, rgba(ground, dim));
@@ -613,7 +599,6 @@ fn song_selects_ground_in_one_shape_looks_as_the_shapes_it_replaced_did() {
     assert_eq!(new.shapes.len(), 2, "one shape for the ground");
     let (_, _, a) = gpu.draw(&old.shapes, 1.0);
     let (_, _, b) = gpu.draw(&new.shapes, 1.0);
-    // Laid over one another in 8 bits each time, the old shapes round a little differently.
     let worst = a
         .iter()
         .zip(&b)
@@ -621,13 +606,10 @@ fn song_selects_ground_in_one_shape_looks_as_the_shapes_it_replaced_did() {
         .max()
         .unwrap_or(0);
     assert!(worst <= 3, "at most rounding apart: {worst}");
-    // And it is the ground: darker at the sides and the top than in the middle.
     let px = |x: usize, y: usize| b[(y * 256 + x) * 4] as i32;
     assert!(px(2, 50) < px(125, 50) && px(125, 1) < px(125, 50));
 }
 
-/// The background's shader alone over a 256 x 128 target, one flat colour (`y`, `cb`, `cr`) at
-/// `brightness`, with the uniform's ground part `ground` (`BG_UNIFORM_FLOATS` - 8 floats).
 fn draw_background(
     gpu: &Gpu,
     (y, cb, cr): (u8, u8, u8),
@@ -803,7 +785,6 @@ fn draw_background(
 fn song_selects_ground_drawn_by_the_background_looks_as_its_shape_over_it_did() {
     let gpu = Gpu::new();
     let (y, cb, cr, brightness) = (180u8, 110u8, 150u8, 0.8f32);
-    // The background's colour as its shader works it out (JPEG's YCbCr back to RGB).
     let [yf, cbf, crf] = [y, cb, cr].map(|v| v as f32 / 255.0 - 0.5);
     let yf = yf + 0.5;
     let rgb = [
@@ -813,13 +794,11 @@ fn song_selects_ground_drawn_by_the_background_looks_as_its_shape_over_it_did() 
     ]
     .map(|v| v.clamp(0.0, 1.0) * brightness);
     let (fill, edge) = ([0.039, 0.047, 0.078, 0.72], 0.6);
-    // Its shape over a rect of that colour, as the shapes draw it...
     let mut c = Canvas::<()>::default();
     c.rect(0.0, 0.0, 256.0, 128.0, [rgb[0], rgb[1], rgb[2], 1.0]);
     c.ground_shade([3.0, 2.0], [250.0, 100.0], fill, edge);
     let mut gpu_shapes = Gpu::new();
     let (_, _, shapes) = gpu_shapes.draw(&c.shapes, 1.0);
-    // ...and the background drawing it itself (its rect in pixels at 1 px a unit).
     let ground = [
         fill[0], fill[1], fill[2], fill[3], edge, 0.0, 0.0, 0.0, 3.0, 2.0, 253.0, 102.0,
     ];
@@ -833,7 +812,6 @@ fn song_selects_ground_drawn_by_the_background_looks_as_its_shape_over_it_did() 
         .max()
         .unwrap_or(0);
     assert!(worst <= 2, "at most rounding apart: {worst}");
-    // Without a ground the background is its plain colour.
     let plain = draw_background(&gpu, (y, cb, cr), brightness, [0.0; 12]);
     let want = (rgb[0] * 255.0).round() as i32;
     assert!((plain[(64 * 256 + 128) * 4] as i32 - want).abs() <= 1);

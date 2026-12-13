@@ -1,21 +1,15 @@
-//! Parses slash commands for the friends panel. The server checks permissions for admin requests.
-
 use crate::online::AdminOp;
 
-/// What a command asks for.
 #[derive(Debug, PartialEq)]
 pub enum Command {
     Op(AdminOp),
-    /// Watch anyone's solo play, without them being told.
     Watch(String),
-    /// Clear a map's whole board: the map given by its hash, or else the selected one.
     DeleteBoard(Option<u64>),
     Help,
 }
 
 pub const HELP: &str = "/ban /unban /kick /mute name 30m|2h|1d /unmute /rename old new /nominator name on|off /rmpfp /purge /lookup /watch /announce text /delplay id /delboard [map hash] /pp id value|reset /roomkick room name /closeroom room /overview";
 
-/// Every command `parse` knows.
 const COMMANDS: [&str; 19] = [
     "/ban",
     "/unban",
@@ -38,7 +32,6 @@ const COMMANDS: [&str; 19] = [
     "/help",
 ];
 
-/// Whether `text` is meant as an admin command (else it's a chat line, `/np` included).
 pub fn is_command(text: &str) -> bool {
     let word = text.split_whitespace().next().unwrap_or("");
     COMMANDS.contains(&word.to_ascii_lowercase().as_str())
@@ -52,7 +45,6 @@ pub fn command_word(text: &str) -> Option<&str> {
     (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic())).then_some(word)
 }
 
-/// A switch's word: on/off, true/false, yes/no or 1/0 (None: none of them).
 fn switch(word: &str) -> Option<bool> {
     match word.to_ascii_lowercase().as_str() {
         "on" | "true" | "yes" | "1" => Some(true),
@@ -61,7 +53,6 @@ fn switch(word: &str) -> Option<bool> {
     }
 }
 
-/// A mute's length: "30m", "2h", "1d", or plain minutes.
 fn minutes(s: &str) -> Result<u32, String> {
     let s = s.trim().to_ascii_lowercase();
     let (n, unit) = match s.char_indices().find(|(_, c)| !c.is_ascii_digit()) {
@@ -80,7 +71,6 @@ fn minutes(s: &str) -> Result<u32, String> {
     Ok(n.saturating_mul(per))
 }
 
-/// `text` as a command.
 pub fn parse(text: &str) -> Result<Command, String> {
     let mut words = text.split_whitespace();
     let cmd = words.next().unwrap_or("").to_ascii_lowercase();

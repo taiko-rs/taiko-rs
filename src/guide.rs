@@ -1,7 +1,3 @@
-//! The first steps: a few pages over everything on a new player's first launch, and any time from
-//! Settings. Its pictures are drawn with the game's own parts, and the keys it names are the
-//! player's own, so it can't fall out of date with the game.
-
 use crate::config::{Config, interface_key_name, key_name};
 use crate::game::{DON, KAT};
 use crate::hit::{Canvas, Hit};
@@ -11,38 +7,26 @@ use crate::render::{VIRTUAL_HEIGHT, accent, pixel_size, rgba, snap_to_grid};
 
 pub const PAGES: usize = 7;
 
-/// The guide as the player goes through it.
 #[derive(Debug, Default)]
 pub struct Tour {
-    /// The page up, if the guide is.
     pub page: Option<usize>,
-    /// The drum (`Config::keys`) it is waiting for a new key for.
     pub binding: Option<usize>,
-    /// The page to go back to once calibrating from it is done.
     pub after: Option<usize>,
-    /// The pages that have been on screen.
     pub read: [bool; PAGES],
 }
 
-/// The page with the button that starts calibrating.
 pub const OFFSET_PAGE: usize = 1;
 
-/// The pages of a first start's guide: the drum, the offset and finding a song. The rest, and
-/// every key, wait in the whole guide in Settings.
 pub const ONBOARDING: [usize; 3] = [0, OFFSET_PAGE, 3];
 
-/// How many keys each page of a first start's guide lists.
 const ONBOARDING_ROWS: usize = 3;
 
-/// A phone's guide is its own, shorter one.
 const PHONE_PAGES: usize = 3;
 
-/// Whether the guide up is a first start's short one (the whole guide once it has been seen).
 fn onboarding(cfg: &Config) -> bool {
     !cfg.guide_seen && !crate::mobile::active()
 }
 
-/// The pages the guide goes through, in order.
 pub fn sequence(cfg: &Config) -> Vec<usize> {
     if crate::mobile::active() {
         (0..PHONE_PAGES).collect()
@@ -53,7 +37,6 @@ pub fn sequence(cfg: &Config) -> Vec<usize> {
     }
 }
 
-/// What the guide's buttons do.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
     Back,
@@ -61,21 +44,17 @@ pub enum Action {
     Close,
     Calibrate,
     Page(usize),
-    /// Wait for a new key for this drum (`Config::keys`).
     Bind(usize),
 }
 
-/// A key (or a few) and what it does.
 type Row = (String, &'static str);
 
 struct Page {
     title: &'static str,
-    /// A line or two above the keys.
     intro: [&'static str; 2],
     rows: Vec<Row>,
 }
 
-/// Where the whole guide is, every key in it.
 fn guide_row() -> Row {
     (
         tr!("This guide", "このガイド", "Этот гид").replace(' ', "\u{a0}"),
@@ -87,7 +66,6 @@ fn guide_row() -> Row {
     )
 }
 
-/// A key's name as it's printed on the key.
 fn printed(name: String) -> String {
     [
         ("BracketLeft", "["),
@@ -102,7 +80,6 @@ fn printed(name: String) -> String {
     .fold(name, |n, (from, to)| n.replace(from, to))
 }
 
-/// What's bound to `h` now, or a dash.
 fn key(cfg: &Config, h: Hotkey) -> String {
     cfg.hotkeys.get(h).map_or_else(
         || tr!("no key", "なし", "нет").to_string(),
@@ -131,7 +108,6 @@ fn page(i: usize, cfg: &Config) -> Page {
             printed(key_name(cfg.keys[b]))
         )
     };
-    // Words on one cap (the name is split into caps at plain spaces).
     let cap = |s: &str| s.replace(' ', "\u{a0}");
     match i {
         0 => Page {
@@ -580,7 +556,6 @@ fn page(i: usize, cfg: &Config) -> Page {
     }
 }
 
-/// A key on a little keycap; returns its width.
 fn keycap(c: &mut Canvas, x: f32, y: f32, label: &str, fill: u32) -> f32 {
     let w = Canvas::text_width(8.0, label) + 12.0;
     c.round_rect(
@@ -596,7 +571,6 @@ fn keycap(c: &mut Canvas, x: f32, y: f32, label: &str, fill: u32) -> f32 {
     w
 }
 
-/// The page's picture, in the band `y`..`y + PICTURE_H`.
 fn draw_picture(
     c: &mut Canvas,
     i: usize,
@@ -618,8 +592,6 @@ fn draw_picture(
     );
     match i {
         0 => {
-            // The drum, split like the keys: rim, face, face, rim. The keys are live: a click
-            // waits for a new one.
             let (cy, r) = (y + 42.0, 34.0);
             menu::pixel_ring(c, [cx, cy], r, r, 0, px, rgba(0x23232f, 1.0));
             menu::pixel_ring(c, [cx, cy], r, 11.0, 0, px, rgba(KAT, 1.0));
@@ -688,7 +660,6 @@ fn draw_picture(
             );
         }
         1 => {
-            // The hit error bar: where hits land against the middle.
             let half = (w / 2.0 - 56.0).min(150.0);
             c.rect(cx - half, mid - 2.0, half * 2.0, 4.0, rgba(0x3a3a4e, 1.0));
             c.rect(
@@ -727,7 +698,6 @@ fn draw_picture(
             );
         }
         2 => {
-            // Frame times: an even row of bars, and what a hitch looks like.
             let bars = ((w - 40.0) / 6.0) as usize;
             let left = cx - bars as f32 * 3.0;
             for b in 0..bars {
@@ -747,7 +717,6 @@ fn draw_picture(
             }
         }
         3 => {
-            // Rows of a song list, the one picked lit.
             for (n, label) in [
                 "Artist - Song [Kantan]",
                 "Artist - Song [Oni]",
@@ -783,7 +752,6 @@ fn draw_picture(
             }
         }
         4 => {
-            // A stretch of the lane, the notes riding to the hit circle.
             let (left, right) = (cx - w / 2.0 + 10.0, cx + w / 2.0 - 10.0);
             c.rect(left, mid - 26.0, right - left, 52.0, rgba(0x15151d, 1.0));
             let circle = left + 44.0;
@@ -808,7 +776,6 @@ fn draw_picture(
             }
         }
         5 => {
-            // A row of mods, and two players.
             let chips = [
                 ("HD", 0xffd34d),
                 ("HR", 0xff5fa2),
@@ -838,7 +805,6 @@ fn draw_picture(
             }
         }
         _ => {
-            // The player: its notes and a bit of spectrum.
             let items = [Item::Play, Item::Multiplayer, Item::Settings];
             for (n, item) in items.into_iter().enumerate() {
                 menu::note(c, item, cx - 92.0 + n as f32 * 56.0, mid, 24.0);
@@ -921,7 +887,6 @@ pub fn draw(c: &mut Canvas, i: usize, binding: Option<usize>, cfg: &Config) {
         row += 21.0;
     }
 
-    // The way through: dots, back and on.
     let bottom = y + h - 32.0;
     const DOT: f32 = 12.0;
     let dots_x = cx - pages.len() as f32 * DOT / 2.0;
@@ -983,7 +948,6 @@ pub fn draw(c: &mut Canvas, i: usize, binding: Option<usize>, cfg: &Config) {
     );
 }
 
-/// The guide on a phone: how a finger plays, the offset, and where things are.
 fn draw_touch(c: &mut Canvas, i: usize, cfg: &Config) {
     const SIZE: f32 = 12.0;
     c.rect(0.0, 0.0, c.width, VIRTUAL_HEIGHT, rgba(0x000000, 0.7));
@@ -1069,7 +1033,6 @@ fn draw_touch(c: &mut Canvas, i: usize, cfg: &Config) {
     );
     let mut row = y + 52.0;
     if i == 0 {
-        // The columns, as they come out.
         let colours = crate::game::note_colours();
         let (bx, bw, bh) = (x + 20.0, w - 40.0, 96.0);
         let col_w = bw / 4.0;

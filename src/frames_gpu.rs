@@ -1,13 +1,3 @@
-//! Hardware check that the renderer draws the same pixels after a rendering change: the screens
-//! of `perf_audit::whole_frames` and a dense play under four mod sets, plus pictures in high
-//! texture slots, rendered offscreen at 1920x1080 through the real `Renderer`. Run with
-//! `cargo test --locked --lib --features gpu-tests frames_gpu` on a machine with a GPU.
-//!
-//! `TAIKO_DUMP_FRAMES=<dir>` writes each frame as `<name>.rgba` (raw RGBA8). The shapes of each
-//! frame are read from `TAIKO_FRAME_SHAPES=<dir>` when a file is there, else drawn by the client
-//! and written there, so two builds can be fed the very same shapes. The ignored
-//! `compare_dumped_frames` compares two dump directories (`TAIKO_COMPARE_A`, `TAIKO_COMPARE_B`).
-
 use super::*;
 use crate::regression::harness::{self, *};
 use crate::regression::maps::{Chart, Obj};
@@ -19,7 +9,6 @@ const H: u32 = 1080;
 struct Frame {
     name: String,
     shapes: Vec<render::Shape>,
-    /// Clip rects as fractions of the image, as the renderer takes them.
     clips: Vec<(std::ops::Range<usize>, [f32; 4])>,
 }
 
@@ -147,7 +136,6 @@ fn upload_pictures(renderer: &mut render::Renderer) {
     }
 }
 
-/// The client's screens: one client for the menus, and one play per mod set.
 fn client_frames() -> Vec<Frame> {
     let songs = Songs::new("frames-gpu", &[stream_chart(4_000, 30)]);
     let mut frames = Vec::new();
@@ -173,7 +161,6 @@ fn client_frames() -> Vec<Frame> {
         let mut s = state_with(harness::config(), songs.entries());
         let mut now = Instant::now();
         ready(&mut s, &mut now);
-        // No Fail: nothing is hit here, and a failed play would leave the play screen.
         s.cfg.mods = Mods::parse(&format!("{mods},NF"));
         press(&mut s, KeyCode::Enter, now);
         assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
@@ -225,7 +212,6 @@ fn write_frame(path: &Path, frame: &Frame) {
     std::fs::write(path, bytes).unwrap();
 }
 
-/// A gradient with some detail, behind everything so blending over it shows.
 fn backdrop() -> render::BgImage {
     let (w, h) = (1280u32, 720u32);
     let rgba: Vec<u8> = (0..w * h)

@@ -1,4 +1,3 @@
-//! Filtering the installed font picker keeps original choice indices for keys and clicks.
 use super::harness;
 use crate::*;
 
@@ -235,9 +234,6 @@ fn desktop_font_picker_search_snapshots() {
     }
 }
 
-/// Discord idea: with many skins installed, the skin list and each skin part's list can be
-/// searched like the font list, typing straight into it; Enter takes the row found, and
-/// Backspace with nothing typed still goes from a part's skins back to the parts.
 #[test]
 fn skin_lists_are_searchable_and_backspace_still_goes_back_to_the_parts() {
     lang::set(lang::Lang::En);
@@ -263,7 +259,6 @@ fn skin_lists_are_searchable_and_backspace_still_goes_back_to_the_parts() {
     p.draw(&mut c);
     assert!(c.hits.iter().any(|h| h.hit == hit::Hit::ChoiceSearch));
 
-    // Through the settings screen: one part's skins, typed into.
     let mut s = harness::state_with(harness::config(), Vec::new());
     harness::frame(&mut s, Instant::now());
     s.open_settings();

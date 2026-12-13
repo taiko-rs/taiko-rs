@@ -1,12 +1,3 @@
-//! Song select's card pictures: the middle strip of each set's picture, as wide for its height
-//! as a card (`render::CARD_CELL`), in a texture of their own with room for hundreds of them
-//! (`Renderer::set_card`).
-//!
-//! A strip is small, so the list keeps all of the ones on screen and those near it and ahead of it
-//! (the way it's going) in: dragging or wheeling through the list draws them from memory. Each is
-//! kept as a PNG in the cache, made ahead for the whole library (`prewarm`) and named with its
-//! average colour, which a card shows until its strip is in (the strip fades in over it).
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,29 +8,18 @@ use std::time::{Duration, Instant};
 use crate::render::{CARD_ASPECT, CARD_CELL, CARD_SLOTS, path_picture_key};
 use crate::services::workers::{self, Ticket};
 
-/// Larger files are left alone, as `pictures` does.
 const MAX_BYTES: u64 = 24 * 1024 * 1024;
-/// Strips read at once: one takes a ms or two from its copy.
 const MAX_READS: usize = 4;
-/// Strips that go into their slots (and up to the GPU) a frame: 256 KB each, within the frame's
-/// budget (`UPLOAD_BUDGET`) with the banner.
 const PLACE_PER_FRAME: usize = 4;
-/// What one strip takes to send up: its cell, RGBA.
 const STRIP_BYTES: usize = (CARD_CELL[0] * CARD_CELL[1] * 4) as usize;
-/// How long a strip that couldn't be read waits before it is tried again.
 const RETRY: Duration = Duration::from_secs(2);
-/// The copies' kind, in their folder's name: a new one leaves the old folder to be removed.
 const CARD_VERSION: u32 = 2;
 const CARD_JPEG_QUALITY: u8 = 85;
 const MAX_CARD_CACHE_BYTES: u64 = 128 * 1024 * 1024;
-/// How often the colours found are handed on to the canvas (a copy of the whole map each time).
 const COLOURS_EVERY: Duration = Duration::from_millis(250);
 
-/// A strip read: `CARD_CELL` premultiplied RGBA (none: called off before its turn, see
-/// `workers::Ticket`).
 type Read = (String, Option<Result<Vec<u8>, String>>);
 
-/// The average colours found, by picture key, and whether any came since they were handed on.
 #[derive(Default)]
 struct Found {
     colours: Mutex<HashMap<String, [f32; 3]>>,
@@ -87,25 +67,18 @@ impl Found {
 
 pub struct CardPictures {
     slots: Arc<HashMap<String, u32>>,
-    /// What each slot holds, and the frame it was last wanted in (the longest unwanted goes first).
     held: Vec<Option<String>>,
     used: Vec<u64>,
     frame: u64,
-    /// Being read, each with the ticket that calls it off.
     pending: HashMap<String, Ticket>,
-    /// Unreadable, and when they're tried again.
     failed: HashMap<String, Instant>,
-    /// Read and waiting for a slot.
     arrived: Vec<(String, Vec<u8>)>,
     uploads: Vec<(u32, Vec<u8>)>,
     found: Arc<Found>,
     colours: Arc<HashMap<String, [f32; 3]>>,
     colours_at: Option<Instant>,
-    /// Where the copies are kept; none in tests (the strips are cut from the pictures each time).
     dir: Option<PathBuf>,
-    /// Calls off the copies being made ahead.
     prewarm: Option<Arc<AtomicBool>>,
-    /// Holds them while a song is played (`hold`).
     paused: Arc<AtomicBool>,
     tx: Sender<Read>,
     rx: Receiver<Read>,
@@ -141,12 +114,10 @@ impl Default for CardPictures {
 }
 
 impl CardPictures {
-    /// The strips in the texture, by picture key: their slots.
     pub fn slots(&self) -> Arc<HashMap<String, u32>> {
         self.slots.clone()
     }
 
-    /// The strips' average colours known so far, by picture key.
     pub fn colours(&self) -> Arc<HashMap<String, [f32; 3]>> {
         self.colours.clone()
     }
@@ -155,9 +126,6 @@ impl CardPictures {
         std::mem::take(&mut self.uploads)
     }
 
-    /// Makes the copies of the strips of the pictures at `paths` that aren't made yet, on a thread
-    /// of its own, and learns the colours of those that are (from their names) first of all. A new
-    /// call stops the last one's work.
     pub fn prewarm(&mut self, paths: Vec<PathBuf>) {
         let Some(dir) = self.dir.clone() else {
             return;
@@ -173,7 +141,6 @@ impl CardPictures {
             .name("card copies".into())
             .spawn(move || {
                 crate::pictures::lower_priority();
-                // Copies of an older kind aren't read any more.
                 if !crate::pictures::wait_turn(&stop, &paused) {
                     return;
                 }
@@ -241,20 +208,15 @@ impl CardPictures {
         }
     }
 
-    /// Holds the copies being made ahead while a song is played (`on`), or lets them go on.
     pub fn hold(&self, on: bool) {
         self.paused.store(on, Ordering::Relaxed);
     }
 
-    /// Tests: the copies made ahead are held.
     #[cfg(test)]
     pub fn held(&self) -> bool {
         self.paused.load(Ordering::Relaxed)
     }
 
-    /// Reads and keeps in the strips `wanted` (picture key, file, whether a card draws it now):
-    /// the drawn ones first, then the others in their order, as many as there are slots.
-    /// Tests: with a whole frame's budget each call.
     #[cfg(test)]
     pub fn update(&mut self, wanted: &[(String, PathBuf, bool)]) {
         self.update_within(wanted, &mut crate::UPLOAD_BUDGET.clone());
@@ -265,7 +227,6 @@ impl CardPictures {
     pub fn update_within(&mut self, wanted: &[(String, PathBuf, bool)], budget: &mut usize) {
         self.frame += 1;
         while let Ok((key, got)) = self.rx.try_recv() {
-            // Called off: nothing came, and it's asked again if it's wanted again.
             let Some(got) = got else {
                 continue;
             };
@@ -290,8 +251,6 @@ impl CardPictures {
             .take(CARD_SLOTS as usize)
             .collect();
         let keep: HashSet<&str> = order.iter().map(|w| w.0.as_str()).collect();
-        // The strips of cards scrolled away while they waited their turn are called off: the
-        // reading threads skip them instead of decoding pictures long gone by.
         self.pending.retain(|key, ticket| {
             let wanted = keep.contains(key.as_str());
             if !wanted {
@@ -352,7 +311,6 @@ impl CardPictures {
         }
     }
 
-    /// Puts a strip in a free slot, or in the one wanted longest ago that isn't wanted now.
     fn place(&mut self, key: String, px: Vec<u8>, keep: &HashSet<&str>) {
         let free = self.held.iter().position(Option::is_none).or_else(|| {
             (0..self.held.len())
@@ -360,7 +318,6 @@ impl CardPictures {
                 .min_by_key(|&s| self.used[s])
         });
         let Some(slot) = free else {
-            // Every slot holds a strip drawn now; this one isn't wanted.
             return;
         };
         let slots = Arc::make_mut(&mut self.slots);
@@ -374,7 +331,6 @@ impl CardPictures {
         self.uploads.push((slot as u32, px));
     }
 
-    /// Tests: the strip for `key` is in and its colour known, as if read.
     #[cfg(test)]
     pub fn pretend_loaded(&mut self, key: &str, colour: [f32; 3]) {
         self.pretend_colour(key, colour);
@@ -387,8 +343,6 @@ impl CardPictures {
         self.uploads.retain(|(s, _)| *s != slot as u32);
     }
 
-    /// Tests: the colour of the strip for `key` is known (from its copy's name), the strip not
-    /// read yet.
     #[cfg(test)]
     pub fn pretend_colour(&mut self, key: &str, colour: [f32; 3]) {
         let mut colours = (*self.colours).clone();
@@ -397,8 +351,6 @@ impl CardPictures {
     }
 }
 
-/// The name of the copy of the strip of the picture at `path` (by the file, its size and when it
-/// was changed, and the strip's size), before its colour.
 fn copy_stem(path: &Path) -> Option<String> {
     use std::hash::{Hash, Hasher};
     let meta = std::fs::metadata(path).ok()?;
@@ -412,13 +364,11 @@ fn copy_stem(path: &Path) -> Option<String> {
     Some(format!("{:016x}", h.finish()))
 }
 
-/// A copy's name: its stem, then its average colour as six hex digits.
 fn copy_name(stem: &str, colour: [f32; 3]) -> String {
     let [r, g, b] = colour.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u32);
     format!("{stem}-{:06x}.jpg", (r << 16) | (g << 8) | b)
 }
 
-/// The stem and colour of a copy by its name.
 fn parse_name(name: &str) -> Option<(String, [f32; 3])> {
     let (stem, hex) = name.strip_suffix(".jpg")?.split_once('-')?;
     if stem.len() != 16 || hex.len() != 6 {
@@ -429,8 +379,6 @@ fn parse_name(name: &str) -> Option<(String, [f32; 3])> {
     Some((stem.to_string(), colour))
 }
 
-/// The strip of the picture at `path`, from its copy in `dir` when there is one (made from the
-/// picture, and kept there, when not); its colour goes to `found`.
 fn read(path: &Path, dir: Option<&Path>, found: &Found) -> Result<Vec<u8>, String> {
     let key = path_picture_key(path);
     let stem = dir.and_then(|_| copy_stem(path));
@@ -464,7 +412,6 @@ fn read(path: &Path, dir: Option<&Path>, found: &Found) -> Result<Vec<u8>, Strin
     Ok(cell(strip))
 }
 
-/// The middle of `img` as wide for its height as a card's strip, at the strip's size.
 fn strip(img: &image::DynamicImage) -> image::RgbaImage {
     let (w, h) = (img.width().max(1), img.height().max(1));
     let (cw, ch) = if w as f32 / h as f32 > CARD_ASPECT {
@@ -481,7 +428,6 @@ fn strip(img: &image::DynamicImage) -> image::RgbaImage {
         .to_rgba8()
 }
 
-/// A strip as its slot takes it: `CARD_CELL`, premultiplied.
 fn cell(img: image::RgbaImage) -> Vec<u8> {
     let img = if img.dimensions() == (CARD_CELL[0], CARD_CELL[1]) {
         img
@@ -498,7 +444,6 @@ fn cell(img: image::RgbaImage) -> Vec<u8> {
     px
 }
 
-/// The average colour of a strip (straight, by how opaque each pixel is; mid grey for none).
 fn average(img: &image::RgbaImage) -> [f32; 3] {
     let (mut sum, mut weight) = ([0.0f64; 3], 0.0f64);
     for p in img.pixels() {
@@ -532,7 +477,6 @@ mod tests {
 
     #[test]
     fn a_strip_is_the_middle_of_a_picture_at_a_cards_shape() {
-        // Wider for its height than a strip: its sides go.
         let wide = solid(2000, 100, |x, _| match x {
             0..200 => RED,
             1800.. => BLUE,
@@ -541,7 +485,6 @@ mod tests {
         let s = strip(&wide);
         assert_eq!(s.dimensions(), (CARD_CELL[0], CARD_CELL[1]));
         assert!(all_green(&s), "only the middle of a wide picture");
-        // A usual picture: a band across its middle.
         let tall = solid(1600, 900, |_, y| match y {
             0..400 => RED,
             500.. => BLUE,
@@ -573,16 +516,13 @@ mod tests {
             p.arrived
                 .push((format!("@path/{i:016x}"), vec![0; STRIP_BYTES]));
         }
-        // A whole frame's budget: as many as go a frame.
         let mut budget = crate::UPLOAD_BUDGET;
         p.update_within(&[], &mut budget);
         assert_eq!(p.take_uploads().len(), PLACE_PER_FRAME);
         assert_eq!(budget, crate::UPLOAD_BUDGET - PLACE_PER_FRAME * STRIP_BYTES);
-        // The banner took all but one strip's worth: one.
         let mut budget = STRIP_BYTES + 1;
         p.update_within(&[], &mut budget);
         assert_eq!(p.take_uploads().len(), 1, "what's left of the budget");
-        // Nothing left: they wait for the next frame.
         let mut budget = 0;
         p.update_within(&[], &mut budget);
         assert!(p.take_uploads().is_empty(), "the budget's gone");
@@ -596,11 +536,8 @@ mod tests {
         let key = path_picture_key(&path);
         p.update(&[(key.clone(), path, true)]);
         let ticket = p.pending.get(&key).cloned().expect("asked for");
-        // The list moved on: the card isn't drawn or ahead any more.
         p.update(&[]);
         assert!(p.pending.is_empty(), "no longer waited for");
-        // Unless its turn came first (here the file isn't there, so that's quick), the reading
-        // threads skip it.
         assert!(!ticket.wanted() || p.failed.contains_key(&key));
     }
 
@@ -613,7 +550,6 @@ mod tests {
             p.place(key(i), Vec::new(), &HashSet::new());
         }
         assert_eq!(p.slots.len(), CARD_SLOTS as usize, "every slot taken");
-        // All but the first two drawn: a new one takes the slot wanted longest ago of those two.
         let drawn: Vec<String> = (2..CARD_SLOTS as usize).map(key).collect();
         let keep: HashSet<&str> = drawn.iter().map(String::as_str).collect();
         p.frame += 1;
@@ -633,7 +569,6 @@ mod tests {
         for i in 0..MAX_READS + 3 {
             let path = dir.join(format!("bg{i}.png"));
             solid(320, 180, |_, _| GREEN).save(&path).unwrap();
-            // The last one asked is the one drawn.
             let drawn = i == MAX_READS + 2;
             wanted.push((path_picture_key(&path), path, drawn));
         }

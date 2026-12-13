@@ -1,12 +1,10 @@
 use super::*;
 
 impl State {
-    /// The medals screen; `name`: whose, or None for just the list.
     pub(super) fn open_medals(&mut self, name: Option<String>) {
         self.medals = Some(medals::View::open(self.cfg.online_server.clone(), name));
     }
 
-    /// Medals to celebrate; past the few that get the full show, a line says how many more.
     pub(super) fn medals_earned(&mut self, mut new: Vec<online::MedalNote>) {
         if let Some(event) = self.mp.as_mut().and_then(|room| room.last_man.as_mut()) {
             new.retain(|medal| {
@@ -30,7 +28,6 @@ impl State {
         }
     }
 
-    /// Stars out the swear words already in the chats (the chat filter was just switched on).
     pub(super) fn censor_chats(&mut self) {
         let lines = self
             .social
@@ -48,8 +45,6 @@ impl State {
         }
     }
 
-    /// `/np`'s line: the map on this screen, how hard and long it is, and its set's osu! link
-    /// when it has one (shown as a card by this game, readable as text by older ones).
     pub(super) fn now_playing(&self) -> Option<String> {
         let entry = self.offset_entry()?;
         let e = self.library.get(entry)?;
@@ -77,7 +72,6 @@ impl State {
         ))
     }
 
-    /// A map set named in the chat, clicked: picked in song select when we have it, else downloaded.
     pub(super) fn open_chat_map(&mut self, set: u32) {
         self.main_menu = None;
         let have = self.library.iter().position(|e| e.set_id() == Some(set));
@@ -107,25 +101,19 @@ impl State {
                     language_id: None,
                     custom: None,
                 });
-                // The chat may be closed by the time it's done: say it's coming right away.
                 self.toast(download::download_text(None));
             }
         }
     }
 
-    /// Someone else's play is being watched (a friend's, or a match spectated).
     pub(super) fn watching(&self) -> bool {
         self.scene.watching()
     }
 
-    /// The friends overlay (and notifications) can show: outside songs, and while watching
-    /// someone else play (spectating a match, watching a friend), never over your own play.
     pub(super) fn overlay_allowed(&self) -> bool {
         !self.in_song() || self.watching()
     }
 
-    /// Where the friends tab goes on this screen, if it shows: not over a play, or over anything
-    /// that takes up the whole screen (F9 still opens the panel there).
     pub(super) fn social_tab_middle(&self) -> Option<f32> {
         let covered = self.in_song()
             || self.in_editor()
@@ -145,14 +133,10 @@ impl State {
         (!covered).then_some(middle)
     }
 
-    /// The map editor or its start screen: the friends chip replaces the edge tab there, and an
-    /// open panel leaves the keys to the editor until one of its fields is clicked.
     pub(super) fn in_editor(&self) -> bool {
         self.scene.editor()
     }
 
-    /// Where the friends overlay's chip goes in the editors' top bar (its left edge), on a
-    /// screen `width` wide; None outside the editors.
     pub(super) fn editor_chip_x(&self, width: f32) -> Option<f32> {
         if self.scene.screen_is::<MapEditor>() {
             Some(editor::view::View::menu_end() + 6.0)
@@ -161,7 +145,6 @@ impl State {
         }
     }
 
-    /// The open friends panel has the keyboard.
     pub(super) fn social_keys(&self) -> bool {
         self.social.open && (self.social.typing || !self.in_editor())
     }
@@ -173,7 +156,6 @@ impl State {
         }
     }
 
-    /// F9: the friends overlay (not during songs).
     pub(super) fn toggle_social(&mut self) {
         if self.social.open {
             self.social.close();
@@ -236,7 +218,6 @@ impl State {
             KeyCode::KeyL if self.modifiers_ctrl && self.admin => {
                 self.social_action(social::Action::Lookup)
             }
-            // An admin's /command, from any chat box (or the admin tab's).
             KeyCode::Enter | KeyCode::NumpadEnter
                 if self.admin
                     && admin::is_command(&self.social.input)
@@ -265,7 +246,6 @@ impl State {
                     self.send_shot(row);
                     return;
                 }
-                // `/np` in a chat: the map on screen, with its osu! link (a link others can click).
                 if text.eq_ignore_ascii_case("/np")
                     && matches!(row, Row::Friend(_) | Row::Lobby | Row::Global)
                 {
@@ -279,7 +259,6 @@ impl State {
                 }
                 let sends =
                     row == Row::Global || (talking && matches!(row, Row::Friend(_) | Row::Lobby));
-                // A mistyped command stays in the box instead of going out as a message.
                 if sends && let Some(word) = admin::command_word(&text) {
                     let hint = if self.admin {
                         tr!(
@@ -355,7 +334,6 @@ impl State {
             _ => {
                 let Some(text) = text else { return };
                 let searching = self.social.tab == social::Tab::Players;
-                // Typing on a friend starts talking to them.
                 if matches!(row, Row::Friend(_) | Row::Lobby)
                     && !talking
                     && text.chars().any(|c| net::drawable_char(c) && c != ' ')
@@ -388,7 +366,6 @@ impl State {
         }
     }
 
-    /// A button on the selected overlay row (or its keyboard shortcut).
     pub(super) fn social_action(&mut self, action: social::Action) {
         use social::{Action, Row};
         let in_lobby = self.mp.is_some();
@@ -420,7 +397,6 @@ impl State {
                     self.social.mark_read(in_lobby);
                 } else if let Some(c) = self.social.conn.as_ref().filter(|_| self.social.connected)
                 {
-                    // Accepting is the same request: the server sees they asked first.
                     c.send(online::Up::AddFriend(name));
                 } else {
                     self.toast("not connected to the server".into());
@@ -441,7 +417,6 @@ impl State {
                     self.open_profile(p.name.clone());
                 }
             }
-            // Elsewhere: our own.
             (_, Action::Profile) => match self.mp_menu.account.clone() {
                 Some(me) => self.open_profile(me),
                 None => self.toast("log in (F9) to have a profile".into()),
@@ -494,7 +469,6 @@ impl State {
                     _ => {}
                 }
             }
-            // Admins watch any solo play from the players tab too.
             (Row::Player(k), Action::Watch) if self.admin => {
                 if let Some(p) = self.social.players.as_ref().and_then(|v| v.get(k)).cloned() {
                     self.watch(p.name);
@@ -518,8 +492,6 @@ impl State {
         }
     }
 
-    /// Joins online lobby `room` (from a friend's row, or an admin's list).
-    /// A lobby known to run The Last Man: the server turns away a plain join there.
     pub(super) fn is_last_man_room(&self, room: u32) -> bool {
         let listed = |rooms: &[online::RoomInfo]| rooms.iter().any(|r| r.id == room && r.last_man);
         listed(&self.mp_menu.rooms)
@@ -567,19 +539,16 @@ impl State {
         ));
     }
 
-    /// Sends an admin action (the server answers with a notice).
     pub(super) fn admin_op(&mut self, op: online::AdminOp) {
         match self.social.conn.as_ref().filter(|_| self.social.connected) {
             Some(c) => {
                 c.send(online::Up::Admin(op));
-                // What it changed shows in the next overview, soon.
                 self.social.overview_asked = None;
             }
             None => self.toast("not connected to the server".into()),
         }
     }
 
-    /// An admin's typed /command.
     pub(super) fn admin_command(&mut self, text: &str) {
         match admin::parse(text) {
             Ok(admin::Command::Op(op)) => self.moderate(op),
@@ -612,7 +581,6 @@ impl State {
         }
     }
 
-    /// Sends the last F12's picture to the chat on `row`, on a thread.
     pub(super) fn send_shot(&mut self, row: social::Row) {
         use social::Row;
         let to = match row {
@@ -647,7 +615,6 @@ impl State {
         self.toast("sending the screenshot...".into());
     }
 
-    /// A screenshot uploaded goes in its chat; one opened goes up on the screen.
     pub(super) fn poll_shots(&mut self) {
         if let Some((rx, _)) = &self.shot_upload {
             match rx.try_recv() {
@@ -673,7 +640,6 @@ impl State {
                 self.shot_view = None;
                 self.toast(format!("couldn't open it: {e}"));
             }
-            // The fetch ended without a picture: nothing to show.
             Some(None) => self.shot_view = None,
             None => {}
         }
@@ -701,8 +667,6 @@ impl State {
         }
     }
 
-    /// Opens a chat screenshot over everything. Not over a play being watched: its background
-    /// is in use.
     pub(super) fn open_shot(&mut self, id: u128) {
         if self.in_song() {
             self.toast("open it once this play is over".into());
@@ -713,7 +677,6 @@ impl State {
         });
     }
 
-    /// Back from a screenshot, the background as it was.
     pub(super) fn close_shot(&mut self) {
         self.shot_view = None;
         self.preview.forget_background();
@@ -722,7 +685,6 @@ impl State {
         }
     }
 
-    /// The screenshot open, alone on the screen: nothing else of the frame is left.
     pub(super) fn draw_shot_view(&mut self, canvas: &mut Canvas) {
         let Some(view) = &self.shot_view else { return };
         let loading = view.rx.is_busy();
@@ -760,7 +722,6 @@ impl State {
         ));
     }
 
-    /// Starts watching a friend's solo plays.
     pub(super) fn watch(&mut self, name: String) {
         if self.has_open_editor() {
             self.toast(
@@ -795,7 +756,6 @@ impl State {
         self.show_select();
     }
 
-    /// What we're doing, for friends.
     pub(super) fn activity(&self) -> online::Activity {
         use online::Activity;
         let lobby_map = || {
@@ -846,8 +806,6 @@ impl State {
         }
     }
 
-    /// The social connection: (re)connects while logged in, applies what the server says and
-    /// keeps our status current.
     pub(super) fn poll_social(&mut self) {
         if self.social.conn.is_none()
             && self.mp_menu.account.is_some()
@@ -864,13 +822,9 @@ impl State {
         for event in conn.poll() {
             match event {
                 online::SocialEvent::Connected(name, features) => {
-                    // The social reply lists the server's features too: the account check
-                    // started with it may still be on its way, and a game that doesn't declare
-                    // `mapping/1` here gets invites as a plain notice it can't join from.
                     if taiko_proto::mapping::supported(&features) {
                         self.mapping_sessions = true;
                     }
-                    // Plays it never answered go again now (`resend_unsent`).
                     self.submit_keys = features.iter().any(|f| f == online::SUBMIT_KEY_FEATURE);
                     self.tja_boards = features.iter().any(|f| f == online::TJA_BOARDS_FEATURE);
                     self.journey_supported = features.iter().any(|f| f == online::JOURNEY_FEATURE);
@@ -883,7 +837,6 @@ impl State {
                     self.resend_at = Instant::now();
                     self.social.connected = true;
                     self.social.me = Some(name);
-                    // The server resends the friend list and recent chat.
                     self.social.chats.clear();
                     self.social.global.clear();
                     self.social.players = None;
@@ -891,7 +844,6 @@ impl State {
                     self.social.sent_activity = None;
                     self.stream = None;
                     let mut declared = self.social_features();
-                    // Told before the server moves us (`Down::Moving`), we reconnect quietly.
                     if features.iter().any(|f| f == online::MOVING_FEATURE) {
                         declared.push(online::MOVING_FEATURE.to_string());
                     }
@@ -957,7 +909,6 @@ impl State {
         if !self.admin && self.social.tab == social::Tab::Admin {
             self.social.set_tab(social::Tab::Friends);
         }
-        // The admin tab keeps its overview fresh while it's open.
         if self.admin
             && self.social.open
             && self.social.tab == social::Tab::Admin
@@ -998,7 +949,6 @@ impl State {
                             .friends
                             .iter()
                             .find(|o| key(&o.name) == key(&f.name));
-                        // A new friend isn't "coming online"; only one who was offline is.
                         let was_online = old.is_none_or(|o| o.activity.is_some());
                         let was_playing = old
                             .is_some_and(|o| matches!(o.activity, Some(Activity::Playing { .. })));
@@ -1048,7 +998,6 @@ impl State {
                 } else {
                     line.from.clone()
                 };
-                // Lines from before we connected are history (sent again on connect): no alerts.
                 let fresh = line.at + 10 >= discord::unix_now();
                 let log = self.social.chats.entry(key(&other)).or_default();
                 log.push(line.clone());
@@ -1058,8 +1007,6 @@ impl State {
                 let viewing = self.social.open
                     && self.social.in_conversation(self.mp.is_some())
                     && matches!(self.social.row(self.mp.is_some()), social::Row::Friend(k) if self.social.friends.get(k).is_some_and(|f| key(&f.name) == key(&other)));
-                // A chime for every fresh message from a friend, unless it would land in the middle
-                // of a play.
                 if !mine
                     && fresh
                     && self.cfg.message_sound
@@ -1102,7 +1049,6 @@ impl State {
                     NoteAction::JoinLastMan(room),
                 );
             }
-            // The social link acts on it itself: it reconnects without reporting a lost link.
             Down::Moving => {}
             Down::AdminOverview(o) => self.social.set_overview(*o, self.mp.is_some()),
             Down::AdminLookup(l) => {
@@ -1156,7 +1102,6 @@ impl State {
                 let viewing = self.social.open && self.social.tab == social::Tab::Chat;
                 if !mine && fresh && !viewing {
                     self.social.global_unread += 1;
-                    // Only lines that call us by name pop up: the rest just count.
                     if self.cfg.notify_mentions && self.social.mentions_me(&line.text) {
                         self.social.notify(
                             format!("{} in chat", line.from),
@@ -1166,7 +1111,6 @@ impl State {
                         );
                     }
                 }
-                // Scrolled back, the view stays on the same lines.
                 if self.social.chat_scroll > 0 && viewing {
                     self.social.chat_scroll += self.social.global_rows_added(&line);
                 }
@@ -1192,7 +1136,6 @@ impl State {
                         inputs,
                     };
                     if v.ending.is_some() && v.game.is_some() {
-                        // Finish the last play first.
                         v.next = Some(start);
                     } else {
                         v.begin(start);
@@ -1222,7 +1165,6 @@ impl State {
                     && key(&v.player) == key(&player)
                 {
                     if v.game.is_some() && v.ending.is_none() {
-                        // Watch the rest of it: we're a couple of seconds behind.
                         v.ending = Some((v.their_time(), Instant::now()));
                     } else if v.game.is_none() {
                         let name = v.player.clone();
@@ -1244,8 +1186,6 @@ impl State {
         }
     }
 
-    /// Streams a solo play to friends who watch: its start, then every 100 ms where it is and
-    /// the presses since (the first frame sends all of them, for a mid-play reconnect).
     pub(super) fn stream_play(&mut self) {
         let connected = self.social.connected;
         let (Some((entry, _)), Some(game)) = (self.scene.song_play(), self.play.as_deref_mut())
@@ -1258,15 +1198,9 @@ impl State {
             }
             return;
         };
-        let Some(conn) = self
-            .social
-            .conn
-            .as_ref()
-            // OD Override's value doesn't travel: a watcher would judge by their own.
-            .filter(|_| {
-                connected && game.replay().is_none() && !game.mods().has(mods::Mod::OdOverride)
-            })
-        else {
+        let Some(conn) = self.social.conn.as_ref().filter(|_| {
+            connected && game.replay().is_none() && !game.mods().has(mods::Mod::OdOverride)
+        }) else {
             self.stream = None;
             return;
         };
@@ -1303,11 +1237,7 @@ impl State {
         }
     }
 
-    /// The watch view: finds (or downloads) and loads the map, starts the replay where the
-    /// friend is (minus the delay), holds while they pause and catches up when they skip.
     pub(super) fn watch_tick(&mut self) {
-        // Out of the scene while it runs (the scene is song select meanwhile), as when it was
-        // a variant.
         let Some(watch) = self.scene.take_screen::<Watch>() else {
             return;
         };
@@ -1373,7 +1303,6 @@ impl State {
             }
         }
         let rate = v.play.as_ref().map(|p| p.map.rate).unwrap_or(1.0);
-        // Once they've stopped, play on to where they stopped.
         let target = match v.ending {
             Some((end, _)) => end,
             None => v.their_time() - WATCH_DELAY_MS * rate,
@@ -1381,7 +1310,6 @@ impl State {
         let mut over = false;
         if let Some(g) = &mut v.game {
             if let Some((end, heard)) = v.ending {
-                // Their last note is on screen; or the view stalled / the map ended.
                 over = g.time() >= end - 50.0
                     || heard.elapsed()
                         > Duration::from_millis((WATCH_DELAY_MS * 2.0 + 4000.0) as u64);
@@ -1396,7 +1324,6 @@ impl State {
                 g.resume(sound(&self.audio));
                 v.held = false;
             } else if !v.held && g.time() < target - 4000.0 * rate {
-                // Far behind (they skipped the intro, or we stalled): jump to them.
                 g.seek(target, sound(&self.audio), self.play_offset);
             }
         }

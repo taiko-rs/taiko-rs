@@ -1,14 +1,9 @@
-//! What taiko.rs makes or is given goes into its own custom maps folder: a map made in the
-//! editor, a mapping session's set and a lobby host's custom set. osu!'s maps (a plain `.osz`, a
-//! host's osu! set) still go into osu!'s Songs folder.
-
 use super::harness::*;
 use super::maps;
 use crate::*;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-/// osu!'s Songs folder and taiko.rs's own, side by side.
 struct Folders {
     root: PathBuf,
     songs: PathBuf,
@@ -59,7 +54,6 @@ fn toast(s: &State) -> String {
     s.toast.as_ref().map(|t| t.text.clone()).unwrap_or_default()
 }
 
-/// The set folders in `dir`, by name.
 fn folders(dir: &Path) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(dir)
         .map(|d| {
@@ -73,8 +67,6 @@ fn folders(dir: &Path) -> Vec<String> {
     v
 }
 
-/// An archive at `path` of regression chart `n` (as `chart`), its song and, when `marker`, the
-/// website's marker. Returns the chart's hash.
 fn archive_at(path: &Path, chart: &str, n: usize, marker: bool) -> u64 {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
@@ -168,7 +160,6 @@ fn a_plain_osz_still_goes_into_osus_songs_folder_and_a_tko_set_into_the_custom_f
     assert_eq!((m.id, m.origin), (None, Some(custom::Origin::Import)));
 }
 
-/// A lobby player asking the host for map `hash`, then taking `archive` as the host sends it.
 fn take_from_host(s: &mut State, now: &mut Instant, archive: &Path, hash: u64, name: &str) {
     let mut room = crate::layout_tests::session(false);
     if let Some(m) = &mut room.map {

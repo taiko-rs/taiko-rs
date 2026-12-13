@@ -1,29 +1,21 @@
-//! Charts written for the regression tests: every kind of object, timing and scroll the game
-//! reads, as `.osu` text, plus the presses a player would make on them.
-
 use crate::beatmap::{self, Beatmap, Kind};
 
-/// One hit object as written in `[HitObjects]`.
 #[derive(Clone, Copy)]
 pub enum Obj {
     Don(i64),
     Kat(i64),
     BigDon(i64),
     BigKat(i64),
-    /// A drumroll at `time`, `length` osu!px long, big or not.
     Roll(i64, f64, bool),
-    /// A swell (spinner) from `time` to `end`.
     Swell(i64, i64),
 }
 
-/// A chart: difficulty settings, timing points as written and its objects.
 pub struct Chart {
     pub name: &'static str,
     pub od: f64,
     pub hp: f64,
     pub slider_multiplier: f64,
     pub tick_rate: f64,
-    /// `[TimingPoints]` lines.
     pub timing: Vec<String>,
     pub objects: Vec<Obj>,
 }
@@ -68,12 +60,10 @@ impl Chart {
     }
 }
 
-/// `n` notes `step` ms apart from `start`, `pick(k)` choosing each.
 fn run(start: i64, step: i64, n: i64, pick: impl Fn(i64, i64) -> Obj) -> Vec<Obj> {
     (0..n).map(|k| pick(k, start + k * step)).collect()
 }
 
-/// Every chart the regression tests play.
 pub fn all() -> Vec<Chart> {
     vec![
         basics(),
@@ -86,7 +76,6 @@ pub fn all() -> Vec<Chart> {
     ]
 }
 
-/// 64 small notes at 200 BPM in eighths: a don/kat pattern with doubles and triples.
 pub fn basics() -> Chart {
     Chart {
         name: "basics",
@@ -105,7 +94,6 @@ pub fn basics() -> Chart {
     }
 }
 
-/// Big and small notes mixed (finishers are big notes).
 pub fn big_notes() -> Chart {
     Chart {
         name: "big-notes",
@@ -124,7 +112,6 @@ pub fn big_notes() -> Chart {
     }
 }
 
-/// Drumrolls (small and big, different lengths, tick rates) and swells between notes.
 pub fn rolls_and_swells() -> Chart {
     let mut objects = vec![Obj::Don(1000), Obj::Kat(1250)];
     objects.push(Obj::Roll(1500, 280.0, false));
@@ -150,7 +137,6 @@ pub fn rolls_and_swells() -> Chart {
     }
 }
 
-/// BPM changes, green lines (SV up and down), kiai and a barline omitted.
 pub fn sv_and_kiai() -> Chart {
     Chart {
         name: "sv-and-kiai",
@@ -182,7 +168,6 @@ pub fn sv_and_kiai() -> Chart {
     }
 }
 
-/// A long 1/4 stream at 180 BPM: dense enough for presses to fall between notes.
 pub fn stream() -> Chart {
     let beat = 60_000.0 / 180.0;
     Chart {
@@ -205,7 +190,6 @@ pub fn stream() -> Chart {
     }
 }
 
-/// OD 0, HP 0: the widest windows and the gentlest HP.
 pub fn low_od() -> Chart {
     Chart {
         name: "low-od",
@@ -220,7 +204,6 @@ pub fn low_od() -> Chart {
     }
 }
 
-/// OD 10, HP 10: the tightest windows and the harshest HP.
 pub fn high_od() -> Chart {
     Chart {
         name: "high-od",
@@ -242,27 +225,16 @@ pub fn high_od() -> Chart {
 pub const DON_KEYS: [u8; 2] = [1, 2];
 pub const KAT_KEYS: [u8; 2] = [0, 3];
 
-/// How the simulated player plays.
 #[derive(Clone, Copy, Debug)]
 pub enum Player {
-    /// Every note right on time, the right colour, big notes with both keys, every roll tick
-    /// and swell hit.
     Perfect,
-    /// Every press this many ms late (negative: early).
     Offset(f64),
-    /// Spread around the note by up to `ms` either way (a fixed pseudo-random sequence).
     Jitter(f64),
-    /// Every `n`th note hit with the other colour.
     WrongColour(usize),
-    /// Every `n`th note not hit at all.
     Skips(usize),
-    /// Big notes hit with one key only.
     OneKeyBigs,
-    /// Both colours on every note at once.
     Mash,
-    /// Nothing pressed.
     Idle,
-    /// Hits only the first half of the notes, then stops.
     GivesUp,
 }
 
@@ -295,7 +267,6 @@ impl Lcg {
     }
 }
 
-/// The presses `player` makes on `map` (map time, key), in time order.
 pub fn presses(map: &Beatmap, player: Player) -> Vec<(f64, u8)> {
     let mut out = Vec::new();
     let mut rng = Lcg(0x5eed);

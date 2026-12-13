@@ -1,4 +1,3 @@
-//! Installed UI fonts. Rasterized glyphs are cached once and uploaded into the font texture.
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -14,12 +13,10 @@ const PX: f32 = 32.0;
 
 static ATLAS_HEIGHT: AtomicUsize = AtomicUsize::new(HEIGHT);
 
-/// Height of the system-font region in the font texture, bounded by the GPU's texture limit.
 pub fn atlas_height() -> usize {
     ATLAS_HEIGHT.load(Ordering::Relaxed)
 }
 
-/// Limits the system-font region to `height` rows (at most `HEIGHT`) to match the GPU texture.
 pub fn set_atlas_height(height: usize) {
     let clamped = height.min(HEIGHT);
     if ATLAS_HEIGHT.swap(clamped, Ordering::Relaxed) != clamped {
@@ -56,9 +53,7 @@ pub fn families() -> Vec<String> {
 
 #[derive(Clone)]
 pub struct Glyph {
-    /// Texel offset in the custom atlas region.
     pub slot: usize,
-    /// Converts raster pixels back to the stable 32px layout metrics.
     pub design_scale: f32,
     pub metrics: fontdue::Metrics,
     pub pixels: Vec<u8>,
@@ -138,7 +133,6 @@ fn revision() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Failed requests are remembered too, so removed fonts don't trigger disk access each frame.
 pub fn select(family: &str) -> bool {
     CACHE.with_borrow_mut(|cache| {
         if cache.requested == family {
@@ -187,8 +181,6 @@ fn cap_height(cap_glyph_height: Option<usize>) -> f32 {
         .map_or(PX * 0.7, |height| height as f32)
 }
 
-/// Keep the atlas bounded without permanently losing glyphs after browsing many map titles.
-/// Reset only between frames: all shapes in a frame must keep the slots they measured.
 pub fn begin_frame() {
     let max_h = atlas_height();
     CACHE.with_borrow_mut(|cache| {
@@ -208,7 +200,6 @@ pub fn cap() -> f32 {
     CACHE.with_borrow(|c| c.cap)
 }
 
-/// Physical pixels per UI unit, set by the screen or video renderer before building a frame.
 pub fn set_pixel_scale(scale: f32) {
     PIXEL_SCALE.set(if scale.is_finite() && scale > 0.0 {
         scale
@@ -217,7 +208,6 @@ pub fn set_pixel_scale(scale: f32) {
     });
 }
 
-/// Physical pixels per UI unit (`set_pixel_scale`).
 pub fn pixel_scale() -> f32 {
     PIXEL_SCALE.get()
 }
@@ -227,13 +217,11 @@ pub fn snap(value: f32) -> f32 {
     (value * scale).round() / scale
 }
 
-/// Layout uses stable metrics, independently of the resolution of a glyph's bitmap.
 #[cfg(test)]
 pub fn glyph(ch: char) -> Option<Rc<Glyph>> {
     raster(ch, PX as u16)
 }
 
-/// Measurements do not allocate atlas space or depend on rounded raster sizes.
 pub fn advance(ch: char) -> Option<f32> {
     CACHE.with_borrow(|cache| {
         let font = cache.font.as_ref()?;
@@ -264,7 +252,6 @@ pub fn glyph_in_slot(slot: usize) -> Rc<Glyph> {
     })
 }
 
-/// Revisions are global so newly created renderers and a change of font both upload correctly.
 pub fn uploads(since: u64) -> Vec<Rc<Glyph>> {
     CACHE.with_borrow(|c| {
         c.glyphs
@@ -293,7 +280,6 @@ mod tests {
         let old = glyph('W').unwrap();
         CACHE.with_borrow_mut(|cache| cache.full = true);
         assert!(glyph('i').is_none());
-        // Already drawn glyphs remain valid until the frame is over.
         assert_eq!(glyph('W').unwrap().revision, old.revision);
         begin_frame();
         let new = glyph('i').unwrap();
@@ -327,7 +313,6 @@ mod tests {
         }
         assert!(placed > 0, "at least one glyph fits in the reduced atlas");
         assert!(cache.full, "cache marks full instead of overflowing max_h");
-        // Zero height disables custom glyph placement cleanly.
         assert!(cache.raster_with_height('A', 32, 0).is_none());
     }
 }

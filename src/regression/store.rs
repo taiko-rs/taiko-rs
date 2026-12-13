@@ -1,6 +1,3 @@
-//! The player's data in `taiko.db` (`store.rs`): each kind written and read back the same,
-//! through a real file that is closed and opened again, as the game will between launches.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -16,7 +13,6 @@ fn temp_dir(name: &str) -> PathBuf {
 
 fn row(replays: &Path, n: u64, pp: Option<f64>) -> ScoreRow {
     ScoreRow {
-        // The top bit set: hashes are u64s, SQLite's integers i64s.
         map_hash: 0xF00D_0000_0000_0000 | n,
         date: 1_700_000_000 + n,
         score: 1_000_000 - n * 1000,
@@ -91,7 +87,6 @@ fn everything_written_reads_back_the_same_after_reopening() {
         s.add_score(&rows[2]).unwrap();
         for (p, &at) in &plays {
             s.add_play(p, at).unwrap();
-            // An earlier play of the same map doesn't make it older.
             s.add_play(p, at - 50).unwrap();
         }
         s.replace_map_offsets(&offsets).unwrap();
@@ -110,7 +105,6 @@ fn everything_written_reads_back_the_same_after_reopening() {
     assert_eq!(s.map_skins_off().unwrap(), skins_off);
     assert_eq!(s.favourites().unwrap(), favourites);
 
-    // Written whole: what's left out is gone, nothing else changes.
     let fewer = vec![rows[2].clone(), rows[0].clone()];
     s.replace_scores(&fewer).unwrap();
     s.replace_map_offsets(&[(7, -1.0)].into()).unwrap();
@@ -136,13 +130,10 @@ fn a_deleted_maps_plays_are_forgotten_and_the_rest_stay() {
     s.add_play(&kept, 20).unwrap();
     s.forget_plays(std::slice::from_ref(&gone)).unwrap();
     assert_eq!(s.plays().unwrap(), [(kept, 20)].into());
-    // Again, or a map never played: nothing to forget, no error.
     s.forget_plays(&[gone, PathBuf::from("/never/played.osu")])
         .unwrap();
 }
 
-/// Hiding maps from song select was taken out: a database that holds hidden maps from before
-/// opens as ever, and the rest of what it holds reads the same.
 #[test]
 fn a_database_with_maps_hidden_before_opens_and_reads_the_same() {
     let dir = temp_dir("old-hidden");
@@ -169,7 +160,6 @@ fn a_database_with_maps_hidden_before_opens_and_reads_the_same() {
 
 #[test]
 fn scores_read_from_another_folder_point_into_it() {
-    // The data folder can move (settings): replays are found by name in the new one.
     let s = Store::in_memory().unwrap();
     s.add_score(&row(Path::new("/old/replays"), 1, None))
         .unwrap();
@@ -226,17 +216,11 @@ fn two_local_replays_of_the_same_map_in_one_second_keep_distinct_files() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// Bringing the old files in (`store::import`).
-
 use crate::store::import::{self, Files};
 
-/// The old files of a player who has used the game for a while, the way they look on disk:
-/// a line from before pp, a line from before mods, garbage, and a last line cut short by a
-/// crash while it was being written.
 fn old_files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let replays = dir.join("replays");
     std::fs::create_dir_all(&replays).unwrap();
-    // Two of the three plays still have their replay.
     std::fs::write(replays.join("1700000001-00000000000000aa.json"), "{}").unwrap();
     std::fs::write(replays.join("1700000003-f00d0000000000cc.json"), "{}").unwrap();
     let files: Vec<(PathBuf, &[u8])> = vec![
@@ -273,7 +257,6 @@ fn old_files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     files.into_iter().map(|(p, b)| (p, b.to_vec())).collect()
 }
 
-/// What the game read from `old_files`.
 fn expected(dir: &Path) -> Files {
     let replays = dir.join("replays");
     let score =
@@ -331,7 +314,6 @@ fn expected(dir: &Path) -> Files {
     }
 }
 
-/// Every file in `dir`, with its contents.
 fn snapshot_dir(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -362,12 +344,10 @@ fn the_old_files_come_in_once_and_read_back_as_the_game_read_them() {
     assert!(import::import(&mut s, &data_dir, 1_700_001_000).unwrap());
     drop(s);
 
-    // The next launch: the database alone holds the same as the files did.
     let s = Store::open(&db).unwrap();
     assert!(import::imported(&s).unwrap());
     let back = import::read_store(&s, &data_dir.join("replays")).unwrap();
     assert_eq!(back, expected(&data_dir));
-    // Song select's leaderboard: the plays whose replay is there, as `scores::load_index` gave.
     let shown: Vec<u64> = back
         .scores
         .iter()
@@ -380,7 +360,6 @@ fn the_old_files_come_in_once_and_read_back_as_the_game_read_them() {
         Some("1700001000")
     );
 
-    // The files weren't touched, and nothing was added next to them.
     assert_eq!(snapshot_dir(&data_dir), before);
     assert_eq!(files.len(), 6);
     drop(s);
@@ -395,11 +374,9 @@ fn a_second_launch_doesnt_bring_the_files_in_again() {
     let db = temp_dir("import-twice-db").join(store::FILE);
     let mut s = Store::open(&db).unwrap();
     assert!(import::import(&mut s, &data_dir, 1).unwrap());
-    // Played on since: in the database.
     s.add_play(Path::new("/songs/9 new/n.osu"), 1_700_009_000)
         .unwrap();
     drop(s);
-    // Meanwhile an older build wrote to the old files.
     let mut f = std::fs::OpenOptions::new()
         .append(true)
         .open(data_dir.join("plays.tsv"))
@@ -423,8 +400,6 @@ fn a_second_launch_doesnt_bring_the_files_in_again() {
     let _ = std::fs::remove_dir_all(db.parent().unwrap());
 }
 
-/// Hidden maps were taken out: their old file is left alone, whatever it holds, and doesn't
-/// stand in the way of the rest.
 #[test]
 fn an_old_hidden_maps_file_is_left_out_of_the_import() {
     let data_dir = temp_dir("import-hidden");
@@ -446,7 +421,6 @@ fn an_old_hidden_maps_file_is_left_out_of_the_import() {
 fn a_file_that_cant_be_read_stops_the_import_and_keeps_nothing() {
     let data_dir = temp_dir("import-bad");
     old_files(&data_dir);
-    // Not text: the game took it for no favourites; the import doesn't guess.
     std::fs::write(data_dir.join("favourite-songs.txt"), b"1 a/\xff\xfe\n").unwrap();
     let before = snapshot_dir(&data_dir);
     let db = temp_dir("import-bad-db").join(store::FILE);
@@ -462,7 +436,6 @@ fn a_file_that_cant_be_read_stops_the_import_and_keeps_nothing() {
     assert_eq!(snapshot_dir(&data_dir), before, "the files were touched");
     drop(s);
 
-    // Mended: the next launch brings everything in.
     std::fs::write(data_dir.join("favourite-songs.txt"), "3 c/song.ogg\n").unwrap();
     let mut s = Store::open(&db).unwrap();
     assert!(import::import(&mut s, &data_dir, 2).unwrap());
@@ -494,12 +467,9 @@ fn offsets_from_before_osus_sign_come_in_turned_round() {
     let mut s = Store::in_memory().unwrap();
     assert!(import::import(&mut s, &data_dir, 1).unwrap());
     assert_eq!(s.map_offsets().unwrap(), [(0xaa, -10.0)].into());
-    // As read; the game's own reader renames that file, the import leaves it.
     assert!(data_dir.join("map_offsets.tsv").is_file());
     let _ = std::fs::remove_dir_all(&data_dir);
 }
-
-// A launch of the game (`store::open_in`, what `store::with` opens).
 
 #[test]
 fn the_first_launch_after_the_update_brings_the_files_in_and_later_ones_read_the_database() {
@@ -509,7 +479,6 @@ fn the_first_launch_after_the_update_brings_the_files_in_and_later_ones_read_the
 
     let (s, imported) = store::open_in(&data_dir, 10).unwrap();
     assert!(imported);
-    // Played on: the database has it.
     let replays = data_dir.join("replays");
     let new = row(&replays, 7, Some(100.0));
     s.add_score(&new).unwrap();
@@ -521,7 +490,6 @@ fn the_first_launch_after_the_update_brings_the_files_in_and_later_ones_read_the
     scores.push(new);
     assert_eq!(s.scores(&replays).unwrap(), scores);
     drop(s);
-    // The old files are as they were; the database sits next to them.
     let after = snapshot_dir(&data_dir);
     let old: Vec<_> = after
         .iter()
@@ -574,8 +542,6 @@ fn the_database_moves_with_the_data_folder() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// Each set's status on osu! (`setstatus::Cache` in the database).
-
 #[test]
 fn set_statuses_come_in_from_their_file_once_and_new_answers_are_kept() {
     use crate::setstatus::{Cache, MISSING};
@@ -589,13 +555,11 @@ fn set_statuses_come_in_from_their_file_once_and_new_answers_are_kept() {
         (c.status(1), c.status(2), c.status(3)),
         (Some("ranked"), Some("pending"), None)
     );
-    // Asked again: only the new answers are written.
     c.put(2, "qualified", 1000);
     c.put(4, MISSING, 1000);
     c.save_to(&mut s).unwrap();
     drop(s);
 
-    // The next start: from the database; the file isn't read again.
     let mut s = Store::open(&db).unwrap();
     let c = Cache::load_from(&mut s, || panic!("read the file again")).unwrap();
     assert_eq!(

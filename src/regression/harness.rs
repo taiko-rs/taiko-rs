@@ -1,16 +1,10 @@
-//! Drives the whole client without a window, GPU or sound card: a `State` with real chart files
-//! on disk, frames drawn at made-up instants, keys pressed at chosen moments, and the screen read
-//! back as the texts and clickable areas drawn.
-
 use super::maps::Chart;
 use crate::hit::Canvas;
 use crate::*;
 use std::fmt::Write as _;
 
-/// The virtual width the screens are drawn at (16:9).
 pub const WIDTH: f32 = 853.3;
 
-/// A Songs folder holding `charts`, one set folder each, removed when dropped.
 pub struct Songs {
     pub dir: PathBuf,
     pub paths: Vec<PathBuf>,
@@ -51,7 +45,6 @@ impl Drop for Songs {
     }
 }
 
-/// Settings for tests: nothing online, no sound, no update checks, no animations.
 pub fn config() -> Config {
     Config {
         check_updates: false,
@@ -60,9 +53,7 @@ pub fn config() -> Config {
         online_server: "127.0.0.1:9".into(),
         send_crash_reports: false,
         discord_presence: false,
-        // Straight to song select (the main menu has its own tests).
         main_menu: false,
-        // A new one is drawn from the clock on every start.
         random_seed: 1,
         // Looking for taiko.rs's maps in the Songs folder runs in the background and would put
         // its offer over any test's song select (`custom_migration` has its own tests).
@@ -71,8 +62,6 @@ pub fn config() -> Config {
     }
 }
 
-/// Takes in the library, selects the first song in the list (the client starts on a random
-/// one) and waits for the background work on it (stars, length, BPM, pp) to be drawn.
 pub fn ready(s: &mut State, now: &mut Instant) {
     frame(s, *now);
     *now += Duration::from_millis(16);
@@ -81,18 +70,10 @@ pub fn ready(s: &mut State, now: &mut Instant) {
     settle(s, now);
 }
 
-/// Draws frames in made-up time until the screen holds still and nothing is due
-/// (`State::is_due`), so fades, eases and bobbing labels come to rest. Whenever the client's
-/// background work (`State::busy`) is on its way the made-up clock stands still until it is in,
-/// so what a test sees never depends on how fast the machine is. Fails, naming what, when work
-/// is still on its way after 20 seconds.
 pub fn settle(s: &mut State, now: &mut Instant) {
     settle_on(s, now, WIDTH);
 }
 
-/// Draws frames at `now`, which only take results in, until no thread works for the client
-/// (`State::busy`). Fails, naming what, when work is still on its way after 20 seconds.
-/// (Used by the screen goldens, which run on Linux only.)
 #[cfg(target_os = "linux")]
 pub fn wait_idle(s: &mut State, now: Instant) {
     wait_idle_on(s, now, WIDTH);
@@ -115,7 +96,6 @@ fn wait_idle_on(s: &mut State, now: Instant, width: f32) {
     }
 }
 
-/// `settle` on a window `width` units wide.
 pub fn settle_on(s: &mut State, now: &mut Instant, width: f32) {
     wait_idle_on(s, *now, width);
     let until = Instant::now() + Duration::from_secs(20);
@@ -145,7 +125,6 @@ pub fn settle_on(s: &mut State, now: &mut Instant, width: f32) {
     }
 }
 
-/// A client with `library` scanned (taken in on the first frame) and settings `cfg`.
 pub fn state_with(cfg: Config, library: Vec<Entry>) -> State {
     // Before the first frame (which sets them from `cfg`): what this test's client draws with,
     // whatever other tests' frames are drawn with meanwhile.
@@ -166,26 +145,21 @@ pub fn state_with(cfg: Config, library: Vec<Entry>) -> State {
         false,
         false,
     );
-    // Like the Songs folder: none of the player's, and one named the same on every run.
     s.set_custom_dir(PathBuf::from("/nonexistent/Custom"));
     s.window_w = 1920.0;
     s.window_h = 1080.0;
     s.mouse = (-1000.0, -1000.0);
-    // Not the player's own unsent plays, and none left behind for them.
     s.score_outbox = crate::score_outbox::Outbox::at(None);
     // Pin calendar date outside Dec 15 - Jan 15 so existing goldens never flip with the calendar.
     s.season_date = Some((6, 1));
-    // A Thursday, far from The Last Man's countdown.
     s.event_clock = Some(0);
     s
 }
 
-/// Draws one frame at `now` and hands back what was drawn.
 pub fn frame(s: &mut State, now: Instant) -> Canvas {
     frame_on(s, now, WIDTH)
 }
 
-/// One frame at `now` on a window `width` units wide.
 pub fn frame_on(s: &mut State, now: Instant, width: f32) -> Canvas {
     let mut c = Canvas {
         audit: true,
@@ -198,10 +172,6 @@ pub fn frame_on(s: &mut State, now: Instant, width: f32) -> Canvas {
     c
 }
 
-/// What a frame drew, back in song select's own units: it lays itself out in a space of its own
-/// height (`State::select_scale` screen units to one of its), in the screen's middle on a wide
-/// one (`State::select_left`), so its tests read its layout in the units it was laid out in,
-/// whatever the size of that space.
 pub fn in_select_units(mut c: Canvas, s: &State) -> Canvas {
     let (k, left) = (1.0 / s.select_scale.max(1e-3), s.select_left);
     c.rescale_since(0, 0, 0, k, -left);
@@ -212,8 +182,6 @@ pub fn in_select_units(mut c: Canvas, s: &State) -> Canvas {
     c
 }
 
-/// Draws frames `step` apart from `*now` until `done` holds (true) or `limit` frames pass
-/// (false). `*now` is left at the last frame.
 pub fn run_until(
     s: &mut State,
     now: &mut Instant,
@@ -231,7 +199,6 @@ pub fn run_until(
     done(s)
 }
 
-/// Waits (in real time, for background threads such as map loading) until `done` holds.
 pub fn wait_for(s: &mut State, now: &mut Instant, mut done: impl FnMut(&State) -> bool) -> bool {
     let until = Instant::now() + Duration::from_secs(30);
     while Instant::now() < until {
@@ -249,7 +216,6 @@ pub fn press(s: &mut State, code: KeyCode, at: Instant) {
     s.key(code, false, None, at, None);
 }
 
-/// Types `text` as key presses with their characters.
 pub fn type_text(s: &mut State, text: &str, at: Instant) {
     for ch in text.chars() {
         let code = match ch.to_ascii_lowercase() {
@@ -309,12 +275,10 @@ fn config_key_letter(i: usize) -> KeyCode {
     LETTERS[i]
 }
 
-/// The scene's name, for checks and golden files.
 pub fn scene_name(s: &State) -> &'static str {
     s.scene.name()
 }
 
-/// The game being played, if any.
 pub fn game(s: &State) -> Option<&Game> {
     match &s.scene {
         _ if s.scene.plays_song() => s.play.as_deref().map(|p| &**p),
@@ -322,8 +286,6 @@ pub fn game(s: &State) -> Option<&Game> {
     }
 }
 
-/// The instant map time `t` is reached in the game being played, from a frame drawn at `at`
-/// (no audio: the game's clock runs on the frames' instants, at the play's speed).
 pub fn instant_of(s: &State, at: Instant, t: f64) -> Instant {
     let g = game(s).expect("a game in progress");
     let rate = g.speed().rate_at(g.time()).max(0.01);
@@ -335,9 +297,6 @@ pub fn instant_of(s: &State, at: Instant, t: f64) -> Instant {
     }
 }
 
-/// What a screen shows, as text: every string drawn (with where, in whole virtual units) and
-/// every clickable area, in reading order. Texts that change by themselves (clocks, frame
-/// rates, timers) are left out by `volatile`.
 pub fn screen(c: &Canvas, volatile: &[&str]) -> String {
     let mut texts: Vec<(i32, i32, String)> = c
         .texts
@@ -385,9 +344,7 @@ pub fn screen(c: &Canvas, volatile: &[&str]) -> String {
     out
 }
 
-/// A queued Journey map whose download never ends. `MapSource::Pending` starts a real one,
-/// which fails at once in tests and can land in the very frame that started it: a marathon then
-/// skips the map, depending on how fast the thread was.
+// MapSource::Pending starts a real download that fails immediately in tests and can race the same frame.
 pub fn stalled_download() -> crate::journey::MapSource {
     let (_, rx) = mpsc::channel();
     crate::journey::MapSource::Downloading(Box::new(crate::journey::DownloadTask {

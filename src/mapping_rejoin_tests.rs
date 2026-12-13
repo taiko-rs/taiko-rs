@@ -1,14 +1,9 @@
-//! Going back into a mapping session left in the editor: the menus' bar and the join again.
-
 use super::*;
 use editor::view::collab::LeftSession;
 use hit::Hit;
 
-/// Song select, logged in to a server that runs mapping sessions (one nobody answers at: a test
-/// never reaches a real server).
 fn menus() -> State {
     let mut s = crate::layout_tests::state();
-    // Stay in song select once the library is scanned, however the tests were started.
     s.play_when_scanned = false;
     s.mapping_sessions = true;
     s.cfg.online_token = "t".into();
@@ -59,7 +54,6 @@ fn the_menus_offer_the_session_left_and_a_click_goes_back_into_it() {
     s.click(Hit::BackToSession, None);
     assert!(s.mapping_join.is_some(), "joining again");
     assert!(s.left_mapping.is_none());
-    // The server can't be reached: the session is offered again for later.
     let until = Instant::now() + std::time::Duration::from_secs(10);
     while s.mapping_join.is_some() && Instant::now() < until {
         s.poll_mapping();
@@ -89,13 +83,11 @@ fn a_session_that_closes_or_another_one_takes_the_offer_away() {
     assert!(s.left_mapping.is_some(), "another session's end");
     s.mapping_closed(9);
     assert!(s.left_mapping.is_none());
-    // Accepting an invite to another session.
     s.left_mapping = left();
     s.join_mapping(12);
     assert!(s.left_mapping.is_none());
     assert!(s.mapping_join.as_ref().is_some_and(|j| j.rejoin.is_none()));
     s.mapping_join = None;
-    // An invite back into the one we left goes back as the bar does: same set, same difficulty.
     s.left_mapping = left();
     s.join_mapping(9);
     assert!(s.left_mapping.is_none());
@@ -106,7 +98,6 @@ fn a_session_that_closes_or_another_one_takes_the_offer_away() {
             .map(|l| (l.session, l.diff)),
         Some((9, 0))
     );
-    // Without a server that runs sessions, nothing is offered.
     let mut s = menus();
     s.left_mapping = left();
     s.mapping_sessions = false;

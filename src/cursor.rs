@@ -1,11 +1,6 @@
-//! The pointer: a pixel-art arrowhead in the interface's colours (light with an accent edge,
-//! accent with a light edge over something clickable), scaled up with hard pixels like the LCD font.
-
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Cursor, CursorIcon, CustomCursor};
 
-/// `X` outline, `w` body, `r` accent edge, `.` clear: an arrowhead pointing up-left. The
-/// hotspot is the tip.
 const ARROW: [&str; 13] = [
     "XXX..........",
     "XwXXXX.......",
@@ -25,7 +20,6 @@ const ARROW: [&str; 13] = [
 const OUTLINE: [u8; 4] = [0x12, 0x12, 0x19, 0xff];
 const WHITE: [u8; 4] = [0xe8, 0xe8, 0xf2, 0xff];
 
-/// RGBA pixels of the arrow, each art pixel `scale` x `scale`; `hover` swaps body and edge.
 fn arrow_rgba(scale: usize, hover: bool) -> (Vec<u8>, usize, usize) {
     let (w, h) = (ARROW[0].len() * scale, ARROW.len() * scale);
     let a = crate::render::accent();
@@ -78,8 +72,6 @@ impl Cursors {
         })
     }
 
-    /// The pixel arrowhead for the plain and "clickable" pointers; the system ones for resizing
-    /// and moving the playfield, where the shape says which way it goes.
     pub fn get(&self, icon: CursorIcon) -> Cursor {
         match icon {
             CursorIcon::Default => self.arrow.clone().into(),
@@ -98,7 +90,6 @@ mod tests {
         assert!(ARROW.iter().all(|r| r.len() == ARROW[0].len()));
         let (px, w, h) = arrow_rgba(3, false);
         assert_eq!((w, h, px.len()), (39, 39, 39 * 39 * 4));
-        // The hotspot pixel is outline, the far corner clear.
         assert_eq!(&px[..4], &OUTLINE);
         assert_eq!(&px[(w - 1) * 4..w * 4], &[0, 0, 0, 0]);
     }

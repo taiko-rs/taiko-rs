@@ -1,22 +1,13 @@
-//! Every screen drawn at the aspect ratios people play at, with long names everywhere: no text
-//! may leave the screen, stick out of its box, get cut off or land on other text.
-//! `TAIKO_LAYOUT_SHOTS=<dir>` also saves each frame as a PNG (drawn on the CPU) to look at,
-//! in the UI colour `TAIKO_LAYOUT_ACCENT` (a preset name or #rrggbb) if set.
-
 use super::*;
 
-/// Virtual canvas widths (the canvas is 480 tall): 5:4, 4:3, 16:10, 16:9, 21:9.
 pub(crate) const WIDTHS: [f32; 5] = [600.0, 640.0, 768.0, 853.3, 1120.0];
-/// Phones (half resolution, text on the pixel grid): 16:9, 19.5:9, 20:9.
 const PHONE_WIDTHS: [f32; 3] = [853.3, 1040.0, 1066.7];
 
 thread_local! {
-    /// Checking the phone layout (`PHONE_WIDTHS`) instead of `WIDTHS`.
     static PHONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 thread_local! {
-    /// How many frames the friends tab was checked on: none would mean it was never looked at.
     static TAB_SEEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -70,11 +61,8 @@ pub(crate) fn state() -> State {
         mods: Mods::parse("HD,HR,DT,FL,PR,AC,WV,PY,SU,MR"),
         master_volume: 0.0,
         animations: false,
-        // Nothing to connect to: the menus show the server as offline instead of asking it.
         online_server: "127.0.0.1:9".into(),
-        // Song select's headings, which most of these tests are about (one list is the default).
         song_headings: true,
-        // No offer to move taiko.rs's maps over song select.
         custom_move_asked: true,
         ..Config::default()
     };
@@ -102,15 +90,11 @@ pub(crate) fn state() -> State {
     s.window_w = 1920.0;
     s.window_h = 1080.0;
     s.mouse = (-1000.0, -1000.0);
-    // The Last Man's countdown is up (2h 14m before it), so the main menu is checked with it.
     s.event_clock = Some(1_797_087_600 - 8_040);
     s
 }
 
-/// Draws `s` at every width (twice, so fades settle) and collects what doesn't fit, prefixed
-/// by `what`.
 fn check(s: &mut State, what: &str, out: &mut Vec<String>) {
-    // Toasts from earlier screens (maps that aren't really there fail to load) stay out of it.
     if what != "toast" {
         s.toast = None;
     }
@@ -130,10 +114,8 @@ fn check(s: &mut State, what: &str, out: &mut Vec<String>) {
             let name = format!("{}-{w:.0}.png", what.replace([' ', '/'], "_"));
             debug::write_png(&std::path::Path::new(&dir).join(name), iw, ih, &rgb).unwrap();
         }
-        // The friends tab shows once logged in, on every screen: logged in, nothing's under it.
         let account = s.mp_menu.account.clone();
         s.mp_menu.account = account.clone().or(Some("Player".into()));
-        // At its longest: connected, with everyone's count on it.
         let (connected, players, total) = (
             s.social.connected,
             s.social.players.take(),
@@ -160,7 +142,6 @@ fn check(s: &mut State, what: &str, out: &mut Vec<String>) {
     }
 }
 
-/// Like `check`, for something drawn on its own.
 fn check_draw(what: &str, out: &mut Vec<String>, mut draw: impl FnMut(&mut Canvas)) {
     for &w in widths() {
         let mut c = Canvas {
@@ -181,9 +162,6 @@ fn check_draw(what: &str, out: &mut Vec<String>, mut draw: impl FnMut(&mut Canva
     }
 }
 
-/// The friends tab on the screen's right edge has air before the results' cards and buttons at
-/// every width: nothing of the results (bar the backdrop the width of the screen) reaches
-/// closer to it than a gap.
 fn results_clear_the_friends_tab(what: &str, out: &mut Vec<String>, r: &ui::Results) {
     const AIR: f32 = 10.0;
     for &w in widths() {
@@ -231,10 +209,7 @@ fn results_clear_the_friends_tab(what: &str, out: &mut Vec<String>, r: &ui::Resu
 
 const LONG_NAME: &str = "FriendWithAVeryLongName";
 
-/// A room hosted on this machine (`mapguessr`: playing mapguessr), filled with long names (its
-/// lobby, match and result screens).
 pub(crate) fn session(mapguessr: bool) -> multiplayer::Session {
-    // Another test can take the free port found here before the room listens on it: try again.
     let mut s = (0..10)
         .find_map(|_| {
             let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -248,8 +223,6 @@ pub(crate) fn session(mapguessr: bool) -> multiplayer::Session {
                 .ok()
         })
         .expect("host a room on this machine");
-    // The room sends its own roster once it has us. Taken in later, it would replace the one set
-    // here at whatever frame it arrives, sooner or later depending on the machine.
     let until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < until
         && !s
@@ -285,7 +258,6 @@ pub(crate) fn session(mapguessr: bool) -> multiplayer::Session {
         host_mods: false,
         freestyle: false,
     });
-    // A full lobby with a password.
     s.locked = true;
     s.slots = 16;
     let live = net::Live {
@@ -355,8 +327,6 @@ fn every_screen_fits_at_every_aspect_ratio() {
     assert_every_screen_fits();
 }
 
-/// Android's default: half resolution on a 1080 px tall phone, where text snaps to whole pixels
-/// (and so mostly grows).
 #[test]
 fn every_screen_fits_on_a_phone_at_half_resolution() {
     PHONE.with(|p| p.set(true));
@@ -367,7 +337,6 @@ fn every_screen_fits_on_a_phone_at_half_resolution() {
 fn assert_every_screen_fits() {
     let mut out = Vec::new();
     let mut s = state();
-    // The first frame takes in the library.
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
     s.select.collections = vec![
         ui::Shown {
@@ -387,8 +356,6 @@ fn assert_every_screen_fits() {
     check(&mut s, "settings, legacy menu", &mut out);
     s.close_settings();
     s.cfg.main_menu = true;
-    // Each from scratch: the map this state plays once scanned may start loading meanwhile, and
-    // that leaves the menu.
     for (i, item) in menu::ITEMS.iter().enumerate() {
         let mut m = menu::Menu::new();
         m.pick(i);
@@ -402,7 +369,6 @@ fn assert_every_screen_fits() {
         s.music_control(player::Control::Open);
         s.music_paused = paused;
         if paused {
-            // Everything long at once: a search, a full queue, the longest labels.
             let p = s.player.as_mut().unwrap();
             p.list.queue.extend(
                 (0..30)
@@ -413,7 +379,6 @@ fn assert_every_screen_fits() {
             p.search("camellia".into());
         }
         check(&mut s, &format!("music player, paused {paused}"), &mut out);
-        // The folders, every genre having songs.
         let p = s.player.as_mut().unwrap();
         p.folders_open = true;
         for t in p.list.tracks.iter_mut() {
@@ -467,7 +432,6 @@ fn assert_every_screen_fits() {
         })
         .collect();
     check(&mut s, "select with scores", &mut out);
-    // Many scores, scrolled, with the song list and the preview dragged to their limits.
     let more: Vec<scores::ScoreRow> = (5..40)
         .map(|i| {
             let mut r = s.scores[0].clone();
@@ -492,7 +456,6 @@ fn assert_every_screen_fits() {
     s.cfg.song_preview_size = preview::PREVIEW_SIZE.1;
     s.scores.truncate(5);
     s.board_scroll = 0;
-    // The online tab: other players, long names and mods, still loading, and the server away.
     s.board_online = true;
     let online_rows: Vec<online::OnlineScore> = (0..8)
         .map(|i| online::OnlineScore {
@@ -521,7 +484,6 @@ fn assert_every_screen_fits() {
     s.online_boards
         .insert((hash, false), (Instant::now(), Ok(online_rows)));
     check(&mut s, "select online scores", &mut out);
-    // With Relax on: its board, marked as such, and its total by the name.
     let usual_mods = s.cfg.mods;
     s.cfg.mods = mods::Mods::parse("RX");
     let rows = s.online_boards[&(hash, false)].1.clone();
@@ -545,7 +507,6 @@ fn assert_every_screen_fits() {
     check(&mut s, "select online scores, server away", &mut out);
     s.online_boards.clear();
     s.board_online = false;
-    // Every song has a newer version on osu! (one being downloaded).
     let sets: Vec<u32> = s.library.iter().filter_map(|e| e.set_id()).collect();
     s.select.updates = sets
         .iter()
@@ -580,13 +541,11 @@ fn assert_every_screen_fits() {
 
     s.open_mod_select();
     check(&mut s, "mod select", &mut out);
-    // Favourites: more than fit in their row.
     s.cfg.favourite_mods = mods::ALL
         .iter()
         .step_by(3)
         .fold(mods::Mods::NONE, |f, &m| f.flip(m));
     check(&mut s, "mod select favourites", &mut out);
-    // Presets: long names, more than fit, one of them the mods on now; and one being named.
     s.cfg.mod_presets = (0..mods::MAX_PRESETS)
         .map(|k| mods::Preset {
             name: if k % 2 == 0 {
@@ -611,7 +570,6 @@ fn assert_every_screen_fits() {
     s.preset_naming = None;
     s.cfg.mod_presets.clear();
     check(&mut s, "mod select, no presets", &mut out);
-    // A customizable mod on: the Customize button and its tab (Multiverse and the rails conflict).
     let mods_before = s.cfg.mods;
     s.cfg.mods = mods::Mods::parse("MV,SS");
     check(&mut s, "mod select, customizable mod on", &mut out);
@@ -623,8 +581,6 @@ fn assert_every_screen_fits() {
     s.shapeshift_setup = None;
     s.universe_setup = Some(crate::mod_setup::multiverse::Setup::new(3, 7));
     check(&mut s, "multiverse setup", &mut out);
-    // Presets with long names (more than fit), one of them the universes now, and own colours
-    // being typed.
     s.cfg.universe_presets = [
         "chaos but readable",
         "A Very Long Preset Name Indeed",
@@ -652,7 +608,6 @@ fn assert_every_screen_fits() {
     s.cfg.mods = mods_before;
     s.cfg.shapeshift = Default::default();
 
-    // A profile: long name, more plays than fit, long map names; then one that failed.
     let play = |i: u64| {
         online::OnlineScore {
         player: LONG_NAME.into(),
@@ -793,7 +748,6 @@ fn assert_every_screen_fits() {
     s.settings_ui.clear_search();
     s.volume.touch(Instant::now());
     check(&mut s, "volume lane", &mut out);
-    // Gone again: on a slow runner (macOS CI) it was still up screens later, over their buttons.
     s.volume = crate::volume::Overlay::new();
     let was = s.mapinfo.take();
     let mut info = mapinfo::MapInfo::spawn(
@@ -887,7 +841,6 @@ fn assert_every_screen_fits() {
     check(&mut s, "vsync calibration result", &mut out);
     s.scene = SongSelect::scene();
 
-    // Not `open_download`, which would search the mirrors.
     s.scene = crate::screens::download::Download::scene();
     check(&mut s, "download", &mut out);
     let e = entry(0, 0, true);
@@ -898,7 +851,6 @@ fn assert_every_screen_fits() {
             title: e.meta.title.clone(),
             creator: e.meta.creator.clone(),
             status: "ranked".into(),
-            // Id 0: no preview gets fetched.
             diffs: (0..6)
                 .map(|d| download::Diff {
                     id: 0,
@@ -925,7 +877,6 @@ fn assert_every_screen_fits() {
     check(&mut s, "crash report sent", &mut out);
     s.key(KeyCode::Escape, false, None, Instant::now(), None);
     assert!(s.crash.is_none(), "Esc closes it");
-    // Signing up with a code, a forgotten password, changing it logged in, and the errors.
     s.mp_menu.open(multiplayer::Form::Register);
     s.mp_menu.user = "MyOwnAccountName".into();
     s.mp_menu.email = "a.rather.long.email.address@example-mail.com".into();
@@ -943,7 +894,6 @@ fn assert_every_screen_fits() {
     s.mp_menu.online = Some(Err(s.mp_status.clone()));
     check(&mut s, "multiplayer menu timed out", &mut out);
     s.mp_status.clear();
-    // An old account without an email, with a full lobby list, and linking one.
     s.mp_menu.account = Some("MyOwnAccountName".into());
     s.mp_menu.has_email = Some(false);
     s.mp_menu.rooms = (0..8)
@@ -962,7 +912,6 @@ fn assert_every_screen_fits() {
         })
         .collect();
     check(&mut s, "multiplayer menu no email", &mut out);
-    // A new lobby with a password and 6 players, a mapguessr one, and a locked lobby's prompt.
     s.mp_menu.new_password = "hunter2hunter2hunter2hunter2".into();
     s.mp_menu.new_slots = 6;
     s.mp_menu.select(multiplayer::Row::NewPassword);
@@ -982,7 +931,6 @@ fn assert_every_screen_fits() {
     s.mp_menu.open(multiplayer::Form::Reset);
     s.mp_menu.code_for = Some(multiplayer::CodeFor::Reset);
     check(&mut s, "multiplayer menu change password", &mut out);
-    // The account forms are translated: they fit in every language.
     for lang in [crate::lang::Lang::Ru, crate::lang::Lang::Ja] {
         s.cfg.language = lang;
         let code = lang.code();
@@ -1064,7 +1012,6 @@ fn assert_every_screen_fits() {
     );
     s.social.cursor = 0;
     s.social.input = "a message being typed that is longer than the input box can show".into();
-    // The longest name with two group tags in front of it.
     let tags = |t: &[&str]| t.iter().map(|t| t.to_string()).collect::<Vec<_>>();
     s.social
         .set_groups(vec![(LONG_NAME.into(), tags(&["DEV", "200"]))]);
@@ -1129,14 +1076,12 @@ fn assert_every_screen_fits() {
             ..line("", "")
         };
     }
-    // A run from one sender, a line calling us by name, and one of ours.
     s.social.global[30] = line(&format!("{LONG_NAME}29"), "");
     s.social.global[34].text = "hey MyOwnAccountName, want to play?".into();
     s.social.global[38] = line("MyOwnAccountName", "");
     s.social.global_unread = 12;
     s.social.input = "a message being typed that is longer than the input box can show".into();
     check(&mut s, "global chat", &mut out);
-    // A screenshot in it, and one ready to send.
     let (typed, line_text) = (
         std::mem::take(&mut s.social.input),
         s.social.global[36].text.clone(),
@@ -1147,7 +1092,6 @@ fn assert_every_screen_fits() {
     s.social.shot_ready = false;
     s.social.global[36].text = line_text;
     s.social.input = typed;
-    // An admin's tab: who's on, the lobbies and the log, then a lookup over them.
     s.admin = true;
     s.social.admin = true;
     s.social.input.clear();
@@ -1217,7 +1161,6 @@ fn assert_every_screen_fits() {
         body: "a pretty long chat message that should wrap or get cut somewhere sensible".into(),
         colour: 0x4fb4ff,
         action: social::NoteAction::Chat(LONG_NAME.into()),
-        // Done sliding in.
         at: Instant::now() - Duration::from_secs(1),
     }];
     check(&mut s, "notification", &mut out);
@@ -1276,7 +1219,6 @@ fn assert_every_screen_fits() {
         r.failed = failed;
         r.pp = (!failed).then_some(456.7);
         r.no_pp = failed.then_some("failed plays get no pp");
-        // Lots of mods (two rows and a count of the rest) and a speed of its own.
         r.set_mods(
             Mods::parse(
                 "HD,HR,DT,FL,PR,AC,WV,PY,SU,MR,SK,TL,FF,SH,CK,PT,LI,DY,MM,OT,BL,ST,SG,LF,PN,MW,SR",
@@ -1302,7 +1244,6 @@ fn assert_every_screen_fits() {
         });
         r
     };
-    // Logged in: the friends chip is drawn over the results too.
     s.mp_menu.account = Some(LONG_NAME.to_string());
     s.me = Some((12_345.6, Some(99_999)));
     s.me_for = LONG_NAME.to_string();
@@ -1322,8 +1263,6 @@ fn assert_every_screen_fits() {
     opened.replay_error = Some("that replay isn't on the server".into());
     s.scene = crate::screens::results::ResultsScreen::scene(Box::new(opened), 0, None);
     check(&mut s, "results of an online score", &mut out);
-    // The right column's other tabs (narrow screens and phones show them; a wide one shows
-    // the timing in the middle whatever is picked), with the vote under them or as a tab.
     for (tab, name) in [
         (ui::Tab::Timing, "results, timing"),
         (ui::Tab::Rate, "results, rate"),
@@ -1350,7 +1289,6 @@ fn assert_every_screen_fits() {
     s.me = None;
     s.scene = SongSelect::scene();
 
-    // The video editor (its map still loading): quality, a target size being typed, exporting.
     let json = format!(
         r#"{{"version":1,"map_hash":1,"map_path":"","map_label":"{}","player":"{LONG_NAME}","date":0,"rate":1.0,"anti_mash":false,"score":0,"accuracy":1.0,"max_combo":0,"great":0,"ok":0,"miss":0,"ur":0.0,"inputs":[]}}"#,
         entry(0, 0, true).label()
@@ -1379,7 +1317,6 @@ fn assert_every_screen_fits() {
     check(&mut s, "video editor saved", &mut out);
     s.scene = SongSelect::scene();
 
-    // No maps anywhere: the Songs folder button.
     let library = std::mem::take(&mut s.library);
     s.select = Select::new(&s.library);
     check(&mut s, "no maps", &mut out);
@@ -1434,7 +1371,6 @@ fn assert_every_screen_fits() {
             None,
         )
     });
-    // An ordinary match: the host's mods for everyone (a row of badges), then free mods.
     let defense = room.map.as_mut().unwrap().defense.take();
     room.map.as_mut().unwrap().host_mods = true;
     check_draw("lobby, host's mods", &mut out, |c| {
@@ -1444,7 +1380,6 @@ fn assert_every_screen_fits() {
     check_draw("lobby, free mods", &mut out, |c| {
         multiplayer::draw_lobby(c, &room, true, None, None)
     });
-    // Freestyle: each player's difficulty on their card and in the results.
     room.map.as_mut().unwrap().freestyle = true;
     check_draw("lobby, freestyle", &mut out, |c| {
         multiplayer::draw_lobby(c, &room, true, None, None)
@@ -1464,14 +1399,11 @@ fn assert_every_screen_fits() {
         multiplayer::draw_results(c, &room)
     });
 
-    // The exit question, over song select.
     s.scene = SongSelect::scene();
     s.quit_asked = true;
     check(&mut s, "exit question", &mut out);
     s.quit_asked = false;
 
-    // Mapguessr: the lobby (after a game, so with points), a round, its answer, and picking a
-    // guess in song select.
     let guessr_room = || {
         let mut room = session(true);
         room.mapguessr = true;
@@ -1491,7 +1423,6 @@ fn assert_every_screen_fits() {
     g.last_guess = Some(format!(
         "{LONG_NAME} - a song with a very long title (TV Size) [Extra Oni]"
     ));
-    // A few seconds in, so the notes are on the lane.
     for k in 0..4 {
         g.tick(&room, Instant::now() + Duration::from_secs(k));
     }
@@ -1513,7 +1444,6 @@ fn assert_every_screen_fits() {
     s.scene = SongSelect::scene();
     check(&mut s, "mapguessr picking", &mut out);
 
-    // The terms, in every language, for signing up and for an account from before them.
     for lang in crate::lang::Lang::ALL {
         crate::lang::set(lang);
         for purpose in [terms::Purpose::Register, terms::Purpose::Account] {
@@ -1527,7 +1457,6 @@ fn assert_every_screen_fits() {
     }
     crate::lang::set(crate::lang::Lang::En);
 
-    // The startup warning is translated: it fits in every language.
     for lang in crate::lang::Lang::ALL {
         crate::lang::set(lang);
         check_draw(
@@ -1568,7 +1497,6 @@ fn statuses_from_the_cache_reach_the_song_list_before_osu_db_does() {
         with.iter()
             .all(|e| s.select.status.get(&e.path) == Some(&search::GRAVEYARD))
     );
-    // osu!.db's doesn't overwrite what the mirrors said.
     s.db_status.insert(with[0].path.clone(), 4);
     s.select.status.entry(with[0].path.clone()).or_insert(4);
     assert_eq!(s.select.status[&with[0].path], search::GRAVEYARD);
@@ -1593,7 +1521,6 @@ fn an_unfocused_window_draws_at_most_30_fps() {
 fn exiting_asks_first() {
     let mut s = state();
     let key = |s: &mut State, code| {
-        // Ctrl+Q asks; F12 is the screenshot.
         s.modifiers_ctrl = code == KeyCode::KeyQ;
         s.key(code, false, None, Instant::now(), None);
         s.modifiers_ctrl = false;
@@ -1602,7 +1529,6 @@ fn exiting_asks_first() {
     assert!(!s.quit_asked && s.screenshot_due, "F12 takes a screenshot");
     key(&mut s, KeyCode::KeyQ);
     assert!(s.quit_asked && !s.quit);
-    // Esc says stay; other keys do nothing while it's asked.
     key(&mut s, KeyCode::Escape);
     assert!(!s.quit_asked && !s.quit);
     key(&mut s, KeyCode::KeyQ);
@@ -1610,7 +1536,6 @@ fn exiting_asks_first() {
     assert!(s.quit_asked && !s.quit);
     key(&mut s, KeyCode::Enter);
     assert!(s.quit);
-    // Like osu!: 2 stays, 1 exits.
     let mut s = state();
     key(&mut s, KeyCode::KeyQ);
     key(&mut s, KeyCode::Digit2);
@@ -1618,7 +1543,6 @@ fn exiting_asks_first() {
     key(&mut s, KeyCode::KeyQ);
     key(&mut s, KeyCode::Digit1);
     assert!(s.quit);
-    // The close button twice exits too.
     let mut s = state();
     s.ask_quit();
     assert!(!s.quit);
@@ -1626,8 +1550,6 @@ fn exiting_asks_first() {
     assert!(s.quit);
 }
 
-/// Watching everyone at once, each player's strip follows where they play: a plain lane, rails
-/// lanes, Shapeshift's and Multiverse's playfield in focus all land in their strip.
 #[test]
 fn watching_everyone_shows_where_each_player_plays() {
     let mods = ["", "SI", "LP", "SS", "MV", "UT,MV"];
@@ -1678,8 +1600,6 @@ fn watching_everyone_shows_where_each_player_plays() {
                     (*x..x + cw).contains(&s.center[0]) && (*y..y + ch + 2.0).contains(&s.center[1])
                 })
                 .count();
-            // Multiverse's other playfields circle off the strip (and are clipped): the one in
-            // focus is there.
             let share = if mods[k].contains("MV") { 0.125 } else { 0.9 };
             assert!(
                 inside as f32 >= shapes.len() as f32 * share,
@@ -1731,7 +1651,6 @@ fn songs_sort_by_hp_od_and_status() {
         e.meta.hp = ((k * 7) % 11) as f64;
         e.meta.od = ((k * 5) % 9) as f64;
     }
-    // A song's value is its highest difficulty's, songs in order of it.
     let song_values = |s: &State, of: fn(&Entry) -> f64| {
         s.select
             .songs()
@@ -1749,7 +1668,6 @@ fn songs_sort_by_hp_od_and_status() {
     s.select.sort = ui::SortMode::Od;
     s.select.refilter(&s.library);
     assert!(song_values(&s, |e| e.meta.od).is_sorted());
-    // Status: ranked before loved before pending, the unknown last.
     let codes = [
         search::PENDING,
         search::RANKED,
@@ -1789,8 +1707,6 @@ fn songs_sort_by_hp_od_and_status() {
             .is_sorted(),
         "{first:?}"
     );
-    // A song whose difficulties differ in status is listed under its best one, never splitting
-    // a heading: the same status doesn't come twice.
     let first_song = s.select.songs()[0].clone();
     for (k, &i) in first_song.iter().enumerate() {
         s.select.status.insert(
@@ -1808,7 +1724,6 @@ fn songs_sort_by_hp_od_and_status() {
     unique.sort();
     unique.dedup();
     assert_eq!(names.len(), unique.len(), "{names:?}");
-    // Each status is a section of its own, with its songs counted; every sort has its headings.
     let sections = s.select.sections();
     assert_eq!(
         sections.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(),
@@ -1840,7 +1755,6 @@ fn songs_sort_by_hp_od_and_status() {
 fn by_difficulty_each_is_listed_under_its_own_stars() {
     let mut s = state();
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
-    // A song of 3, 4 and 5 stars, with two of them next to each other across a heading.
     let songs = s.select.songs();
     let total = songs.iter().map(Vec::len).sum::<usize>();
     let (spread, other) = (songs[0].clone(), songs[1].clone());
@@ -1859,7 +1773,6 @@ fn by_difficulty_each_is_listed_under_its_own_stars() {
     stars(spread[0], 3.5);
     stars(spread[1], 4.99);
     stars(spread[2], 5.0);
-    // Two of a song under one heading stay one song there.
     stars(other[0], 5.2);
     stars(other[1], 5.3);
     s.select.info = Some(std::sync::Arc::new(std::sync::Mutex::new(info)));
@@ -1883,7 +1796,6 @@ fn by_difficulty_each_is_listed_under_its_own_stars() {
         ]
     );
     assert_eq!(songs.iter().map(Vec::len).sum::<usize>(), total);
-    // Other sorts keep a song in one piece.
     s.select.sort = ui::SortMode::Length;
     s.select.refilter(&s.library);
     assert!(
@@ -1901,7 +1813,6 @@ fn without_headings_the_songs_are_one_list_and_by_difficulty_each_stands_alone()
     s.scene = SongSelect::scene();
     let by_artist = s.select.songs();
     let maps = by_artist.iter().map(Vec::len).sum::<usize>();
-    // Stars counting down through the library, so by difficulty its order turns round.
     let mut info = vec![None; s.library.len()];
     for (k, &i) in by_artist.iter().flatten().enumerate() {
         info[i] = Some(crate::mapinfo::Info {
@@ -1919,11 +1830,9 @@ fn without_headings_the_songs_are_one_list_and_by_difficulty_each_stands_alone()
         !s.select.headings && !s.cfg.song_headings,
         "the setting turns them off and is saved"
     );
-    // Songs stay whole, in the same order, without headings: all of them listed.
     assert_eq!(s.select.songs(), by_artist);
     assert_eq!(s.select.sections(), vec![(String::new(), by_artist.len())]);
     assert_eq!(s.select.open_sections(), vec![0]);
-    // By difficulty: one row per difficulty, easiest first, whatever its song.
     s.select.set_sort(ui::SortMode::Difficulty, &s.library);
     let rows = s.select.songs();
     assert_eq!(rows.len(), maps);
@@ -1936,13 +1845,11 @@ fn without_headings_the_songs_are_one_list_and_by_difficulty_each_stands_alone()
         s.select.draw(c, &s.library, 16.0, "", &|_| None, &|_| None)
     });
     assert!(problems.is_empty(), "{problems:?}");
-    // Right and Left go row by row, even between difficulties of one song.
     s.select.enter_song(0, &s.library);
     s.select.key(KeyCode::ArrowRight, &s.library);
     assert_eq!(s.select.selected(), Some(rows[1][0]));
     s.select.key(KeyCode::ArrowLeft, &s.library);
     assert_eq!(s.select.selected(), Some(rows[0][0]));
-    // Headings back on: under their star headings again, songs together within them.
     s.adjust_setting(Item::SongHeadings, 1, None);
     assert_eq!(s.setting_value(Item::SongHeadings), on);
     assert!(s.select.headings && s.cfg.song_headings);
@@ -1983,7 +1890,6 @@ fn the_sort_button_opens_the_sort_and_filter_panel() {
     assert_eq!(s.cfg.sort, "date added");
 }
 
-/// Song select sorted by status, its songs under three headings.
 fn select_under_headings() -> State {
     let mut s = state();
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
@@ -2011,30 +1917,24 @@ fn draw_select(s: &mut State) {
 #[test]
 fn headings_open_and_close_by_click_and_scrolling_never_changes_them() {
     let mut s = select_under_headings();
-    // The heading holding the selection is open, the rest closed.
     assert_eq!(s.select.open_sections(), vec![0]);
-    // A click opens another without selecting anything, and closes it again.
     let at = s.select.cursor();
     s.select.click_section(1, &s.library);
     assert_eq!(s.select.open_sections(), vec![0, 1]);
     assert_eq!(s.select.cursor(), at);
     s.select.click_section(1, &s.library);
     assert_eq!(s.select.open_sections(), vec![0]);
-    // The open one closes too, with the selection in it, and opens again.
     s.select.click_section(0, &s.library);
     assert!(s.select.open_sections().is_empty());
     draw_select(&mut s);
     s.select.click_section(0, &s.library);
     assert_eq!(s.select.open_sections(), vec![0]);
-    // The wheel and right-click scrolling go all the way, and change neither.
     draw_select(&mut s);
     s.select.scroll_by(500, &s.library);
     s.select.scroll_to(1000.0, &s.library);
     s.select.scroll_to(-1000.0, &s.library);
     assert_eq!(s.select.open_sections(), vec![0]);
     assert_eq!(s.select.cursor(), at, "and the selection stays");
-    // The arrow keys, past the last song listed, open the next heading and go on into it. It
-    // opened for the selection, so it closes behind it.
     for _ in 0..40 {
         let _ = s.select.key(KeyCode::ArrowDown, &s.library);
     }
@@ -2047,7 +1947,6 @@ fn headings_open_and_close_by_click_and_scrolling_never_changes_them() {
         open.len() == 2 && open[1] > 1,
         "only the last heading the keys went into is open too: {open:?}"
     );
-    // It all draws.
     draw_select(&mut s);
 }
 
@@ -2108,7 +2007,6 @@ fn the_list_scrolls_on_its_own_and_comes_back_for_the_selection() {
     s.scene = SongSelect::scene();
     draw_select(&mut s);
     let (at, top) = (s.select.cursor(), s.select.list_scroll());
-    // The wheel moves the list only, and walks past no difficulty.
     s.select.scroll_by(2, &s.library);
     draw_select(&mut s);
     assert_eq!(s.select.cursor(), at);
@@ -2117,16 +2015,13 @@ fn the_list_scrolls_on_its_own_and_comes_back_for_the_selection() {
         "{} vs {top}",
         s.select.list_scroll()
     );
-    // Right-dragging to the bottom reaches the end of the whole list.
     s.select.scroll_to(1000.0, &s.library);
     draw_select(&mut s);
     assert_eq!(s.select.cursor(), at);
     assert_eq!(s.select.list_scroll(), s.select.list_end());
-    // The heading passing by shows beside the pointer.
     s.select.scrubbing = Some(300.0);
     draw_select(&mut s);
     s.select.scrubbing = None;
-    // An arrow key goes back to the selection.
     let _ = s.select.key(KeyCode::ArrowDown, &s.library);
     draw_select(&mut s);
     assert_ne!(s.select.list_scroll(), s.select.list_end());
@@ -2163,7 +2058,6 @@ fn a_right_click_off_the_rows_does_nothing() {
 fn a_guests_mod_select_shows_the_hosts_speed_mods_on() {
     let mut s = state();
     let mut room = session(false);
-    // We're player 1; player 0 hosts.
     room.client.id = Some(1);
     room.map.as_mut().unwrap().mods = Mods::parse("DT,HD").list();
     room.map.as_mut().unwrap().defense = None;
@@ -2179,7 +2073,6 @@ fn a_guests_mod_select_shows_the_hosts_speed_mods_on() {
         !shown.has(mods::Mod::Hidden),
         "the host's other mods aren't forced on us"
     );
-    // Not in a lobby (or as the host), the mod select shows just ours.
     s.scene = SongSelect::scene();
     assert_eq!(s.shown_mods(), s.cfg.mods);
 }
@@ -2192,7 +2085,6 @@ fn in_defense_the_hosts_mods_are_everyones_and_a_guest_cant_change_them() {
     {
         let m = room.map.as_mut().unwrap();
         m.defense = Some(net::Defense::DEFAULT);
-        // As the host's game sends them.
         m.mods = Mods::parse("DT,HD,AT").lobby(m.defense, m.host_mods).list();
     }
     s.mp = Some(room);
@@ -2238,7 +2130,6 @@ fn np_names_the_map_on_screen_with_a_link_others_can_click() {
     assert_eq!(social::map_set_in("no link"), None);
 }
 
-/// A map just added shows and gets selected whatever the filters, until they change.
 #[test]
 fn added_maps_show_past_the_filters() {
     let mut s = state();
@@ -2268,7 +2159,6 @@ fn added_maps_show_past_the_filters() {
     s.select.reveal(&s.library, vec![path.clone()]);
     assert_eq!(s.select.selected(), Some(1));
     assert_eq!(s.select.songs().len(), 2);
-    // A set with no taiko difficulties goes past hidden converts too.
     let path = s.library[3].path.clone();
     s.select.reveal(&s.library, vec![path]);
     assert_eq!(s.select.selected(), Some(3));
@@ -2277,7 +2167,6 @@ fn added_maps_show_past_the_filters() {
     s.select.filter = "gamma".into();
     s.select.refilter(&s.library);
     assert_eq!(s.select.songs().len(), 1);
-    // Back to the old search: they're gone for good.
     s.select.filter = "alpha".into();
     s.select.refilter(&s.library);
     assert_eq!(s.select.songs().len(), 1);
@@ -2286,12 +2175,10 @@ fn added_maps_show_past_the_filters() {
     s.select.reveal(&s.library, vec![path.clone()]);
     assert_eq!(s.select.songs().len(), 1, "a map that's gone stays out");
 
-    // The first of them gone: the next one gets selected.
     let next = s.library[2].path.clone();
     s.select.reveal(&s.library, vec![path, next]);
     assert_eq!(s.select.selected(), Some(2));
 
-    // Added during a game: listed, and the cursor stays.
     s.select.filter = "a".into();
     s.select.refilter(&s.library);
     s.select.filter = "alpha".into();
@@ -2459,7 +2346,6 @@ fn the_lobby_chat_takes_typed_text_without_firing_hotkeys() {
 
     key(&mut s, KeyCode::KeyT, Some("t"));
     assert_eq!(s.mp.as_ref().unwrap().chat_input.as_deref(), Some(""));
-    // Space would toggle ready and digits would step Defense's rules.
     key(&mut s, KeyCode::KeyH, Some("h"));
     key(&mut s, KeyCode::Space, Some(" "));
     key(&mut s, KeyCode::Digit1, Some("1"));
@@ -2467,12 +2353,10 @@ fn the_lobby_chat_takes_typed_text_without_firing_hotkeys() {
     assert_eq!(mp.chat_input.as_deref(), Some("h 1"));
     assert!(!mp.ready, "Space typed a space");
 
-    // Esc only puts the line away; the lobby stays.
     key(&mut s, KeyCode::Escape, None);
     assert!(s.mp.as_ref().unwrap().chat_input.is_none());
     assert!(s.scene.screen_is::<crate::screens::lobby::Lobby>());
 
-    // Enter sends.
     key(&mut s, KeyCode::KeyT, Some("t"));
     key(&mut s, KeyCode::KeyO, Some("o"));
     key(&mut s, KeyCode::Backspace, None);
@@ -2488,11 +2372,9 @@ fn the_lobby_chat_takes_typed_text_without_firing_hotkeys() {
         s.scene.screen_is::<crate::screens::lobby::Lobby>(),
         "Enter didn't start a match"
     );
-    // Enter on an empty line puts it away.
     key(&mut s, KeyCode::Enter, None);
     assert!(s.mp.as_ref().unwrap().chat_input.is_none());
 
-    // A click on the line focuses it; a click elsewhere puts it away.
     s.click(crate::hit::Hit::LobbyChat, None);
     assert!(s.mp.as_ref().unwrap().chat_input.is_some());
     s.click(crate::hit::Hit::ListBack, None);
@@ -2573,7 +2455,6 @@ fn the_audit_reports_touching_buttons_and_pills_but_not_spaced_ones() {
         c.hit(20.0, 100.0, 60.0, 14.0, Hit::Key(KeyCode::KeyA));
     });
     assert!(pill.iter().any(|p| p.contains("pill")), "{pill:?}");
-    // Plain rows of a list sit one on another by design.
     let rows = audit(&|c| {
         for (k, y) in [100.0, 120.0].into_iter().enumerate() {
             c.round_rect(
@@ -2590,7 +2471,6 @@ fn the_audit_reports_touching_buttons_and_pills_but_not_spaced_ones() {
     assert!(rows.is_empty(), "{rows:?}");
 }
 
-/// An installed update restarts the game only where that loses nothing.
 #[test]
 fn an_update_restarts_the_game_only_in_a_quiet_menu() {
     let mut s = state();
@@ -2605,7 +2485,6 @@ fn an_update_restarts_the_game_only_in_a_quiet_menu() {
     s.behind = Some(SongSelect::scene());
     s.scene = crate::screens::settings::SettingsScreen::scene();
     assert!(s.can_restart());
-    // The settings over something that's still going.
     s.behind = Some(crate::screens::lobby::Lobby::scene());
     s.scene = crate::screens::settings::SettingsScreen::scene();
     assert!(!s.can_restart());
@@ -2615,12 +2494,9 @@ fn an_update_restarts_the_game_only_in_a_quiet_menu() {
     assert!(!s.can_restart());
 }
 
-/// The mod select's presets: S names one of the mods on now and the speed, 1-9 (or a click) put
-/// it back, a right-click takes it away; a lobby guest keeps the host's speed.
 #[test]
 fn mod_presets_are_saved_named_applied_and_removed() {
     let mut s = state();
-    // Song select, not straight into the first map (the test state's command-line map).
     s.play_when_scanned = false;
     let key = |s: &mut State, code: KeyCode, text: Option<&str>| {
         s.key_inner(code, false, text, Instant::now(), None);
@@ -2631,7 +2507,6 @@ fn mod_presets_are_saved_named_applied_and_removed() {
     key(&mut s, KeyCode::KeyS, None);
     let auto = format!("{} 1.20x", s.cfg.mods.label());
     assert_eq!(s.preset_naming.as_deref(), Some(auto.as_str()));
-    // Typing goes to the name, not to the mod select (S, F, R, digits).
     for _ in 0..4 {
         key(&mut s, KeyCode::Backspace, None);
     }
@@ -2648,19 +2523,16 @@ fn mod_presets_are_saved_named_applied_and_removed() {
             rate: 1.2,
         }]
     );
-    // Escape leaves the name unsaved and the mod select open.
     key(&mut s, KeyCode::KeyS, None);
     key(&mut s, KeyCode::Escape, None);
     assert!(s.preset_naming.is_none() && s.mod_select.is_some());
     assert_eq!(s.cfg.mod_presets.len(), 1);
-    // Applied by its digit.
     s.cfg.mods = mods::Mods::NONE;
     s.cfg.rate = 1.0;
     key(&mut s, KeyCode::Digit1, None);
     assert_eq!((s.cfg.mods, s.cfg.rate), (mods::Mods::parse("HD,PF"), 1.2));
     key(&mut s, KeyCode::Digit2, None);
     assert_eq!(s.cfg.mods, mods::Mods::parse("HD,PF"), "no preset 2");
-    // Clicked in the drawn row, and right-clicked away.
     s.cfg.mods = mods::Mods::NONE;
     let mut c = Canvas::default();
     s.build_frame(&mut c, Instant::now(), 853.0);
@@ -2692,7 +2564,6 @@ fn mod_presets_are_saved_and_applied_with_the_mouse() {
             .find(|h| h.hit == hit)
             .map(|h| h.rect)
             .unwrap_or_else(|| panic!("{hit:?} is drawn"));
-        // Virtual units to window pixels (the test window is 1080 high).
         let k = s.window_h / render::VIRTUAL_HEIGHT;
         s.mouse = (
             f64::from((r[0] + r[2] / 2.0) * k),
@@ -2703,7 +2574,6 @@ fn mod_presets_are_saved_and_applied_with_the_mouse() {
     };
     click(&mut s, crate::hit::Hit::ModPresetSave);
     assert!(s.preset_naming.is_some(), "+ Save starts naming a preset");
-    // The naming window's Cancel and Save take the mouse.
     click(&mut s, crate::hit::Hit::Key(KeyCode::Escape));
     assert!(s.preset_naming.is_none() && s.mod_select.is_some());
     assert!(s.cfg.mod_presets.is_empty(), "Cancel saves nothing");
@@ -2711,7 +2581,6 @@ fn mod_presets_are_saved_and_applied_with_the_mouse() {
     click(&mut s, crate::hit::Hit::Key(KeyCode::Enter));
     assert!(s.preset_naming.is_none());
     assert_eq!(s.cfg.mod_presets.len(), 1, "Save keeps it");
-    // A click elsewhere while naming does nothing (no mod toggles under the window).
     click(&mut s, crate::hit::Hit::ModPresetSave);
     s.mouse = (5.0, 5.0);
     s.mouse_button(true, None);
@@ -2749,7 +2618,6 @@ fn deleting_a_mod_preset_asks_first() {
             f64::from((r[1] + r[3] / 2.0) * k),
         );
     };
-    // A right-click asks; Keep (a click) leaves it.
     point_at(&mut s, crate::hit::Hit::ModPreset(0));
     s.right_button(true);
     s.right_button(false);
@@ -2760,14 +2628,12 @@ fn deleting_a_mod_preset_asks_first() {
     s.mouse_button(false, None);
     assert_eq!(s.preset_deleting, None);
     assert_eq!(s.cfg.mod_presets.len(), 1);
-    // Keys while asking go to the question, not the mod select (1 would apply the preset).
     point_at(&mut s, crate::hit::Hit::ModPreset(0));
     s.right_button(true);
     s.right_button(false);
     s.cfg.mods = mods::Mods::NONE;
     s.key_inner(KeyCode::Digit1, false, None, Instant::now(), None);
     assert_eq!(s.cfg.mods, mods::Mods::NONE);
-    // Delete (a click) deletes it.
     point_at(&mut s, crate::hit::Hit::Key(KeyCode::Enter));
     s.mouse_button(true, None);
     s.mouse_button(false, None);
@@ -2776,10 +2642,6 @@ fn deleting_a_mod_preset_asks_first() {
     assert!(s.mod_select.is_some());
 }
 
-/// The results with a long map in the header (all its badges, a part practised), each tab
-/// open, Non-stop counting down and a map that has left the library: all of it on one screen,
-/// nothing overlapping, at every width, and laid out for a thumb on a phone at its half
-/// resolution.
 #[test]
 fn the_results_fit_on_one_screen_at_every_width_and_on_a_phone() {
     let results = |failed: bool, tab: ui::Tab| {
@@ -2890,7 +2752,6 @@ fn audit_client_screens_translations_layout() {
     let build = |s: &mut State, lang: Lang, w: f32| -> Canvas {
         s.cfg.language = lang;
         lang::set(lang);
-        // The chart paths in this fixture cannot be opened.
         s.play_when_scanned = false;
         let now = Instant::now();
         s.build_frame(&mut Canvas::default(), now, w);

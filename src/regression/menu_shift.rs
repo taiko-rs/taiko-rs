@@ -1,13 +1,8 @@
-//! The way between the main menu and song select (`crate::menu_shift`): Play moves the camera on
-//! along the menu's lane to song select, which comes in from the right as the menu goes off to
-//! the left; back runs it the other way; without animations both are a cut, as before.
-
 use super::harness::{self, *};
 use super::maps;
 use crate::hit::{Canvas, Hit};
 use crate::*;
 
-/// A client with the main menu up, animations on.
 fn on_menu(tag: &str, animations: bool) -> (State, Songs, Instant) {
     let songs = Songs::new(tag, &maps::all());
     let cfg = Config {
@@ -27,7 +22,6 @@ fn on_menu(tag: &str, animations: bool) -> (State, Songs, Instant) {
     (s, songs, now)
 }
 
-/// Frames 16 ms apart for `ms`; the last one drawn.
 fn run(s: &mut State, now: &mut Instant, ms: u32) -> Canvas {
     let mut c = frame(s, *now);
     for _ in 0..ms / 16 {
@@ -37,12 +31,10 @@ fn run(s: &mut State, now: &mut Instant, ms: u32) -> Canvas {
     c
 }
 
-/// Where `hit` is on the screen (its rect's left edge), if it's there.
 fn left_of(c: &Canvas, hit: Hit) -> Option<f32> {
     c.hits.iter().find(|h| h.hit == hit).map(|h| h.rect[0])
 }
 
-/// Where the text `needle` is drawn (its first shape's middle), if it is.
 fn text_x(c: &Canvas, needle: &str) -> Option<f32> {
     c.texts
         .iter()
@@ -69,7 +61,6 @@ fn play_moves_the_camera_on_to_song_select_and_back() {
         "song select has the keys at once"
     );
 
-    // Halfway: the menu has gone left, song select is coming in from the right.
     let half = run(&mut s, &mut now, 240);
     let t = shift_t(&s).expect("still on its way");
     assert!(t > 0.2 && t < 0.5, "{t}");
@@ -84,7 +75,6 @@ fn play_moves_the_camera_on_to_song_select_and_back() {
     );
     let play = left_of(&half, Hit::Key(KeyCode::Enter)).expect("song select's Play");
 
-    // There: no camera left on its way, song select as it is any time.
     let there = run(&mut s, &mut now, 760);
     assert_eq!(shift_t(&s), None);
     let play_there = left_of(&there, Hit::Key(KeyCode::Enter)).unwrap();
@@ -98,7 +88,6 @@ fn play_moves_the_camera_on_to_song_select_and_back() {
     );
     assert!(left_of(&there, Hit::ToMenu).is_some_and(|x| x < 40.0));
 
-    // Back: the menu has the keys at once, and comes in from the left.
     press(&mut s, KeyCode::Escape, now);
     assert!(s.on_menu());
     assert!(s.menu_shift.as_ref().is_some_and(|m| !m.into_songs));
@@ -122,15 +111,12 @@ fn play_moves_the_camera_on_to_song_select_and_back() {
     assert!(left_of(&home, Hit::Key(KeyCode::Enter)).is_none());
 }
 
-/// How opaque each card's name (a set's title, a difficulty's version) is in the song list on
-/// `c` (its first shape's alpha), with how far down it is.
 fn titles(c: &Canvas, s: &State) -> Vec<(String, f32, f32)> {
     let names: std::collections::HashSet<&str> = s
         .library
         .iter()
         .flat_map(|e| [e.meta.title.as_str(), e.meta.version.as_str()])
         .collect();
-    // The list as laid out (in song select's own space, narrower than the screen's share).
     let list_right = 24.0 + s.select.list_w(c.width);
     c.texts
         .iter()
@@ -161,7 +147,6 @@ fn the_list_drops_in_card_by_card_on_the_way_from_the_menu() {
     at_rest.sort_by(|a, b| a.1.total_cmp(&b.1));
     assert!(at_rest.len() >= 4, "a list to drop in: {at_rest:?}");
     let (top, last) = (&at_rest[0], at_rest.last().unwrap());
-    // How far on the way in a title is, of how it rests.
     let shown = |f: &[(String, f32, f32)], name: &str, rest: f32| {
         f.iter()
             .filter(|t| t.0 == name)
@@ -175,7 +160,6 @@ fn the_list_drops_in_card_by_card_on_the_way_from_the_menu() {
         one_by_one,
         "the top card is in while the last one isn't yet: {top:?} {last:?}"
     );
-    // No card comes in before the one above it.
     for f in &frames {
         for w in at_rest.windows(2) {
             let (a, b) = (shown(f, &w[0].0, w[0].2), shown(f, &w[1].0, w[1].2));
@@ -210,7 +194,6 @@ fn play_again_as_the_menu_slides_back_in_throws_its_note_whole() {
     run(&mut s, &mut now, 1000);
     assert_eq!(shift_t(&s), None, "on song select");
     press(&mut s, KeyCode::Escape, now);
-    // The menu nearly back in its place.
     while shift_t(&s).is_some_and(|t| menu_shift::phases(t).cam > 0.15) {
         now += Duration::from_millis(16);
         frame(&mut s, now);
@@ -245,7 +228,6 @@ fn back_from_song_select_moves_the_menu_at_once() {
     press(&mut s, KeyCode::Escape, now);
     let first = run(&mut s, &mut now, 0);
     let at = text_x(&first, "SETTINGS").expect("the menu, coming");
-    // A hundred milliseconds on, the menu has visibly come in.
     let later = run(&mut s, &mut now, 96);
     let moved = text_x(&later, "SETTINGS").expect("the menu, coming") - at;
     assert!(moved > 10.0, "the menu moved {moved} in 100 ms");
@@ -262,8 +244,6 @@ fn without_animations_song_select_is_simply_there() {
     assert!(s.menu_shift.is_none() && s.on_menu());
 }
 
-/// Settings > System > Legacy menu (1.0's song select): song select comes and goes as in 1.0,
-/// animations on or not, with nothing behind it but the map's picture.
 #[test]
 fn with_the_legacy_menu_song_select_is_simply_there() {
     let (mut s, _songs, mut now) = on_menu("menu-shift-legacy", true);
@@ -291,8 +271,6 @@ fn another_screen_leaves_no_camera_on_its_way() {
 
 #[test]
 fn the_routes_stay_sharp_all_the_way_to_song_select_and_back() {
-    // Crisp as the main menu's: song select calms its routes (`routes_brightness`) instead of
-    // blurring them.
     let (mut s, _songs, mut now) = on_menu("menu-shift-routes-sharp", true);
     let menu = run(&mut s, &mut now, 32);
     assert!(menu.blur.is_none(), "sharp on the menu");

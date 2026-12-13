@@ -1,15 +1,8 @@
-//! Deleting maps in song select: Delete asks about the selected difficulty, Shift+Delete about
-//! its whole set, and the right-click menu offers both. Cancel is picked at first; Delete sends
-//! the files to the bin (in tests a temporary folder, never the player's), takes the maps off the
-//! list and out of the library cache at once, and a custom set notes the difficulty deleted.
-
 use super::harness::{self, *};
 use super::maps;
 use super::snapshot::assert_snapshot;
 use crate::*;
 
-/// A Songs folder with one set of three difficulties (and one more set beside it), removed when
-/// dropped.
 struct Set {
     songs: Songs,
     folder: PathBuf,
@@ -48,12 +41,10 @@ fn client(set: &Set) -> (State, Instant) {
     s.songs_dir = set.songs.dir.clone();
     let mut now = Instant::now();
     ready(&mut s, &mut now);
-    // Background stars and the like can still reorder the list: done before anything is picked.
     settle(&mut s, &mut now);
     (s, now)
 }
 
-/// Puts the cursor on the difficulty at `path`, looked for again if a frame moved the rows.
 fn select(s: &mut State, now: Instant, path: &Path) {
     let selected = |s: &State| s.select.selected().map(|i| s.library[i].path.clone());
     for _ in 0..5 {
@@ -80,7 +71,6 @@ fn listed(s: &State, path: &Path) -> bool {
     s.select.rows().iter().any(|&i| s.library[i].path == path)
 }
 
-/// Where `original` went in the tests' bin, by the note left beside it.
 fn in_bin(s: &State, original: &Path) -> Option<PathBuf> {
     let map_trash::Bin::Folder(bin) = &s.map_bin else {
         panic!("tests' maps go to a folder of their own");
@@ -96,12 +86,7 @@ fn toast(s: &mut State) -> String {
     s.toast.take().map(|t| t.text).unwrap_or_default()
 }
 
-/// The confirmation as it draws itself. Over song select only its buttons and the top bar take
-/// clicks. The golden is the confirmation alone: the map panel behind it fills in its stats in
-/// the background, sooner or later, and made the whole screen's golden flaky.
 fn asked(s: &mut State, now: Instant) -> String {
-    // Two frames: a frame hands its canvas the hit areas of the one before it, and keeps its
-    // own in `State::hits`.
     frame(s, now);
     frame(s, now);
     let taking: Vec<String> = s.hits.iter().map(|h| format!("{:?}", h.hit)).collect();
@@ -136,10 +121,8 @@ fn delete_asks_first_and_cancel_keeps_the_map() {
     assert!(!ask.on_delete, "Cancel is picked at first");
     assert_snapshot("map-delete-ask-difficulty", &asked(&mut s, now));
 
-    // Enter on Cancel: nothing goes.
     press(&mut s, KeyCode::Enter, now);
     assert!(s.select.deleting.is_none());
-    // Esc too, even with Delete picked.
     press(&mut s, KeyCode::Delete, now);
     press(&mut s, KeyCode::ArrowRight, now);
     press(&mut s, KeyCode::Escape, now);
@@ -154,7 +137,6 @@ fn delete_asks_first_and_cancel_keeps_the_map() {
 #[test]
 fn a_difficulty_goes_to_the_bin_and_the_rest_of_its_set_stays() {
     let set = set("delete-difficulty");
-    // The library cache as the last launch left it, every map in it.
     let cache = set.songs.dir.with_extension("cache.json");
     let found = std::sync::atomic::AtomicUsize::new(0);
     library::scan_cached(
@@ -187,7 +169,6 @@ fn a_difficulty_goes_to_the_bin_and_the_rest_of_its_set_stays() {
     assert!(!listed(&s, &path), "the row goes at once, no rescan");
     assert!(toast(&mut s).starts_with("deleted Regression - "));
 
-    // The next launch doesn't list it while the Songs folder is looked through.
     let mut early = Vec::new();
     library::scan_cached(
         std::slice::from_ref(&set.songs.dir),
@@ -293,7 +274,6 @@ fn the_song_menu_offers_deleting_a_difficulty_and_its_set() {
         .expect("the difficulty, asked first");
     assert!(!ask.set);
     assert_eq!(s.library[ask.maps[0]].path, path);
-    // The confirmation's red Delete, clicked.
     s.click(crate::hit::Hit::DeleteMaps, None);
     frame(&mut s, now);
     assert!(!path.exists() && in_bin(&s, &path).is_some());
@@ -361,7 +341,6 @@ fn a_deleted_map_dropped_in_again_comes_back_at_once() {
     assert!(!path.exists() && !listed(&s, &path));
     toast(&mut s);
 
-    // The same map as an .osz, dropped on the window in the same session.
     let dir = std::env::temp_dir().join(format!(
         "taiko-rs-regression-reimport-{}",
         std::process::id()

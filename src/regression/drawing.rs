@@ -1,8 +1,3 @@
-//! What the playfield draws, shape by shape: the screen goldens (`screens`) keep only texts and
-//! what can be clicked, so a note drawn in the wrong place or colour, a lost judgement or a lane
-//! drawn twice shows up only here. Each frame is the list of shapes in draw order (what they
-//! are, where, how big, their colours), rounded so tiny float noise doesn't count.
-
 use super::gameplay::{replay, silent_track};
 use super::maps::{self, Player};
 use super::snapshot::{assert_snapshot, num};
@@ -14,8 +9,6 @@ use crate::scores;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-/// The default theme and look without animations, whatever other tests draw with meanwhile
-/// (both are this thread's).
 fn draw_with_defaults() {
     render::set_frame_theme(Some(render::Theme {
         animations: false,
@@ -25,14 +18,12 @@ fn draw_with_defaults() {
     render::set_frame_time(Some(Instant::now()));
 }
 
-/// What a shape is, from its `params` (see `render::Shape`).
 fn kind(s: &Shape) -> String {
     let p = s.params;
     if p[0] <= -1.0 {
         return "avatar".into();
     }
     if p[3] >= 100.0 {
-        // A glyph or a skin image: which one is in w.
         return format!("char {}", num(p[3] as f64, 0));
     }
     let clip = match p[3] as i32 {
@@ -58,7 +49,6 @@ fn colour(c: [f32; 4]) -> String {
         .join(",")
 }
 
-/// One frame's shapes, a line each.
 fn dump(out: &mut String, shapes: &[Shape]) {
     let _ = writeln!(out, "  {} shapes", shapes.len());
     for s in shapes {
@@ -80,13 +70,11 @@ fn dump(out: &mut String, shapes: &[Shape]) {
     }
 }
 
-/// The playfield of a dense map played by `player` with `mods`, drawn at `times` (map ms).
 fn frames(mods: &[&str], player: Player, times: &[f64]) -> String {
     draw_with_defaults();
     let map = maps::stream().beatmap();
     let r = replay(maps::presses(&map, player), mods, scores::new_version());
     let mut game = scores::replay_game(&map, &silent_track(r.rate), &r);
-    // Multiverse's universes from its defaults, not the process-wide setting other tests change.
     game.use_mod_settings(Some(multiverse::defaults()), None);
     let mut play = Play::new(game);
     let mut out = String::new();
@@ -101,7 +89,6 @@ fn frames(mods: &[&str], player: Player, times: &[f64]) -> String {
     out
 }
 
-/// Before the first note, in the middle of the stream with judgements showing, and near its end.
 const TIMES: [f64; 3] = [500.0, 4000.0, 9000.0];
 
 #[test]
@@ -156,7 +143,6 @@ fn the_playfield_with_multiverse() {
     );
 }
 
-/// The same frames twice in a row draw the same shapes: nothing in them depends on the clock.
 #[test]
 fn a_frame_draws_the_same_shapes_every_time() {
     let a = frames(&["HD", "DT"], Player::Jitter(25.0), &TIMES);

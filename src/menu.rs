@@ -1,6 +1,3 @@
-//! The main menu shares song select's music and background so the camera can move between them
-//! without restarting the preview.
-
 use crate::game::{DON, KAT};
 use crate::hit::{Canvas, Hit};
 use crate::player::Control;
@@ -27,48 +24,33 @@ pub const ITEMS: [Item; 7] = [
     Item::Exit,
 ];
 
-/// The editor's "NEW!" sticker and glow stay until this Unix time (2026-12-31 00:00 UTC).
 pub const NEW_UNTIL: u64 = 1_798_675_200;
 
-/// The editor's sticker and glow are shown at all: off for now (the owner, 2026-11-18); set
-/// it back to bring them back until `NEW_UNTIL`.
 const EDITOR_NEW_SHOWN: bool = false;
 
-/// Whether the editor is still new at `now` (Unix seconds): its sticker and glow show.
 pub fn editor_is_new(now: u64) -> bool {
     EDITOR_NEW_SHOWN && now < NEW_UNTIL
 }
 
-/// How long the menu takes to fade in, opened or come back to (ms).
 pub const FADE_MS: f32 = 120.0;
-/// A hit note's turn, glitching as it goes.
 const SPIN_MS: f32 = 180.0;
-/// The jump in a hit note, as long as its turn: how long it takes to go down, how much it
-/// shrinks and how far its name goes with it.
 const PRESS_DOWN_MS: f32 = 30.0;
 const PRESS_SHRINK: f32 = 0.12;
 const PRESS_DIP: f32 = 2.0;
-/// How far up the spring back throws a note, per unit of `press_depth` under 0: about 10 at the
-/// top of the jump, which is what the panel has room for over a selected note.
 const PRESS_JUMP: f32 = 40.0;
-/// How long each look of the glitch lasts, and how many rows tear together.
 const GLITCH_MS: f32 = 28.0;
 const TEAR_ROWS: usize = 4;
-/// The furthest the rows tear (art pixels) and the colours split (units), at the start of a turn.
 const TEAR_MAX: i32 = 5;
 const SPLIT_MAX: f32 = 6.0;
 const FLASH_MS: f32 = 200.0;
 const BURST_MS: f32 = 520.0;
 
-/// The panel of notes, with the selected section's name and what it is under it: the two
-/// together in the middle of the screen's height.
 pub fn lane_h() -> f32 {
     crate::mobile::pick(124.0, 176.0)
 }
 fn title_gap() -> f32 {
     crate::mobile::pick(22.0, 16.0)
 }
-/// The name's height, the gap to the line about it and that line's.
 fn title_h() -> f32 {
     crate::mobile::pick(44.0 + 10.0, 70.0)
 }
@@ -78,28 +60,21 @@ fn lane_top() -> f32 {
 pub fn lane_mid() -> f32 {
     lane_top() + lane_h() / 2.0
 }
-/// The panel the notes sit on, in from the screen's sides.
 pub fn panel_x() -> f32 {
     crate::mobile::pick(12.0, 0.0)
 }
 fn drum_w() -> f32 {
     crate::mobile::pick(112.0, 150.0)
 }
-/// Where the notes' middles are, and their biggest radius (narrow screens take less).
 fn note_y() -> f32 {
     lane_mid() - crate::mobile::pick(10.0, 14.0)
 }
 fn note_max_r() -> f32 {
     crate::mobile::pick(29.0, 41.0)
 }
-/// How much bigger the selected note is (it grows as the selector arrives).
 fn grow() -> f32 {
-    // More on a phone: it has to read at a glance on a small screen.
     crate::mobile::pick(0.4, 0.62)
 }
-/// The song's own notes cross the panel like a play's, behind the menu's: a big one as big as the
-/// drum, a small one in proportion (as in a song), hit in a target just past the drum. They stay in
-/// the background: this faint.
 fn song_big_r() -> f32 {
     crate::mobile::pick(44.0, 60.0)
 }
@@ -107,31 +82,23 @@ fn song_note_r() -> f32 {
     song_big_r() * crate::game::NOTE_R / crate::game::BIG_R
 }
 const SONG_ALPHA: f32 = 0.1;
-/// How far apart 1/4 notes are, in small notes' widths: the scroll speed follows the song's
-/// As in a song at osu!'s default slider multiplier: 1.4 x 1.4 x 100 osu!px a beat (the game's
-/// units are osu!px), here in proportion to the panel's notes.
 const SLIDER_MULTIPLIER: f64 = 1.4;
 const TAIKO_VELOCITY: f64 = 1.4 * 100.0;
-/// How long a hit lights the target (ms).
 const SONG_HIT_MS: f32 = 140.0;
 fn title_y() -> f32 {
     lane_top() + lane_h() + title_gap()
 }
-/// Kiai: how long a beat's kick and the opening's flash last, and a spark's life (ms).
 pub const BEAT_MS: f32 = 300.0;
 const OPENING_MS: f32 = 420.0;
 const SPARK_MS: f32 = 750.0;
-/// How many sparks can be in the air, and how many a beat and the opening throw.
 const SPARKS: usize = 64;
 const SPARKS_A_BEAT: usize = 5;
 const SPARKS_OPENING: usize = 18;
 const GOLD: u32 = 0xFFD34D;
 
-/// Our Discord server.
 pub const DISCORD_INVITE: &str = "https://discord.gg/6JUm46p9Zz";
 const DISCORD_BLURPLE: u32 = 0x5865F2;
 const SUPPORT_RED: u32 = 0xE0475F;
-/// The face on its button, 16 by 12: `#` white, the rest the button's colour.
 const DISCORD_FACE: [&str; 12] = [
     "...##......##...",
     "..############..",
@@ -162,23 +129,17 @@ const HEART: [&str; 12] = [
     ".......##.......",
 ];
 
-/// A note as pixel art, like the logo: `ART` x `ART` pixels, 0 = none.
 const ART: usize = 36;
 type Art = [[u32; ART]; ART];
-/// The note's radius in art pixels, and how far it sits from the art's top left corner.
 const NOTE_R: f32 = 15.5;
-/// The same, for what draws a note's icon over it: the icon is 16 of these art pixels across.
 pub const NOTE_ART_R: f32 = NOTE_R;
 const ART_MID: f32 = 17.5;
-/// One pixel of the hit circle and the drum (virtual units).
 const LANE_PIXEL: f32 = 2.0;
-/// The rows the logo's glitch shifts sideways, and how far.
 const GLITCH: [(usize, usize); 7] = [(6, 2), (7, 3), (12, 1), (18, 2), (23, 3), (24, 2), (29, 1)];
 const GLITCH_RED: u32 = 0x9f2137;
 const GLITCH_CYAN: u32 = 0x2a9fb5;
 const OUTLINE: u32 = 0x0f0f16;
 
-/// 16 x 16 pixels, a row to a string.
 type Icon = [&'static str; 16];
 
 const PLAY: Icon = crate::style::PLAY;
@@ -335,7 +296,6 @@ impl Item {
         }
     }
 
-    /// The icon on its note, to draw bare.
     pub fn icon_art(self) -> &'static Icon {
         self.icon()
     }
@@ -352,8 +312,6 @@ impl Item {
         }
     }
 
-    /// Its note: a white rim with a dark outline, a lit and a shaded edge, the logo's glitch
-    /// down the sides.
     fn art(self) -> Art {
         let mut art = [[0; ART]; ART];
         let fill = self.colour();
@@ -380,7 +338,6 @@ impl Item {
         }
         for (y, by) in GLITCH {
             let row = &mut art[y];
-            // Over the outline, so it starts at the white rim.
             let rim = |p: &u32| *p != 0 && *p != OUTLINE;
             let (Some(left), Some(right)) = (row.iter().position(rim), row.iter().rposition(rim))
             else {
@@ -409,7 +366,6 @@ impl Item {
     }
 }
 
-/// A fully saturated colour going round the hues once as `t` goes from 0 to 1 (and on).
 fn rainbow(t: f32) -> u32 {
     let h = t.rem_euclid(1.0) * 6.0;
     let x = 1.0 - (h % 2.0 - 1.0).abs();
@@ -425,7 +381,6 @@ fn rainbow(t: f32) -> u32 {
     byte(r) << 16 | byte(g) << 8 | byte(b)
 }
 
-/// `col` moved `t` of the way to `to`.
 pub fn tint(col: u32, to: u32, t: f32) -> u32 {
     let mix = |shift: u32| {
         let (a, b) = ((col >> shift & 255) as f32, (to >> shift & 255) as f32);
@@ -434,85 +389,50 @@ pub fn tint(col: u32, to: u32, t: f32) -> u32 {
     mix(16) | mix(8) | mix(0)
 }
 
-/// What a frame of the menu shows besides itself.
 pub struct Frame<'a> {
-    /// Into the beat (ms) and the beat's length, while a song plays.
     pub beat: Option<(f64, f64)>,
-    /// The music is in a kiai, and the menu's to join in.
     pub kiai: bool,
-    /// The song's notes for the background.
     pub ghosts: Option<crate::menu_notes::View<'a>>,
-    /// How much the song's notes on the lane are dimmed (the player's setting, 0 to 1).
     pub lane_dim: f32,
     pub song: Option<&'a str>,
     pub maps: usize,
     pub paused: bool,
-    /// Hit notes glitch as they spin, and the screen with them (the player's setting).
     pub glitch: bool,
-    /// The camera is on its way to or from song select (`menu_shift`): the background routes and
-    /// the panel are drawn by that, and the menu doesn't fade in out of black.
     pub shifting: bool,
-    /// A note that has left its place (hit, flying to song select's button).
     pub away: Option<Item>,
 }
 
 pub struct Menu {
-    /// The selected note, counted on forever (`index` wraps it).
     selected: i32,
-    /// Where the selector has got to on its way to the selected note's slot.
     shown: f32,
-    /// When the menu started fading in (opened, or come back to from a screen it opened).
     appear: f32,
-    /// The selected note's middle as last drawn: sparks and bursts come from there.
     spot: [f32; 2],
-    /// The song's position (map ms) last frame: the notes it passed since are hit on the drum.
     song_at: Option<f64>,
-    /// Which rim the next kat of the song lands on.
     song_hand: i32,
-    /// The song's last hit: when, and whether a kat.
     song_hit: (f32, bool),
-    /// ms since the menu opened: every animation below is timed on it.
     clock: f32,
-    /// When the rim last flashed, and which side.
     rim: (f32, i32),
-    /// When the face last lit, and which half (left -1, right 1): a hand hits one side.
     face: (f32, i32),
-    /// How many beats into the song the music is, when it plays: the menu's notes float with
-    /// it, and hop in a kiai.
     beats: Option<f64>,
-    /// A hit: when, and on what.
     burst: Option<(f32, Item)>,
-    /// The note last hit, and when: it turns once.
     spin: Option<(f32, usize)>,
-    /// Where the seasonal Santa hat was last drawn on the selected note (`[x, y], width`), so
-    /// hitting the note detaches the hat from that exact spot.
     last_hat: Option<([f32; 2], f32)>,
-    /// Detached Santa hat tumbling downward after a menu note is hit.
     hat_fall: Option<HatFall>,
-    /// As last drawn: hit notes glitch (`Frame::glitch`).
     glitch: bool,
-    /// A note was hit whose screen opens on the next frame.
     leaving: Option<Item>,
-    /// The editor is still new: its sticker and glow show.
     fresh: bool,
-    /// Where the editor's "NEW!" sticker goes this frame: drawn last, over the kiai's frame.
     chip: Option<(f32, f32)>,
-    /// Kiai: how far into it (0 to 1, easing both ways), whether it's on, when it opened, the
-    /// beat it's on and when that came, and what's flying.
     kiai: f32,
     in_kiai: bool,
     kiai_at: f32,
     beat_no: i64,
     beat_at: f32,
     sparks: Vec<Spark>,
-    /// For where the sparks go.
     rng: u32,
-    /// How far the universes have moved along the routes behind the menu.
     universe: usize,
     arts: Box<[Art; ITEMS.len()]>,
 }
 
-/// A pixel thrown from the hit circle: where it is, its speed (units a ms), when it left.
 struct Spark {
     at: [f32; 2],
     speed: [f32; 2],
@@ -520,7 +440,6 @@ struct Spark {
     col: u32,
 }
 
-/// Santa hat popped off the selected menu note when hit: tumbles downward with gravity.
 #[derive(Clone, Copy)]
 struct HatFall {
     at: f32,
@@ -529,7 +448,6 @@ struct HatFall {
     width: f32,
 }
 
-/// Santa hat queued while drawing the menu lane so it renders over the kiai panel border.
 #[derive(Clone, Copy)]
 struct PendingHat {
     x: f32,
@@ -591,8 +509,6 @@ impl Menu {
         self.selected += by;
     }
 
-    /// The player hit the drum on `side` (left -1, right 1): its rim for kat, that half of the
-    /// face for don. The drum lights only for that and for the song's own notes.
     pub fn drum(&mut self, kat: bool, side: i32) {
         if kat {
             self.rim = (self.clock, side);
@@ -601,7 +517,6 @@ impl Menu {
         }
     }
 
-    /// Brings note `i` to the circle the short way round.
     pub fn pick(&mut self, i: usize) {
         let n = ITEMS.len() as i32;
         let mut by = (i as i32 - self.selected).rem_euclid(n);
@@ -613,13 +528,10 @@ impl Menu {
         }
     }
 
-    /// A don on the selected note: its screen opens once the hit has had its moment.
     pub fn hit(&mut self) -> Item {
         let item = self.current();
         self.burst = Some((self.clock, item));
         self.spin = Some((self.clock, self.index()));
-        // `hit()` runs on the input thread where the render thread-local `FRAME_THEME` is unset;
-        // `last_hat` is only populated during `draw()` when `season::is_new_year()` is active.
         if let Some(([x, y], width)) = self.last_hat {
             self.hat_fall = Some(HatFall {
                 at: self.clock,
@@ -632,14 +544,12 @@ impl Menu {
         item
     }
 
-    /// How far through its turn note `i` is (0 to 1), while it's turning.
     fn spinning(&self, i: usize) -> Option<f32> {
         let (at, _) = self.spin.filter(|s| s.1 == i && render::animations())?;
         let k = (self.clock - at) / SPIN_MS;
         (k < 1.0).then_some(k.max(0.0))
     }
 
-    /// A note was hit and its screen is about to open.
     pub fn is_leaving(&self) -> bool {
         self.leaving.is_some()
     }
@@ -648,15 +558,12 @@ impl Menu {
         self.leaving = None;
     }
 
-    /// The screen to open now, at once like any other screen's. Shown again later (back from
-    /// that screen), the menu fades in.
     pub fn ready(&mut self) -> Option<Item> {
         let item = self.leaving.take()?;
         self.appear = self.clock;
         Some(item)
     }
 
-    /// How much of the menu shows, fading in after it appears.
     fn opacity(&self) -> f32 {
         let k = ((self.clock - self.appear) / FADE_MS).clamp(0.0, 1.0);
         k * k * (3.0 - 2.0 * k)
@@ -687,8 +594,6 @@ impl Menu {
             self.draw_routes(c, f, eggs);
         }
         crate::settings::brand_with(c, |c, x, y, size| eggs.draw_logo(c, x, y, size));
-        // The light from the screen's edges is the screen's, not the menu's: carried off with the
-        // camera it would slide in across song select.
         if !f.shifting {
             self.draw_flashes(c);
             self.draw_panel(c);
@@ -708,7 +613,6 @@ impl Menu {
         self.draw_drum(c);
         self.draw_burst(c);
         self.draw_kiai(c, !f.shifting);
-        // Over the panel's edge and the kiai's frame, which would cut through them.
         for hat in hats.into_iter().flatten() {
             crate::season::draw_santa_hat(
                 c, hat.x, hat.y, hat.width, hat.tilt, hat.alpha, self.kiai,
@@ -722,7 +626,6 @@ impl Menu {
         }
         self.draw_title(c, f.maps);
         draw_footer(c, f);
-        // The whole screen glitches with a hit note, over as its turn is.
         let spin = self
             .spin
             .filter(|(_, i)| self.glitch && ITEMS[*i] != Item::Exit);
@@ -730,7 +633,6 @@ impl Menu {
             c.glitch = Some([1.0 - k, (self.clock / GLITCH_MS) as u32 as f32 % 4096.0]);
         }
         eggs.end(c);
-        // Coming in out of black.
         let shown = if render::animations() && !f.shifting {
             self.opacity()
         } else {
@@ -747,8 +649,6 @@ impl Menu {
         }
     }
 
-    /// The song's notes on their routes behind the menu (drawn first by `draw`; by itself while
-    /// the camera moves, so the routes stay where they are).
     pub fn draw_routes(&self, c: &mut Canvas, f: &Frame, eggs: &mut crate::eggs::MenuEggs) {
         if crate::season::is_new_year() {
             crate::season::draw_snow(c, self.clock, self.kiai, 1.0);
@@ -766,9 +666,6 @@ impl Menu {
         }
     }
 
-    /// ms since the menu opened, which the routes behind it drift by, how far the universes
-    /// have moved along them and how far into a kiai they swell: song select carries the routes
-    /// on from there.
     pub fn routes_at(&self) -> crate::menu_notes::Drift {
         crate::menu_notes::Drift {
             clock: self.clock,
@@ -777,8 +674,6 @@ impl Menu {
         }
     }
 
-    /// Comes back with the routes where song select left them (`routes_at`), all at once rather
-    /// than out of black: the camera brings it into view.
     pub fn resume(&mut self, drift: crate::menu_notes::Drift) {
         self.clock = drift.clock;
         self.universe = drift.universe;
@@ -786,8 +681,6 @@ impl Menu {
         self.appear = drift.clock - FADE_MS;
     }
 
-    /// How lit the kiai has the lane: its gold edge and fill (0 to 1 each), for the lane as the
-    /// camera carries it off (`menu_shift`), where the menu's own frame isn't drawn.
     pub fn kiai_glow(&self) -> (f32, f32) {
         let kick = self.kick();
         (
@@ -796,14 +689,11 @@ impl Menu {
         )
     }
 
-    /// The selected note's middle and radius (fully grown), as last drawn on a screen `width`
-    /// wide: where the hit note flies from.
     pub fn spot(&self, width: f32) -> ([f32; 2], f32) {
         let (_, slot) = Self::slots(width);
         (self.spot, note_max_r().min(slot * 0.36) * (1.0 + grow()))
     }
 
-    /// What's left of this beat's kick, 1 to 0.
     fn kick(&self) -> f32 {
         (1.0 - (self.clock - self.beat_at) / BEAT_MS).clamp(0.0, 1.0) * self.kiai
     }
@@ -827,7 +717,6 @@ impl Menu {
         let no = beat.map_or(i64::MIN, |(into, length)| (into / length).floor() as i64);
         if on && no != self.beat_no {
             self.beat_at = self.clock;
-            // Every two bars the universes change places, like Multiverse's focus.
             if no.rem_euclid(8) == 0 {
                 self.universe += 1;
             }
@@ -843,7 +732,6 @@ impl Menu {
         }
     }
 
-    /// A number from 0 to 1 for where a spark goes.
     fn roll(&mut self) -> f32 {
         self.rng ^= self.rng << 13;
         self.rng ^= self.rng >> 17;
@@ -868,7 +756,6 @@ impl Menu {
         }
     }
 
-    /// Light from the screen's edges, left and right in turn on the beat, like osu!'s.
     fn draw_flashes(&self, c: &mut Canvas) {
         let kick = self.kick();
         if kick <= 0.0 {
@@ -890,10 +777,6 @@ impl Menu {
         }
     }
 
-    /// Over the panel: the gold it takes on, the opening's flash and tears, the rings and sparks.
-    /// `framed`: the panel is the menu's own; while the camera moves (`menu_shift`) the lane is
-    /// drawn and lit by that instead, running on past the screen, and a frame round the screen's
-    /// width would cut across it.
     fn draw_kiai(&self, c: &mut Canvas, framed: bool) {
         if self.kiai <= 0.0 && self.sparks.is_empty() {
             return;
@@ -939,7 +822,6 @@ impl Menu {
                 rgba(0, 0.0),
                 0.0,
             );
-            // The panel torn, in the logo's colours, a new tear every 40 ms.
             let seed = (self.clock / 40.0) as u32;
             for tear in 0..6u32 {
                 let mix = (tear + 1).wrapping_mul(2_654_435_761) ^ seed.wrapping_mul(40_503);
@@ -978,22 +860,16 @@ impl Menu {
         }
     }
 
-    /// The song's lane on a screen `width` wide: where its notes are hit, and how big a big one
-    /// is (as big as the drum, less on narrow screens).
     fn song_lane(width: f32) -> (f32, f32) {
         let big = song_big_r().min(width * 0.055);
         (panel_x() + drum_w() + 4.0 + big, big)
     }
 
-    /// Where the notes' slots start and how wide each is, on a screen `width` wide.
     fn slots(width: f32) -> (f32, f32) {
         let left = panel_x() + drum_w() + 4.0;
         (left, (width - panel_x() - 4.0 - left) / ITEMS.len() as f32)
     }
 
-    /// The notes in their places on a dark panel, each with its name under it, and the selector:
-    /// corner brackets that slide to the selected one. Choosing moves only the selector; in a
-    /// kiai the notes hop on the beat.
     fn draw_panel(&self, c: &mut Canvas) {
         crate::style::panel(
             c,
@@ -1004,9 +880,6 @@ impl Menu {
         );
     }
 
-    /// The song playing, as autoplay would play it: its notes cross the panel behind the menu's
-    /// to the drum, which hits each as it gets there (face for don, a rim for kat).
-    /// `beat`: the song's beat length (ms), for its scroll speed.
     fn play_song(
         &mut self,
         c: &mut Canvas,
@@ -1018,10 +891,8 @@ impl Menu {
             return;
         };
         let now = song.time();
-        // Hit what got here since last frame (not after a jump: a seek or another song).
         if let Some(before) = self.song_at.filter(|&t| t <= now && now - t < 250.0) {
             for note in song.between(before, now) {
-                // Hands in turn, as autoplay plays: each note on the other side.
                 self.drum(note.kat, self.song_hand);
                 self.song_hand = -self.song_hand;
                 self.song_hit = (self.clock, note.kat);
@@ -1034,7 +905,6 @@ impl Menu {
         let fade = song.fade() * SONG_ALPHA;
         let colours = crate::game::note_colours();
         let (don, kat) = (colours.don(), colours.kat());
-        // The target, as in a song: the skin's, or rings.
         let big = c.sprite_within(
             Sprite::HitTargetBig,
             hit_x,
@@ -1067,7 +937,6 @@ impl Menu {
                 2.5,
             );
         }
-        // A hit lights it in the note's colour.
         let lit = 1.0 - (self.clock - self.song_hit.0) / SONG_HIT_MS;
         if lit > 0.0 {
             let col = if self.song_hit.1 { kat } else { don };
@@ -1081,13 +950,10 @@ impl Menu {
             );
         }
         let room = (c.width - panel_x() - hit_x + big_r) as f64;
-        // osu!px a ms at the song's BPM (120 without one), scaled with the notes.
         let beat_ms = beat.filter(|&b| b > 1.0).unwrap_or(500.0);
         let speed = (SLIDER_MULTIPLIER * TAIKO_VELOCITY / beat_ms
             * (small_r / crate::game::NOTE_R) as f64)
             .clamp(0.05, 3.0);
-        // Furthest first, so the nearer ones lie on top; each drawn as in a song (the skin's, or
-        // the built-in ones), in the player's colours.
         for note in song.between(now, now + room / speed).iter().rev() {
             let x = hit_x + ((note.time - now) * speed) as f32;
             let r = if note.big { big_r } else { small_r };
@@ -1104,7 +970,6 @@ impl Menu {
                 );
             }
         }
-        // Inside the panel, past the drum.
         c.clip_since(
             start,
             panel_x() + drum_w() + 2.0,
@@ -1119,16 +984,13 @@ impl Menu {
         let mut hat_count = 0;
         let (left, slot) = Self::slots(c.width);
         let r = note_max_r().min(slot * 0.36);
-        // Names stay where they are whichever note is grown.
         let label_y = note_y() + r * (1.0 + grow()) + 6.0;
         let names = ITEMS.map(Item::name);
-        // One size for every name, the largest the narrowest slot takes.
         let size = names
             .iter()
             .map(|n| Canvas::fit_size(7.0, 5.0, slot - 10.0, n))
             .fold(7.0f32, f32::min);
         let px = pixel_size(LANE_PIXEL);
-        // Small marks between the notes.
         for k in 1..ITEMS.len() {
             let x = left + k as f32 * slot - px;
             c.art_rect(x, note_y() - px, px * 2.0, px * 2.0, rgba(0x6a6a88, 0.8));
@@ -1136,13 +998,9 @@ impl Menu {
         for (i, item) in ITEMS.iter().enumerate() {
             let x = left + (i as f32 + 0.5) * slot;
             let high = i as i64 % 2 == self.beat_no.rem_euclid(2);
-            // Outside a kiai they float: a slow wave with the music (one rise and fall every two
-            // beats, each note a little behind the one before), or with the clock when none
-            // plays. In a kiai they hop on the beat.
             let wave = self.beats.unwrap_or(self.clock as f64 / 1000.0) / 2.0 - i as f64 * 0.12;
             let float = (std::f64::consts::TAU * wave).sin() as f32 * 3.5 * (1.0 - self.kiai);
             let hop = self.kick() * if high { 12.0 } else { 5.0 } + float;
-            // The selected one grows as the selector gets to it, and shrinks back as it goes.
             let near = (1.0 - (self.shown - i as f32).abs()).clamp(0.0, 1.0);
             let spin = self.spinning(i);
             let pressed = spin.map_or(0.0, |k| press_depth(k * SPIN_MS));
@@ -1150,7 +1008,6 @@ impl Menu {
             if *item == Item::Editor && self.fresh {
                 self.new_aura(c, x, grown, hop, near);
             }
-            // It stands out: a glow of its colour behind it, the others dimmed.
             if near > 0.01 && away != Some(*item) {
                 c.glow(
                     x,
@@ -1170,7 +1027,6 @@ impl Menu {
                     grown,
                     k,
                     pressed,
-                    // Exit asks a calm question: it turns, but stays whole.
                     (self.glitch && *item != Item::Exit).then_some((self.clock / GLITCH_MS) as u32),
                 ),
                 None => draw_note(c, &self.arts[i], x, note_y() - hop, grown, 1.0),
@@ -1244,7 +1100,6 @@ impl Menu {
                 self.chip = Some((x + wiggle, note_y() - hop - grown - 18.0 - bounce));
             }
         }
-        // The selector, on its way to the selected note: brighter on the beat, gold in a kiai.
         let x = left + (self.shown + 0.5) * slot;
         self.spot = [left + (self.index() as f32 + 0.5) * slot, note_y()];
         let w = Canvas::text_width(size, names[self.index()]);
@@ -1252,17 +1107,14 @@ impl Menu {
         hats
     }
 
-    /// Corner brackets around a note (`r`) and its name (`w` wide, ending at `bottom`).
     fn brackets(&self, c: &mut Canvas, x: f32, r: f32, bottom: f32, w: f32, alpha: f32) {
         let half = (r + 10.0).max(w / 2.0 + 10.0);
         let top = note_y() - r - 8.0;
         crate::style::brackets(c, [x - half, top, 2.0 * half, bottom + 8.0 - top], alpha);
     }
 
-    /// The head of the panel: the rim lights up on kat, the face on don.
     fn draw_drum(&self, c: &mut Canvas) {
         let x = panel_x() + drum_w() / 2.0;
-        // Bigger on a phone, like the rest of the menu.
         let k = crate::mobile::pick(1.0, 1.45);
         c.rect(
             panel_x() + drum_w(),
@@ -1332,8 +1184,6 @@ impl Menu {
         );
     }
 
-    /// The editor is new: a colour-cycling glow behind it and sparkles circling it. `r` is the
-    /// note's radius as drawn, `hop` how high it is, `near` how selected (0 to 1).
     fn new_aura(&self, c: &mut Canvas, x: f32, r: f32, hop: f32, near: f32) {
         let t = self.clock;
         let y = note_y() - hop;
@@ -1346,7 +1196,6 @@ impl Menu {
             r * 0.8,
             rgba(glow, 0.3 + 0.2 * breathe + 0.2 * near),
         );
-        // Sparkles on an orbit, each twinkling in its own time.
         let px = pixel_size(2.0);
         for k in 0..8 {
             let a = t / 900.0 + k as f32 * std::f32::consts::TAU / 8.0;
@@ -1361,7 +1210,6 @@ impl Menu {
         }
     }
 
-    /// A red "NEW!" sticker with a gold edge, its middle at (`x`, `y`).
     fn new_chip(&self, c: &mut Canvas, x: f32, y: f32, size: f32) {
         let w = Canvas::text_width(size, "NEW!") + 14.0;
         let h = size + 9.0;
@@ -1398,7 +1246,6 @@ impl Menu {
         }
     }
 
-    /// Draws the Santa hat tumbling downward off the screen after a menu note is hit.
     pub fn draw_hat_fall(&self, c: &mut Canvas) {
         let Some(fall) = self.hat_fall else { return };
         if !crate::season::is_new_year() || !render::animations() {
@@ -1421,7 +1268,6 @@ impl Menu {
         let item = self.current();
         let mid = c.width / 2.0;
         let title_size = crate::mobile::pick(34.0, 46.0);
-        // A kiai's beat shakes the title apart into red and cyan for a moment.
         let split = self.kick() * 3.0;
         if split > 0.2 {
             c.text_centered(
@@ -1463,8 +1309,6 @@ pub(crate) fn draw_drum_note(c: &mut Canvas, kat: bool, [x, y]: [f32; 2], r: f32
     draw_note(c, &notes[usize::from(kat)], x, y, r, alpha);
 }
 
-/// A note `r` units in radius, its pixels a whole number of screen pixels: it grows in steps,
-/// staying sharp.
 fn draw_note(c: &mut Canvas, art: &Art, x: f32, y: f32, r: f32, alpha: f32) {
     draw_shadow(c, x, y, r, alpha);
     draw_art(c, art, x, y, r, alpha);
@@ -1483,8 +1327,6 @@ fn draw_shadow(c: &mut Canvas, x: f32, y: f32, r: f32, alpha: f32) {
     );
 }
 
-/// `art` turned by `angle` (radians, clockwise) about its middle, pixel by pixel so it stays
-/// pixel art.
 fn turned(art: &Art, angle: f32) -> Art {
     let (sin, cos) = angle.sin_cos();
     let mut out = [[0; ART]; ART];
@@ -1501,13 +1343,11 @@ fn turned(art: &Art, angle: f32) -> Art {
     out
 }
 
-/// A number that's the same for the same `look` and `n`, and looks random between them.
 fn scramble(look: u32, n: u32) -> u32 {
     let h = look.wrapping_mul(0x9E37_79B1) ^ n.wrapping_mul(0x85EB_CA6B);
     (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D)
 }
 
-/// `art` with bands of its rows torn sideways, up to `most` pixels; `look` picks which and how.
 fn torn(art: &Art, look: u32, most: i32) -> Art {
     let mut out = *art;
     if most <= 0 {
@@ -1524,14 +1364,10 @@ fn torn(art: &Art, look: u32, most: i32) -> Art {
     out
 }
 
-/// The whole screen's glitch `ms` after going from one menu to another: as a hit note's, and over
-/// as soon.
 pub fn screen_glitch(ms: f32) -> Option<[f32; 2]> {
     (ms < SPIN_MS).then(|| [1.0 - ms / SPIN_MS, (ms / GLITCH_MS).floor()])
 }
 
-/// How far a hit note is pressed in, `ms` after the hit: quickly all the way down (1), then a
-/// spring back that jumps a little past its rest (under 0) and settles.
 fn press_depth(ms: f32) -> f32 {
     if ms < PRESS_DOWN_MS {
         let t = (ms / PRESS_DOWN_MS).max(0.0);
@@ -1544,10 +1380,6 @@ fn press_depth(ms: f32) -> f32 {
     (1.0 - t) * (1.0 - t) * (t * std::f32::consts::TAU).cos()
 }
 
-/// The note in the middle of its turn, `k` of the way (fast, slowing to a stop), glitching less
-/// the further it's got: rows tearing, red and cyan copies split off either side of it. `pressed`:
-/// how far it's gone down onto its shadow (see `press_depth`). `look` changes the glitch; None:
-/// no glitch.
 fn draw_spin(
     c: &mut Canvas,
     art: &Art,
@@ -1605,9 +1437,6 @@ fn draw_art(c: &mut Canvas, art: &Art, x: f32, y: f32, r: f32, alpha: f32) {
     }
 }
 
-/// Whether the cell centred `(dx, dy)` from the middle is at most `edge` away. Squares decide it
-/// unless the cell is so near the edge that rounding could matter: a hypot per cell was most of
-/// the time the main menu's discs took.
 fn within(dx: f32, dy: f32, edge: f32) -> bool {
     if edge < 0.0 {
         return false;
@@ -1623,8 +1452,6 @@ fn within(dx: f32, dy: f32, edge: f32) -> bool {
     }
 }
 
-/// Number of non-negative columns `0..extent` on row `dy` within `rad`, matching `within` /
-/// `hypot` at the boundary.
 #[inline]
 fn ring_extent(rad: f32, dy: f32, n: i32) -> i32 {
     if rad <= 0.0 || rad.is_nan() || n <= 0 {
@@ -1645,8 +1472,6 @@ fn ring_extent(rad: f32, dy: f32, n: i32) -> i32 {
     extent
 }
 
-/// A ring `width` thick inside radius `r` in pixels `px` across (as wide as `r`: a disc). `side`:
-/// only the left (-1) or right (1) half; 0 the whole of it.
 pub fn pixel_ring(
     c: &mut Canvas,
     [x, y]: [f32; 2],
@@ -1687,8 +1512,6 @@ pub fn pixel_ring(
     }
 }
 
-/// A hit's burst round `spot`, `k` (0 to 1) of the way: a pixel ring `r` across in `ring`'s
-/// colour, and GREAT in gold at `text` (its top and size), both fading out.
 fn burst_at(c: &mut Canvas, spot: [f32; 2], r: f32, ring: [f32; 4], text: (f32, f32), k: f32) {
     let a = 1.0 - k;
     let px = pixel_size(LANE_PIXEL);
@@ -1696,13 +1519,10 @@ fn burst_at(c: &mut Canvas, spot: [f32; 2], r: f32, ring: [f32; 4], text: (f32, 
     c.text_centered(spot[0], text.0, text.1, rgba(GOLD, a), "GREAT");
 }
 
-/// An item's note on its own (the guide's pictures).
 pub fn note(c: &mut Canvas, item: Item, x: f32, y: f32, r: f32) {
     draw_note(c, &item.art(), x, y, r, 1.0);
 }
 
-/// A small button in pixels like the notes, its right bottom corner at `right`, `bottom`:
-/// where it is, and whether the pointer is on it.
 fn pixel_button(
     c: &mut Canvas,
     right: f32,
@@ -1753,8 +1573,6 @@ fn pixel_button(
     ([x, y, w, h], hover)
 }
 
-/// The ways to our Discord server and to supporting the game, side by side in the corner:
-/// how much width they take.
 fn draw_corner_buttons(c: &mut Canvas, right: f32, bottom: f32) -> f32 {
     let gap = 4.0;
     let (discord, on_discord) = pixel_button(
@@ -1807,7 +1625,6 @@ fn draw_footer(c: &mut Canvas, f: &Frame) {
     let button_gap = crate::mobile::pick(4.0, 6.0);
     let song_w = crate::mobile::pick(240.0, 320.0);
     let box_h = crate::mobile::pick(38.0, 56.0);
-    // The same size whatever plays: a long name is cut, and the buttons stay put.
     let w = song_w.min((c.width - corner - 64.0 - (button_w + button_gap) * 4.0).max(120.0));
     let song = Canvas::fit(8.0, w - 22.0, song);
     {
@@ -1857,7 +1674,6 @@ fn draw_footer(c: &mut Canvas, f: &Frame) {
 mod tests {
     use super::*;
 
-    /// `pixel_ring` as it was drawn when every cell took a hypot to place it.
     fn pixel_ring_by_hypot(
         c: &mut Canvas,
         [x, y]: [f32; 2],
@@ -2077,7 +1893,6 @@ mod tests {
     fn the_editor_sits_after_play_with_no_new_sticker_or_glow_for_now() {
         assert_eq!(ITEMS[1], Item::Journey);
         assert_eq!(ITEMS[2], Item::Editor);
-        // 2026-12-31 00:00 UTC, should they come back.
         assert_eq!(NEW_UNTIL, 1_798_675_200);
         assert!(!editor_is_new(crate::setstatus::now()), "switched off");
         assert!(!editor_is_new(NEW_UNTIL - 1));
@@ -2130,7 +1945,6 @@ mod tests {
         m.clock = 1500.0;
         m.feel_kiai(true, Some((1500.0, 500.0)), 16.0);
         assert_eq!(m.beat_at, 1500.0);
-        // The drum plays only the song's notes and the player's hits.
         assert_eq!((m.rim.0, m.face.0), (f32::MIN, f32::MIN));
         m.step(1);
         assert_eq!(m.rim.0, f32::MIN, "choosing isn't a hit");
@@ -2170,13 +1984,10 @@ mod tests {
         assert_eq!(tint(0x204060, 0x000000, 1.0), 0x000000);
     }
 
-    /// A frame of the menu on a 16:9 screen, `ms` after the last.
     fn frame(m: &mut Menu, ms: f32) -> Canvas {
         frame_with(m, ms, false, false)
     }
 
-    /// The same, the music in a kiai (`kiai`) or not, and the camera on its way to or from song
-    /// select (`shifting`) or not.
     fn frame_with(m: &mut Menu, ms: f32, kiai: bool, shifting: bool) -> Canvas {
         let mut c = Canvas {
             width: 853.3,
@@ -2205,7 +2016,6 @@ mod tests {
             animations: true,
             ..crate::render::Theme::default()
         }));
-        // A gold band the screen's height at its left or right edge.
         let edge_light = |c: &Canvas| {
             c.shapes.iter().any(|s| {
                 let [r, g, b, a] = s.fill;
@@ -2234,8 +2044,6 @@ mod tests {
 
     #[test]
     fn while_the_camera_carries_the_lane_off_no_kiai_frame_cuts_across_it() {
-        // A gold box the panel's height and about the screen's width: the kiai's frame, or the
-        // opening's flash over it.
         let gold_box = |c: &Canvas| {
             c.shapes.iter().any(|s| {
                 let [r, g, b, _] = s.border;
@@ -2246,7 +2054,6 @@ mod tests {
                     && b / r < 0.5
             })
         };
-        // Without animations the menu doesn't join in a kiai at all: this thread draws with them.
         crate::render::set_frame_theme(Some(crate::render::Theme {
             animations: true,
             ..crate::render::Theme::default()
@@ -2257,9 +2064,6 @@ mod tests {
             gold_box(&frame_with(&mut m, 16.0, true, false)),
             "the menu's own panel lit"
         );
-        // The lane runs on past the screen as the camera moves: a frame the screen's width would
-        // end in the middle of it once the camera has gone on a little. The kiai has only just
-        // opened, too: no flash over where the panel was either.
         m.kiai_at = m.clock;
         let c = frame_with(&mut m, 16.0, true, true);
         assert!(!gold_box(&c), "no frame, no flash over where the panel was");
@@ -2271,7 +2075,6 @@ mod tests {
         crate::render::set_frame_theme(None);
     }
 
-    /// Where each note's hit area is.
     fn note_spots(c: &Canvas) -> Vec<[f32; 4]> {
         (0..ITEMS.len())
             .map(|i| {
@@ -2288,7 +2091,6 @@ mod tests {
     fn the_notes_stay_put_and_the_selector_moves_to_them() {
         let mut m = Menu::new();
         let first = note_spots(&frame(&mut m, 16.0));
-        // Side by side and inside the screen, in order.
         assert!(
             first
                 .windows(2)
@@ -2298,7 +2100,6 @@ mod tests {
         m.step(3);
         let c = frame(&mut m, 16.0);
         assert_eq!(note_spots(&c), first, "choosing doesn't move the notes");
-        // On its way (or there already, with animations off: other tests switch them).
         assert!(
             m.shown > 0.0 && m.shown <= 3.0,
             "the selector goes toward it: {}",
@@ -2313,7 +2114,6 @@ mod tests {
             (m.spot[0] - (x + w / 2.0)).abs() < 0.01,
             "sparks and bursts come from it"
         );
-        // Round past the end: it goes back along, the notes still where they were.
         m.step(ITEMS.len() as i32 - 3);
         assert_eq!(m.index(), 0);
         assert_eq!(note_spots(&frame(&mut m, 16.0)), first);
@@ -2370,12 +2170,10 @@ mod tests {
         at(&mut m, 1250.0);
         assert_eq!(m.rim.0, m.clock);
         assert_eq!(m.rim.1, -first.1, "the next kat, the other rim");
-        // A jump back (a seek, or the next song) hits nothing on the way.
         let rim = m.rim;
         at(&mut m, 0.0);
         at(&mut m, 1150.0);
         assert_eq!(m.rim, rim);
-        // Without the notes (turned off), it rests.
         let mut c = Canvas {
             width: 853.3,
             ..Default::default()
@@ -2392,13 +2190,11 @@ mod tests {
         assert!(m.opacity() > 0.0 && m.opacity() < 1.0);
         m.clock = FADE_MS;
         assert_eq!(m.opacity(), 1.0);
-        // Opening something goes straight there, with no fade out first.
         m.pick(4);
         m.hit();
         assert_eq!(m.opacity(), 1.0);
         assert_eq!(m.ready(), Some(Item::Download));
         assert!(!m.is_leaving());
-        // Back from there, it fades in again.
         assert_eq!(m.opacity(), 0.0);
         m.clock += FADE_MS;
         assert_eq!(m.opacity(), 1.0);

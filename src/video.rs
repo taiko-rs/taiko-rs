@@ -1,7 +1,3 @@
-//! Replay videos: an in-game editor (cut, crop, size, frame rate, quality...) and the export,
-//! which renders the replay frame by frame offscreen and pipes the frames to ffmpeg together
-//! with a WAV of the music and the hitsounds as they were judged.
-
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -23,7 +19,6 @@ use winit::keyboard::KeyCode;
 
 pub type Loaded = Result<(Beatmap, Arc<Track>), String>;
 
-/// Frame sizes offered (always 16:9; the crop picks the part kept).
 pub const SIZES: [(u32, u32); 5] = [
     (854, 480),
     (1280, 720),
@@ -32,32 +27,26 @@ pub const SIZES: [(u32, u32); 5] = [
     (3840, 2160),
 ];
 pub const FRAME_RATES: [u32; 5] = [30, 60, 120, 144, 240];
-/// Quality: (name, x264 CRF); None aims at a file size instead (`Settings::target_mb`).
 pub const QUALITIES: [(&str, Option<u32>); 4] = [
     ("best", Some(16)),
     ("high", Some(19)),
     ("small file", Some(25)),
     ("target size", None),
 ];
-/// Encoding speed: (name, x264 preset). Slower makes smaller files at the same quality.
 pub const SPEEDS: [(&str, &str); 3] = [
     ("fast", "veryfast"),
     ("balanced", "medium"),
     ("slow", "slow"),
 ];
-/// Motion blur: (name, frames blended into each, the share of the frame time they span).
 pub const BLURS: [(&str, usize, f64); 3] = [("off", 1, 0.0), ("light", 4, 0.5), ("strong", 8, 1.0)];
 
-/// The export settings (kept in the config).
 pub use crate::config::VideoSettings as Settings;
 
 impl Settings {
-    /// The x264 CRF, or None when aiming at a file size.
     pub fn crf(&self) -> Option<u32> {
         QUALITIES[self.quality].1
     }
 
-    /// Reads a `video_*` config line; false if the key isn't one.
     pub fn parse(&mut self, key: &str, v: &str) -> bool {
         fn pick(names: impl Iterator<Item = String>, v: &str, at: &mut usize) {
             if let Some(i) = names.into_iter().position(|n| n.eq_ignore_ascii_case(v)) {
@@ -109,8 +98,6 @@ impl Settings {
     }
 }
 
-/// Bit rates (kb/s) for `seconds` of video to fit in `mb`: (video, audio). Some room is left for
-/// the MP4's own data; None when it can't fit at any watchable rate.
 pub fn target_rates(mb: f64, seconds: f64) -> Option<(u32, u32)> {
     let total = mb * 8000.0 * 0.96 / seconds.max(0.1);
     let audio = match total {
@@ -123,8 +110,6 @@ pub fn target_rates(mb: f64, seconds: f64) -> Option<(u32, u32)> {
     (video >= 100.0).then_some((video as u32, audio as u32))
 }
 
-/// A command for ffmpeg that doesn't open a console window on Windows (the game is a window
-/// app there, so a console program would get a window of its own).
 fn ffmpeg_command(ffmpeg: &Path) -> Command {
     #[allow(unused_mut)]
     let mut cmd = crate::offline::command(ffmpeg);
@@ -136,8 +121,6 @@ fn ffmpeg_command(ffmpeg: &Path) -> Command {
     cmd
 }
 
-/// Crop presets: the whole frame, the lane strip, a square and a vertical (9:16) frame, both
-/// from the left where the hit target is.
 pub fn crop_presets() -> [(&'static str, Area); 4] {
     let (top, h) = game::lane_band();
     let lane = Area {
@@ -170,7 +153,6 @@ pub fn crop_presets() -> [(&'static str, Area); 4] {
     ]
 }
 
-/// Virtual width of a 16:9 frame (the playfield is laid out in 480-unit-tall space).
 pub const FRAME_VW: f32 = VIRTUAL_HEIGHT * 16.0 / 9.0;
 
 use crate::scores::replay_game;
@@ -179,7 +161,6 @@ pub struct Editor {
     pub replay: Replay,
     pub rx: jobs::Job<Loaded>,
     pub map: Option<(Beatmap, Arc<Track>)>,
-    /// The frame shown: the replay at `cursor`.
     pub game: Option<Box<Play>>,
     pub cursor: f64,
     /// Timeline range and the part exported (map ms).
@@ -190,14 +171,11 @@ pub struct Editor {
     pub crop: Area,
     pub crop_name: &'static str,
     pub settings: Settings,
-    /// Typing the target size (MB).
     pub typing: Option<String>,
-    /// Playing the preview: when it started and from where.
     pub playing: Option<(Instant, f64)>,
     pub frame_rect: [f32; 4],
     pub timeline_rect: [f32; 4],
     pub scrubbing: bool,
-    /// Dragging the crop: grip, pointer start (px), crop at the start.
     pub grip: Option<(Grip, (f64, f64), Area)>,
 }
 
@@ -249,7 +227,6 @@ impl Editor {
         Ok(self.map.is_some())
     }
 
-    /// Shows the replay at map time `t` (rebuilding it to go backwards).
     pub fn seek(&mut self, t: f64) {
         let Some((map, track)) = &self.map else {
             return;
@@ -305,7 +282,6 @@ impl Editor {
         let w = c.width;
         let label = &self.replay.map_label;
         let title = format!("VIDEO  -  {label}  -  replay of {}", self.replay.player);
-        // Below the FPS overlay in the corner.
         c.text_centered(
             w / 2.0,
             23.0,
@@ -339,7 +315,6 @@ impl Editor {
                 "loading the map...",
             );
         }
-        // The crop: outside darkened, border and size.
         let a = self.crop;
         let (cx, cy, cw, ch) = (fx + a.x * fw, fy + a.y * fh, a.w * fw, a.h * fh);
         let shade = rgba(0x000000, 0.55);
@@ -372,7 +347,6 @@ impl Editor {
             1.0,
         );
 
-        // Timeline: the exported part highlighted, its ends, and the cursor.
         let (tx, ty, tw, th) = (fx, fy + fh + 12.0, fw, 14.0);
         self.timeline_rect = [tx, ty, tw, th];
         let span = (self.last - self.first).max(1.0);
@@ -416,7 +390,6 @@ impl Editor {
         );
         c.text_right(tx + tw, ty + th + 4.0, 7.0, rgba(0x8a8aa0, 1.0), &hint);
 
-        // Settings and actions. Shift+key steps back through a setting's choices.
         let s = self.settings;
         let (sw, sh) = SIZES[s.size];
         let play = if self.playing.is_some() {
@@ -479,7 +452,6 @@ impl Editor {
         }
         actions.push(("Back  (Esc)", Hit::Key(KeyCode::Escape), false));
         c.button_row(y + 78.0, &actions);
-        // What the settings come to, unless there's something to say.
         let (line, col) = if !status.is_empty() {
             (status.to_string(), 0xFFD34D)
         } else if self.typing.is_some() {
@@ -558,7 +530,6 @@ impl Editor {
     }
 }
 
-/// ffmpeg on the PATH, or next to taiko.rs's data.
 pub fn find_ffmpeg() -> Option<PathBuf> {
     let exe = if cfg!(windows) {
         "ffmpeg.exe"
@@ -579,7 +550,6 @@ pub fn find_ffmpeg() -> Option<PathBuf> {
     })
 }
 
-/// The music of [start, end] (map ms) with the hitsounds mixed in, as 16-bit stereo at `sr`.
 #[allow(clippy::too_many_arguments)]
 pub fn mix_audio(
     track: &Track,
@@ -592,7 +562,6 @@ pub fn mix_audio(
     sounds: &Sounds,
     fx: f32,
 ) -> Vec<i16> {
-    // Frame 0 is map time 0; the speed may change along the song (Wind Up / Down).
     let frame_of = |map_ms: f64| (speed.track(map_ms) / 1000.0 * sr as f64).round() as i64;
     let (f0, f1) = (frame_of(start), frame_of(end));
     let n = (f1 - f0).max(0) as usize;
@@ -604,8 +573,6 @@ pub fn mix_audio(
             out[i * 2 + 1] = track.samples[src as usize * 2 + 1] * music;
         }
     }
-    // As the game plays them: a sound rings `SFX_CONCURRENCY` times at most, each cut off (fading)
-    // when the play that many after it starts.
     let mut order: Vec<usize> = (0..sfx.len()).collect();
     order.sort_by(|&a, &b| sfx[a].0.total_cmp(&sfx[b].0));
     for (p, &e) in order.iter().enumerate() {
@@ -664,8 +631,6 @@ pub fn write_wav(path: &Path, samples: &[i16], sr: u32) -> std::io::Result<()> {
     f.flush()
 }
 
-/// Feeds RGBA frames to ffmpeg, which makes the MP4: straight away at a quality, or for a
-/// target size into a near-lossless file first, then twice more (x264's two passes) to fit.
 pub struct Encoder {
     pub tx: Option<SyncSender<Vec<u8>>>,
     pub done: Receiver<Result<PathBuf, String>>,
@@ -676,7 +641,6 @@ pub struct Encoder {
     pub cancel: Arc<AtomicBool>,
 }
 
-/// What `start_encoder` makes.
 pub struct Job {
     pub size: (u32, u32),
     pub fps: u32,
@@ -709,7 +673,6 @@ pub fn start_encoder(ffmpeg: &Path, job: Job) -> Result<Encoder, String> {
             )
         })?),
     };
-    // At a target size the frames go into a near-lossless file for the two passes to read.
     let first = out.with_file_name(format!(".video-{}.mkv", std::process::id()));
     let mut cmd = ffmpeg_command(ffmpeg);
     cmd.args([
@@ -769,7 +732,6 @@ pub fn start_encoder(ffmpeg: &Path, job: Job) -> Result<Encoder, String> {
         .spawn()
         .map_err(|e| format!("can't run ffmpeg: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("no ffmpeg input")?;
-    // A few frames of slack: rendering waits for ffmpeg rather than piling frames up.
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(6);
     let (done_tx, done) = mpsc::channel();
     let (pass, pass_progress, cancel) = (
@@ -834,7 +796,6 @@ fn last_line(stderr: &[u8]) -> String {
         .to_string()
 }
 
-/// x264's two passes from the near-lossless file to `out`, at a bit rate that fits the target.
 struct Passes<'a> {
     ffmpeg: &'a Path,
     input: &'a Path,
@@ -877,7 +838,6 @@ impl Passes<'_> {
         result
     }
 
-    /// One pass; the first only writes x264's notes (no file, no audio).
     fn pass(&self, n: u32, video: u32, audio: u32, log: &Path) -> Result<(), String> {
         if self.stop.load(Ordering::Relaxed) {
             return Err("cancelled".into());
@@ -919,7 +879,6 @@ impl Passes<'_> {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("can't run ffmpeg: {e}"))?;
-        // `-progress` reports how far it got (out_time_us=...) every half a second or so.
         if let Some(stdout) = child.stdout.take() {
             for line in std::io::BufReader::new(stdout)
                 .lines()
@@ -950,7 +909,6 @@ impl Passes<'_> {
     }
 }
 
-/// An export in progress: the replay stepped one frame at a time.
 pub struct Export {
     pub game: Box<Play>,
     /// Song ms of the next frame, and song ms per frame (map time is `game.speed().map(t)`).
@@ -958,7 +916,6 @@ pub struct Export {
     pub step: f64,
     /// Song ms of the first frame (motion blur doesn't reach before it).
     pub t0: f64,
-    /// Which of the frame's blended views is next.
     pub sub: usize,
     pub settings: Settings,
     pub size: (u32, u32),
@@ -976,7 +933,6 @@ impl Export {
         (self.t + spread).max(self.t0)
     }
 
-    /// Views blended into one frame.
     pub fn views(&self) -> usize {
         BLURS[self.settings.blur].1
     }
@@ -1014,7 +970,6 @@ impl Export {
     }
 }
 
-/// Adds up views of one frame (`add`) and gives their average (`take`), for motion blur.
 #[derive(Default)]
 pub struct Blend {
     sum: Vec<u16>,
@@ -1046,12 +1001,10 @@ impl Blend {
     }
 }
 
-/// Where exported videos go.
 pub fn videos_dir() -> Option<PathBuf> {
     Some(crate::config::data_dir()?.join("videos"))
 }
 
-/// A file name for a replay video.
 pub fn file_name(r: &Replay) -> String {
     let clean: String = r
         .map_label
@@ -1072,8 +1025,6 @@ pub fn file_name(r: &Replay) -> String {
     )
 }
 
-/// `name` in `dir`, numbered " (2)", " (3)"... past videos already there, so another export
-/// of the same replay (smaller, cut differently) doesn't replace the last.
 pub fn free_path(dir: &Path, name: &str) -> PathBuf {
     let stem = name.strip_suffix(".mp4").unwrap_or(name);
     (1..)
@@ -1088,7 +1039,6 @@ pub fn free_path(dir: &Path, name: &str) -> PathBuf {
         .unwrap_or_else(|| dir.join(name))
 }
 
-/// Why there's no exporting videos.
 pub(crate) fn no_ffmpeg() -> String {
     tr!(
         "ffmpeg wasn't found: install it to export (Windows: winget install ffmpeg; Linux: your package manager)",
@@ -1105,7 +1055,6 @@ mod tests {
     #[test]
     fn mixes_music_and_hitsounds_in_the_cut() {
         let sr = 1000;
-        // 2 s of a constant 0.25 at 1.5x speed: map times 0..3000 ms.
         let track = Track {
             samples: vec![0.25; 2 * 2000],
             rate: 1.5,
@@ -1114,8 +1063,6 @@ mod tests {
         let sounds = std::array::from_fn(|i| {
             std::sync::Arc::from(if i == 0 { vec![0.5; 10] } else { vec![0.0; 1] })
         });
-        // Cut 1500..3000 map ms = 1000..2000 track ms; a don at map 2250 ms = track frame 1500,
-        // at its timing point's 50% volume (on top of the 0.25 music: 0.25 + 0.5 * 0.5).
         let out = mix_audio(
             &track,
             sr,
@@ -1136,7 +1083,6 @@ mod tests {
 
     #[test]
     fn target_size_leaves_room_and_refuses_what_cant_fit() {
-        // 10 MB for a minute: 1.28 Mb/s all told, less a little for the MP4 itself.
         let (v, a) = target_rates(10.0, 60.0).unwrap();
         assert!((v + a) as f64 * 60.0 / 8000.0 < 10.0 * 0.97);
         assert!(v > 1000 && a == 128);
@@ -1207,7 +1153,6 @@ mod tests {
         }
         assert_eq!(times.len(), 3 * 8);
         assert!(times.windows(2).all(|w| w[0] <= w[1]));
-        // The second frame's views are centred on its time.
         let mid: f64 = times[8..16].iter().sum::<f64>() / 8.0;
         assert!((mid - (1000.0 + 1000.0 / 60.0)).abs() < 1e-6);
     }
@@ -1224,14 +1169,12 @@ mod tests {
 
     #[test]
     fn blend_reset_and_size_change_drop_stale_views() {
-        // Cancelled mid-frame at one resolution, then reset before a same-resolution export.
         let mut b = Blend::default();
         b.add(&[200, 100, 50]);
         b.reset();
         b.add(&[10, 20, 30]);
         assert_eq!(b.take(), vec![10, 20, 30]);
 
-        // Even without an explicit reset, a resolution change restarts accumulation cleanly.
         b.add(&[200, 100, 50]);
         b.add(&[10, 20, 30, 40, 50, 60]);
         assert_eq!(b.take(), vec![10, 20, 30, 40, 50, 60]);

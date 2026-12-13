@@ -1,15 +1,9 @@
-//! The multiplayer menu's lobby browser, logged in: the account as one quiet row whose actions
-//! still work, the empty list's Refresh buttons, and a header that says whether the server
-//! answers without showing its address.
-
 use super::harness::{self, *};
 use crate::hit::Hit;
 use crate::multiplayer::{Form, Row};
 use crate::online::{self, Envelope, Reply, Request};
 use crate::*;
 
-/// A server that answers every lobby list with none and holds every other connection open
-/// unanswered. Its address, and how many lists it was asked for.
 fn empty_lobby_server() -> (String, Arc<AtomicUsize>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
@@ -35,7 +29,6 @@ fn empty_lobby_server() -> (String, Arc<AtomicUsize>) {
     (address, lists)
 }
 
-/// The multiplayer menu on `server`, logged in as "me" (no saved session to check).
 fn lobbies_on(server: &str) -> State {
     let mut cfg = harness::config();
     cfg.online_server = server.into();
@@ -46,7 +39,6 @@ fn lobbies_on(server: &str) -> State {
     s
 }
 
-/// Where `text` was drawn, as `[x0, y0, x1, y1]`.
 fn text_rect(c: &crate::hit::Canvas, text: &str) -> Option<[f32; 4]> {
     let (range, _) = c.texts.iter().find(|(_, t)| t == text)?;
     Some(range.clone().map(|i| &c.shapes[i]).fold(
@@ -66,13 +58,11 @@ fn middle([x0, y0, x1, y1]: [f32; 4]) -> (f32, f32) {
     ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
 }
 
-/// Moves the pointer to virtual `(x, y)`.
 fn point_at(s: &mut State, x: f32, y: f32) {
     let k = s.window_h / render::VIRTUAL_HEIGHT;
     s.mouse_moved(f64::from(x * k), f64::from(y * k));
 }
 
-/// Presses and lets go of the left button at virtual `(x, y)`.
 fn click_at(s: &mut State, now: &mut Instant, (x, y): (f32, f32)) {
     point_at(s, x, y);
     s.mouse_button(true, None);
@@ -141,7 +131,6 @@ fn the_empty_lobby_list_refreshes_from_its_buttons() {
     let subtitle = text_rect(&c, "Create one on the right or press F5 to refresh")
         .expect("the empty list's subtitle");
     assert!(subtitle[1] > title[3], "the subtitle under the title");
-    // Centred in the list's panel, not near its top.
     let (tx, ty) = middle(title);
     let list = c
         .boxes
@@ -181,7 +170,6 @@ fn the_empty_lobby_list_refreshes_from_its_buttons() {
         ("the header's", *chip),
     ] {
         let before = lists.load(Ordering::SeqCst);
-        // No list asked for by itself meanwhile.
         s.mp_menu.last_refresh = Some(Instant::now());
         let asked = s.mp_menu.last_refresh;
         click_at(&mut s, &mut now, (x + w / 2.0, y + h / 2.0));
@@ -224,8 +212,6 @@ fn the_header_says_online_and_keeps_the_address_for_the_pointer() {
     );
 }
 
-/// Logged out, the account's card ends a little under its last line, not at the foot of the
-/// screen with nothing in between.
 #[test]
 fn the_logged_out_account_card_ends_under_its_last_line() {
     let (server, _) = empty_lobby_server();
@@ -236,7 +222,6 @@ fn the_logged_out_account_card_ends_under_its_last_line() {
     let c = frame(&mut s, now);
     let last = text_rect(&c, "No account yet? CREATE ACCOUNT takes a minute.")
         .expect("the steps under the login");
-    // The card: the biggest box round that line.
     let card = c
         .shapes
         .iter()

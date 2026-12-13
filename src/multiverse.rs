@@ -1,7 +1,3 @@
-//! `taiko_logic::multiverse`, and the client's configured universes and note colours: the
-//! crate keeps no process-wide settings, so they are kept here (from the config, for every
-//! thread).
-
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -11,7 +7,6 @@ static CURRENT: RwLock<[Universe; COUNT]> = RwLock::new([Universe::CLASSIC; COUN
 static ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(COUNT);
 static NOTE_COLOURS: RwLock<Colours> = RwLock::new(Colours::CLASSIC);
 
-/// The universes Multiverse plays are drawn with (from the config).
 #[inline]
 pub fn set(all: [Universe; COUNT]) {
     *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = all;
@@ -22,7 +17,6 @@ pub fn get() -> [Universe; COUNT] {
     *CURRENT.read().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Active playfield count (`2..=8`) configured for Multiverse.
 #[inline]
 pub fn set_count(count: usize) {
     ACTIVE_COUNT.store(clamp_count(count), Ordering::Relaxed);

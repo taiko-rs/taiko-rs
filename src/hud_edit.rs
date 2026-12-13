@@ -1,7 +1,3 @@
-//! The interface editor: drag any part of the interface anywhere, on the screen or attached to
-//! the playfield, its lane, the drum or the hit point (see `hud`), and keep layouts as presets.
-//! The playfield itself can be moved and resized here too, to see what follows it.
-
 use winit::keyboard::KeyCode;
 
 use crate::config::Config;
@@ -18,13 +14,10 @@ fn panel_w() -> f32 {
 fn row_h() -> f32 {
     crate::mobile::pick(14.0, 22.0)
 }
-/// Preset rows the panel shows at once.
 const PRESET_ROWS: usize = 5;
-/// How close (virtual units) a dragged part has to come to catch on a line.
 const SNAP: f32 = 5.0;
 const UNDO_STEPS: usize = 64;
 const NAME_MAX: usize = 24;
-/// The colours a part's text can have.
 const COLOURS: [u32; 11] = [
     0xffffff, 0xc8c8d8, 0x6f6f86, 0xeb452c, 0xff9a3c, 0xffd34d, 0x86e05a, 0x4fc3f7, 0x5a7dff,
     0xc77dff, 0xff8ad8,
@@ -33,10 +26,8 @@ fn swatch() -> f32 {
     crate::mobile::pick(11.0, 22.0)
 }
 const SNAP_COLOUR: u32 = 0x4fc3f7;
-/// Between the panel's buttons.
 const GAP: f32 = 4.0;
 
-/// A button of the editor's panel.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Button {
     AttachX,
@@ -53,14 +44,12 @@ pub enum Button {
     ResetAll,
     SwapSide,
     Done,
-    /// The hit counter's options.
     CounterGreat,
     CounterOk,
     CounterMiss,
     CounterTitles,
 }
 
-/// What a key or button leaves for the game to do.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Outcome {
     Nothing,
@@ -89,9 +78,7 @@ pub struct Editor {
     frames: Frames,
     panel_hidden: bool,
     panel_left: bool,
-    /// The player's own preset being worked on.
     preset: Option<usize>,
-    /// A name being typed for a new preset, and the caret in it.
     naming: Option<(String, usize)>,
     undo: Vec<Layout>,
     preset_scroll: usize,
@@ -108,7 +95,6 @@ impl Editor {
             boxes: [None; Part::PLACED.len()],
             frames: Frames::new(1.0, Area::FULL),
             panel_hidden: false,
-            // Clear of the score and the rest of the top right, what gets moved first.
             panel_left: true,
             preset: cfg.hud_presets.iter().position(|p| p.1 == cfg.hud),
             naming: None,
@@ -140,7 +126,6 @@ impl Editor {
         }
     }
 
-    /// The topmost-looking part under a point: the smallest one there.
     fn part_at(&self, x: f32, y: f32, cfg: &Config) -> Option<usize> {
         self.boxes
             .iter()
@@ -152,7 +137,6 @@ impl Editor {
             .map(|(i, _)| i)
     }
 
-    /// A press on the screen (not on the panel): picks up the part there, if there is one.
     pub fn press(&mut self, x: f32, y: f32, cfg: &Config) -> bool {
         let Some(index) = self.part_at(x, y, cfg) else {
             return false;
@@ -169,7 +153,6 @@ impl Editor {
         true
     }
 
-    /// The pointer moved with a part held; `free`: without snapping.
     pub fn drag_to(&mut self, x: f32, y: f32, free: bool, cfg: &mut Config) {
         let Some(d) = self.drag else { return };
         let Some(b) = self.boxes[d.index] else { return };
@@ -180,7 +163,6 @@ impl Editor {
         self.guides = guides;
     }
 
-    /// The edges and centres of every other part showing.
     fn lines_except(&self, index: usize, cfg: &Config) -> Snapping {
         let mut s = Snapping {
             tol: SNAP,
@@ -204,7 +186,6 @@ impl Editor {
         }
     }
 
-    /// Lets go of the part; true if one was held.
     pub fn release(&mut self, cfg: &Config) -> bool {
         self.guides.clear();
         let held = self.drag.take().is_some();
@@ -259,7 +240,6 @@ impl Editor {
         cfg.save();
     }
 
-    /// Attaches the selected part's axis to the next target, leaving it where it is.
     fn cycle_target(&mut self, horizontal: bool, cfg: &mut Config) {
         let Some(b) = self.boxes[self.selected] else {
             return;
@@ -298,10 +278,8 @@ impl Editor {
         self.selected = index;
     }
 
-    /// Preset rows showing: the hit counter's options take one.
     fn preset_rows(&self) -> usize {
         if crate::mobile::active() {
-            // Two to a row there.
             return 3 - usize::from(self.part() == Part::Counts);
         }
         PRESET_ROWS - usize::from(self.part() == Part::Counts)
@@ -315,7 +293,6 @@ impl Editor {
         self.preset_rows() * if crate::mobile::active() { 2 } else { 1 }
     }
 
-    /// The preset at `i` of the panel's list: the game's, then the player's.
     fn preset_at(&self, i: usize, cfg: &Config) -> Option<(String, Layout)> {
         let builtin = hud::builtin_presets();
         match builtin.get(i) {
@@ -334,7 +311,6 @@ impl Editor {
         cfg.save();
     }
 
-    /// `[` and `]`: the preset before or after the one in use.
     fn step_preset(&mut self, by: i32, cfg: &mut Config) {
         let n = self.preset_count(cfg) as i32;
         let now = (0..n as usize)
@@ -342,7 +318,6 @@ impl Editor {
             .map_or(if by > 0 { -1 } else { 0 }, |i| i as i32);
         let next = (now + by).rem_euclid(n.max(1)) as usize;
         self.load_preset(next, cfg);
-        // Scrolled just far enough to show it.
         let lowest = next.saturating_sub(self.preset_capacity() - 1);
         self.preset_scroll = self.preset_scroll.clamp(lowest, next);
     }
@@ -359,7 +334,6 @@ impl Editor {
         self.naming = Some((name, caret));
     }
 
-    /// Keeps the layout under the name typed (one already taken is replaced).
     pub fn finish_naming(&mut self, cfg: &mut Config) {
         let Some((name, _)) = self.naming.take() else {
             return;
@@ -533,7 +507,6 @@ impl Editor {
         Outcome::Nothing
     }
 
-    /// Over the parts `game` has just drawn: their outlines and the panel.
     pub fn draw(&mut self, c: &mut Canvas, cfg: &Config, game: &Play) {
         self.frames = Frames::new(c.width, cfg.playfield_area);
         for (i, part) in Part::PLACED.into_iter().enumerate() {
@@ -573,7 +546,6 @@ impl Editor {
         }
     }
 
-    /// What a part can snap to, while one is being dragged.
     fn draw_targets(&self, c: &mut Canvas) {
         for target in hud::Target::ALL.into_iter().skip(1) {
             let [x, y, w, h] = self.frames.rect(target);
@@ -588,7 +560,6 @@ impl Editor {
         }
     }
 
-    /// A line from the selected part to where it hangs, and what that is.
     fn draw_attachment(&self, c: &mut Canvas, b: PartBox) {
         let (hr, vr) = (
             self.frames.rect(b.place.x.target),
@@ -637,14 +608,11 @@ impl Editor {
         } else {
             c.width - panel_w() - edge
         };
-        // Under the FPS overlay in the corner; a phone needs all the height.
         let (y0, h) = if phone { (0.0, 480.0) } else { (18.0, 442.0) };
-        // Button height, and how many parts and presets to a row.
         let bh = crate::mobile::pick(13.0, 21.0);
         let cols = if phone { 2 } else { 1 };
         self.panel_rect = [x, y0, panel_w(), h];
         crate::style::panel(c, x, y0, panel_w(), h);
-        // Clicks on the panel never reach the parts or the playfield behind it.
         c.hit(x, y0, panel_w(), h, Hit::HudPanel);
         let (ix, iw) = (x + 8.0, panel_w() - 16.0);
         let mut y = y0 + 7.0;
@@ -907,8 +875,6 @@ impl Editor {
         );
     }
 
-    /// The selected part's text colours in a row from `x`: its own, marked with a line, then
-    /// the rest.
     fn draw_swatches(&self, c: &mut Canvas, cfg: &Config, x: f32, y: f32) {
         let now = cfg.hud.colour(self.part());
         let step = swatch() + GAP - 0.5;
@@ -944,7 +910,6 @@ impl Editor {
     }
 
     fn draw_help(&self, c: &mut Canvas) {
-        // The keys it names aren't there on a phone; the panel says the rest.
         if crate::mobile::active() {
             return;
         }
@@ -974,7 +939,6 @@ impl Editor {
     }
 }
 
-/// A button that's lit while its option is `on`.
 fn switch(c: &mut Canvas, [x, y, w, h]: [f32; 4], label: &str, on: bool, b: Button) {
     let edge = if c.hovered(x, y, w, h) {
         0xffffff
@@ -1041,7 +1005,6 @@ mod tests {
         (ed, cfg, Play::hud_sample(), c)
     }
 
-    /// A frame of the editor, as the game draws it.
     fn frame(ed: &mut Editor, cfg: &Config, g: &mut Play, c: &mut Canvas) {
         c.clear(853.3);
         g.view.hud = cfg.hud;
@@ -1067,7 +1030,6 @@ mod tests {
         frame(&mut ed, &cfg, &mut g, &mut c);
         let (x, y) = centre(&ed, Part::Score);
         assert!(ed.press(x, y, &cfg));
-        // Under the lane, in the middle of the screen.
         let under = crate::game::LANE_Y + crate::game::LANE_H / 2.0 + 14.0 + 2.0;
         ed.drag_to(853.3 / 2.0 + 2.0, under, false, &mut cfg);
         assert!(!ed.guides.is_empty());
@@ -1128,7 +1090,6 @@ mod tests {
         let _ = &mut cfg;
     }
 
-    /// What the counter draws with `set` done to a fresh layout: its texts and their colours.
     fn counter_texts(set: impl Fn(&mut hud::Counter)) -> Vec<(String, [f32; 4])> {
         let mut g = Play::hud_sample();
         let mut l = Layout::default();
@@ -1244,7 +1205,6 @@ mod tests {
     fn the_players_presets_save_replace_and_delete() {
         let (mut ed, mut cfg, mut g, mut c) = setup();
         frame(&mut ed, &cfg, &mut g, &mut c);
-        // Nothing of the player's to overwrite yet: Save asks for a name.
         ed.press_button(Button::SavePreset, &mut cfg);
         assert!(ed.naming());
         ed.key(KeyCode::Digit1, Some("!"), (true, false), &mut cfg);

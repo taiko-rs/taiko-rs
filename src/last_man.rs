@@ -14,8 +14,6 @@ use crate::style::{self, Icon};
 use crate::{Game, State, multiplayer, net};
 
 const REPORT_INTERVAL: Duration = Duration::from_millis(220);
-/// How long the game tries to join a running event again after its connection dropped: the
-/// room keeps a contestant's run as long.
 const REJOIN_FOR: Duration = Duration::from_secs(30);
 const REJOIN_RETRY: Duration = Duration::from_secs(2);
 const HIT_TIME: Duration = Duration::from_millis(1100);
@@ -37,12 +35,8 @@ const SILVER: u32 = 0xd6dceb;
 const BRONZE: u32 = 0xd99b66;
 pub(crate) const OPEN_COLOUR: u32 = 0xffcf76;
 
-/// Saturday 15:00 UTC, when the event starts every week, in seconds into a Unix week (which
-/// starts on a Thursday).
 const WEEKLY_START: u64 = 2 * 86_400 + 15 * 3_600;
 const WEEK: u64 = 7 * 86_400;
-/// How long before the start the main menu counts down, how long the lobby stays open for joins,
-/// and how long the banner shows the event as in progress.
 const COUNTDOWN_LEAD: u64 = 86_400;
 const LOBBY_OPEN_FOR: u64 = 10 * 60;
 const LIVE_FOR: u64 = 45 * 60;
@@ -203,13 +197,9 @@ const ICON_PRECISION: Icon = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Countdown {
-    /// Seconds to the start.
     Starts(u64),
-    /// First 10 minutes after start: lobby open for players to join Round 1.
     Live,
-    /// Rounds already underway: latecomers cannot join the roster.
     InProgress,
-    /// The start time has come but no open lobby has been seen yet.
     Soon,
 }
 
@@ -346,8 +336,6 @@ pub(crate) enum PlayOverlay {
     Hidden,
 }
 
-/// The main menu's countdown at `unix` seconds (UTC): none outside the day before the start
-/// and the event's first 45 minutes.
 pub(crate) fn countdown(unix: u64) -> Option<Countdown> {
     let since = (unix + WEEK - WEEKLY_START) % WEEK;
     if since < LOBBY_OPEN_FOR {
@@ -360,8 +348,6 @@ pub(crate) fn countdown(unix: u64) -> Option<Countdown> {
     (left <= COUNTDOWN_LEAD).then_some(Countdown::Starts(left))
 }
 
-/// The main menu's card at `unix`: "lobby open" only once the game has seen an open Last Man
-/// lobby, whatever the clock says, and only inside the event's window.
 pub(crate) fn banner(unix: u64, lobby_open: bool) -> Option<Countdown> {
     Some(match countdown(unix)? {
         _ if lobby_open => Countdown::Live,
@@ -387,7 +373,6 @@ pub(crate) fn countdown_text(countdown: Countdown) -> String {
     }
 }
 
-/// The countdown card at the top of the main menu; a click opens Multiplayer.
 pub(crate) fn draw_banner(c: &mut Canvas, countdown: Countdown) {
     let text = countdown_text(countdown);
     let live = matches!(countdown, Countdown::Live);
@@ -416,12 +401,10 @@ pub(crate) fn draw_banner(c: &mut Canvas, countdown: Countdown) {
         Canvas::text_width(badge_size, badge) + Canvas::text_width(badge_size, action) + 24.0;
     let icon_pad = 36.0;
     let right_pad = 14.0;
-    // Between the menu's logo and the window's right edge, centred when there's room.
     let left = crate::settings::brand_end() + 12.0;
     let right = c.width - 10.0;
     let width = (text_w.max(top_w) + icon_pad + right_pad).clamp(224.0, (right - left).max(224.0));
     let height = 34.0;
-    // Clear of the account buttons at the top right, which it can reach on a narrow window.
     let [x, y] = [((c.width - width) / 2.0).max(left).min(right - width), 20.0];
     let hover = c.hovered(x, y, width, height);
 
@@ -450,7 +433,6 @@ pub(crate) fn draw_banner(c: &mut Canvas, countdown: Countdown) {
         if hover { 1.5 } else { 1.0 },
     );
 
-    // Subtle sweeping sheen across the card while the event is live.
     if live && animate {
         let now = render::frame_now();
         let epoch = *BANNER_EPOCH.get_or_init(|| now);
@@ -477,7 +459,6 @@ pub(crate) fn draw_banner(c: &mut Canvas, countdown: Countdown) {
         }
     }
 
-    // Left accent stripe.
     c.round_rect(
         [x + 1.0, y + 4.0],
         [3.0, height - 8.0],
@@ -487,7 +468,6 @@ pub(crate) fn draw_banner(c: &mut Canvas, countdown: Countdown) {
         0.0,
     );
 
-    // Left pixel-art crown tile with subtle kiai glitch split.
     let tile_x = x + 9.0;
     let tile_y = y + 6.0;
     let tile_s = 22.0;
@@ -516,7 +496,6 @@ pub(crate) fn draw_banner(c: &mut Canvas, countdown: Countdown) {
     }
     style::icon(c, &ICON_CROWN, [icx, icy], 14.0, OPEN_COLOUR, 1.0);
 
-    // Top metadata line: badge + schedule/action hint.
     let tx = x + icon_pad;
     let max_text_w = width - icon_pad - right_pad;
     let top_y = y + 6.0;
@@ -564,7 +543,6 @@ pub(crate) fn draw_banner(c: &mut Canvas, countdown: Countdown) {
         action,
     );
 
-    // Main countdown text.
     let fitted = Canvas::fit(text_size, max_text_w, &text);
     style::title(
         c,
@@ -630,7 +608,6 @@ fn twist_meta(twist: Twist) -> (&'static Icon, u32, &'static str) {
     }
 }
 
-/// The Last Man lobby being joined again, until when, the next try, and when a try got in.
 pub(crate) struct Rejoin {
     room: u32,
     until: Option<Instant>,
@@ -645,8 +622,6 @@ impl Rejoin {
     }
 }
 
-/// The online lobby of `room` if it runs an event that hasn't finished: worth joining again
-/// when its connection drops.
 pub(crate) fn rejoin_room(room: &multiplayer::Session) -> Option<u32> {
     let event = room.last_man.as_ref()?;
     (!event.snapshot.finished)
@@ -654,7 +629,6 @@ pub(crate) fn rejoin_room(room: &multiplayer::Session) -> Option<u32> {
         .flatten()
 }
 
-/// A round is being played in the room (a ghost's strike counts only then).
 fn round_live(room: &multiplayer::Session) -> bool {
     room.players
         .iter()
@@ -684,19 +658,12 @@ pub(crate) struct Session {
     last_cheer_sent: Option<Instant>,
     last_cheer_name: Option<Instant>,
     cheers: HashMap<u32, VecDeque<Cheer>>,
-    /// Our ghost vote: its round and twist.
     voted: Option<(u8, Twist)>,
-    /// In-game overlay density, cycled with Tab.
     overlay: PlayOverlay,
-    /// Per-player smoothed HP and damage trail `(current, trail)` in `0.0..=1.0`.
     visual_hp: HashMap<u32, (f32, f32)>,
-    /// When the local player became a ghost during an active event.
     ghost_since: Option<Instant>,
-    /// The chart's load time left as the last state said, until `anchor_clock` turns it into
-    /// `load_until`, when loading ends on this game's clock.
     load_pending: Option<Duration>,
     load_until: Option<Instant>,
-    /// The local player's lives at the last frame, and when one was last lost.
     lives_seen: Option<u8>,
     life_lost: Option<Instant>,
 }
@@ -1040,7 +1007,6 @@ impl Session {
             .map(|until| until.saturating_duration_since(now))
     }
 
-    /// The lives left while a life just lost is called out.
     fn life_lost(&self, now: Instant, local_health: Option<(u16, u8)>) -> Option<u8> {
         let at = self.life_lost?;
         let (_, lives) = local_health?;
@@ -1137,7 +1103,6 @@ impl Session {
         self.cheers.contains_key(&target)
     }
 
-    /// Out of the game while it goes on: a ghost, who strikes and votes.
     fn ghost(&self, me: Option<u32>) -> bool {
         let snapshot = &self.snapshot;
         snapshot.started
@@ -1311,7 +1276,6 @@ impl State {
             self.play.take()
         } else {
             if let Some(watch) = spectate.filter(|watch| !watch.view.games.is_empty()) {
-                // The watch plays out the round's last seconds, then shows these results.
                 watch.view.finale = Some(round);
                 watch.view.ended.get_or_insert(render::frame_now());
                 return;
@@ -1546,8 +1510,6 @@ impl State {
         Some(Featured::Scheduled(schedule))
     }
 
-    /// An open Last Man lobby the game has seen at `clock` (unix seconds): one in the lobby list
-    /// that hasn't started, or the server's lobby-open note from the last `LOBBY_OPEN_FOR`.
     pub(crate) fn open_last_man_lobby(&self, clock: u64) -> Option<u32> {
         let listed = self
             .mp_menu
@@ -1562,9 +1524,6 @@ impl State {
         })
     }
 
-    /// Joins `room` again without leaving the screen the player is on. A drop soon after a
-    /// rejoin got in keeps the first drop's deadline: a lobby that takes the join and closes the
-    /// link again is not joined forever.
     pub(crate) fn rejoin_last_man(&mut self, room: u32) {
         let again = self
             .last_man_rejoin
@@ -1609,7 +1568,6 @@ impl State {
         }
     }
 
-    /// Joins The Last Man lobby `room` from wherever the player is (the lobby-open note).
     pub(crate) fn join_last_man(&mut self, room: u32) {
         self.join_last_man_with_watch(room, false);
     }
@@ -1662,8 +1620,6 @@ impl State {
     }
 }
 
-/// The sidebar header's callout: who hit whom, and the damage, which keeps its place at the
-/// right however long the name.
 fn draw_hit_cue(c: &mut Canvas, snapshot: &Snapshot, hit: &HitCue, [x, y, w]: [f32; 3]) {
     let name = snapshot
         .players
@@ -1695,7 +1651,6 @@ pub(crate) fn draw_life_loss_pulse(c: &mut Canvas, alpha: f32) {
     }
 }
 
-/// The callout for a life just lost, in place of the header while `LIFE_LOST_TIME` lasts.
 fn draw_life_lost(c: &mut Canvas, lives: u8, [x, y, w]: [f32; 3]) {
     let text = if lives == 0 {
         tr!("Last life lost: you're out").to_string()
@@ -1715,8 +1670,6 @@ fn is_alive(player: &Standing) -> bool {
     player.eliminated.is_none() && player.lives > 0
 }
 
-/// The round's table, as the server ranks it for strikes: fewest points lost first, ties on
-/// the lower id.
 pub(crate) fn alive_in_table(players: &[Standing]) -> Vec<&Standing> {
     let mut alive: Vec<_> = players.iter().filter(|p| is_alive(p)).collect();
     alive.sort_unstable_by_key(|p| (p.lost, p.id));
@@ -1768,7 +1721,6 @@ pub(crate) fn draw_knockout(c: &mut Canvas, [x, y, w, h]: [f32; 4], id: u32, t: 
     c.text_centered(cx, cy - size / 2.0, size, rgba(RED, fade), label);
 }
 
-/// At the top of the standings, the server falls back to striking down.
 fn strike_target(players: &[&Standing], from: u32) -> Option<u32> {
     let index = players.iter().position(|p| p.id == from)?;
     players[..index]
@@ -1798,8 +1750,6 @@ fn play_neighborhood(
     indices.iter().map(|&index| alive[index].id).collect()
 }
 
-/// Compact, translucent in-game event overlay anchored to `Part::Scoreboard` (`[12, 276]`) so it
-/// never crowds the playfield or obscures notes.
 pub(crate) fn draw_play(
     c: &mut Canvas,
     event: &mut Session,
@@ -1889,7 +1839,6 @@ pub(crate) fn draw_play(
         1.0,
     );
 
-    // Header: round + alive count + twist badge (or active hit callout).
     if let Some(lives) = event.life_lost(now, local_health) {
         draw_life_lost(c, lives, [x + 7.0, y + 6.0, width - 14.0]);
     } else if let Some(hit) = event.cue(now) {
@@ -2017,7 +1966,6 @@ pub(crate) fn draw_play(
     }
 }
 
-/// Where the local player stands against the cut: places above it, or in it.
 fn cut_note(
     snapshot: &Snapshot,
     table: &[&Standing],
@@ -2236,20 +2184,15 @@ impl WaitingVisuals {
     }
 }
 
-/// Round intro / waiting screen before a Last Man round begins.
 pub(crate) struct WaitingCard<'a> {
     pub(crate) map_area: [f32; 3],
-    /// The local player's rules for the round, from the room's prepare.
     pub(crate) rules: Option<&'a RoundRules>,
     pub(crate) remaining: Option<Duration>,
     pub(crate) loaded: bool,
-    /// How the round's map download goes, while it isn't here yet.
     pub(crate) download: Option<String>,
     pub(crate) now: Instant,
 }
 
-/// The countdown ticks its last seconds: the server's ten-second lead, not the bit more a
-/// clock offset adds to it.
 pub(crate) const TICKED_SECONDS: u32 = 10;
 
 pub(crate) fn round_seconds(remaining: Duration) -> u32 {
@@ -2317,7 +2260,6 @@ pub(crate) fn draw_waiting(
         visual.draw_spectrum(c, [center, disc_y]);
     }
 
-    // Countdown or loading status.
     let (big, size, col, split) = match remaining {
         Some(remaining) => {
             let secs = round_seconds(remaining);
@@ -2390,7 +2332,6 @@ pub(crate) fn draw_waiting(
         );
     }
 
-    // Compact lobby HP strip below the intro card.
     if !snapshot.players.is_empty() {
         let strip_w = card_w.min(340.0);
         let strip_x = center - strip_w / 2.0;
@@ -2529,7 +2470,6 @@ fn round_note(snapshot: &Snapshot, me: Option<u32>, playing: Option<u8>) -> Opti
     }
 }
 
-/// Whether the local player can spectate the round currently in progress.
 pub(crate) fn can_watch(room: &multiplayer::Session, event: &Session) -> bool {
     round_live(room)
         && !event.snapshot.finished
@@ -2642,9 +2582,6 @@ pub(crate) fn draw_spectate_standing(
     );
 }
 
-/// Compact ghost control bar drawn at the bottom of the `Spectate` screen during a Last Man round:
-/// shows round/alive status, lets a ghost strike the currently watched player, and vote for the
-/// next round's twist without leaving spectate.
 pub(crate) fn draw_spectate_bar(
     c: &mut Canvas,
     room: &multiplayer::Session,
@@ -2891,7 +2828,6 @@ struct Ghost {
     cheer: bool,
 }
 
-/// Dedicated ghost vote panel for the next round's twist.
 fn draw_vote(c: &mut Canvas, event: &Session, [x, y, w, h]: [f32; 4]) {
     style::panel(c, x, y, w, h);
     let label = tr!("Next round's twist:");
@@ -2902,8 +2838,6 @@ fn draw_vote(c: &mut Canvas, event: &Session, [x, y, w, h]: [f32; 4]) {
         ((avail - gap * (count - 1) as f32) / count as f32).clamp(48.0, 118.0)
     };
     let inline_x = x + 32.0 + Canvas::text_width(7.0, label);
-    // Too narrow for the cards beside the label: the label goes above them, so the twists'
-    // names keep their letters.
     let stacked = card_width(inline_x) < 76.0;
     let (cards_x, card_y, card_h) = if stacked {
         style::icon(c, &ICON_GHOST, [x + 14.0, y + 8.5], 8.0, GHOST, 0.95);
@@ -3015,7 +2949,6 @@ fn draw_status_pill(
     w
 }
 
-/// `maps`: before the start, the players whose game has the first map.
 #[allow(clippy::too_many_arguments)]
 fn draw_board(
     c: &mut Canvas,
@@ -3030,7 +2963,6 @@ fn draw_board(
     let snapshot = &event.snapshot;
     style::panel(c, x, y, width, height);
 
-    // Hero header.
     let title = if event.winners().len() > 1 {
         tr!("Shared win").to_string()
     } else if snapshot.finished {
@@ -3055,7 +2987,6 @@ fn draw_board(
         &Canvas::fit(10.0, (width - 140.0).max(80.0), &title),
     );
 
-    // Right-aligned header pills.
     let mut rx = x + width - 10.0;
     let py = y + 9.5;
     if snapshot.started && !snapshot.finished {
@@ -3106,7 +3037,6 @@ fn draw_board(
         }
     }
 
-    // Sub-header line (hit cue, schedule minimum, or ghost hint).
     let sub_y = y + 29.0;
     if let Some(hit) = event.cue(now) {
         draw_hit_cue(c, snapshot, hit, [x + 12.0, sub_y, width - 24.0]);
@@ -3139,7 +3069,6 @@ fn draw_board(
     let mut content_y = y + 42.0;
     style::rule(c, x + 10.0, content_y - 3.0, width - 20.0);
 
-    // Animated ghost transition banner right after local player is eliminated.
     if let Some(since) = event.ghost_since
         && render::animations()
         && !snapshot.finished
@@ -3194,7 +3123,6 @@ fn draw_board(
 
     let avail_h = (y + height - content_y - 8.0).max(24.0);
 
-    // Final standings podium for Top-3 + remaining rows below.
     if snapshot.finished && !snapshot.players.is_empty() && avail_h >= 120.0 {
         let podium_h = (avail_h * 0.42).clamp(78.0, 102.0);
         let roster = event.final_roster();
@@ -3276,7 +3204,6 @@ pub(crate) fn draw_podium(
         return winner_count;
     }
 
-    // Visual order: 2nd (left), 1st (center, taller), 3rd (right).
     let slots = [
         (1, 12.0, SILVER),
         (
@@ -3331,7 +3258,6 @@ pub(crate) fn draw_podium(
             if winner || own { 1.5 } else { 1.0 },
         );
 
-        // Top color bar.
         c.round_rect(
             [cx + 6.0, cy + 1.0],
             [card_w - 12.0, 2.5],
@@ -3389,7 +3315,6 @@ pub(crate) fn draw_podium(
             &Canvas::fit(6.5, card_w - 8.0, &stat),
         );
 
-        // Lives hearts row on podium card if alive.
         if row.eliminated.is_none() && ch >= 66.0 {
             draw_hearts(
                 c,
@@ -3475,9 +3400,6 @@ fn draw_player_grid<'a>(
     }
 }
 
-/// A row of the final standings: the rank, the name and stat columns that keep their place
-/// row to row, as many as the column's width holds (lives or the round out, then HP, then
-/// accuracy).
 fn draw_standing_text(
     c: &mut Canvas,
     row: &Standing,
@@ -3608,7 +3530,6 @@ fn draw_lobby_row(
     };
     let rx = x + shake;
 
-    // Row card background.
     let bg = if flash {
         rgba(RED, 0.22)
     } else if hover {
@@ -3755,7 +3676,6 @@ fn draw_lobby_row(
         &Canvas::fit(size, detail_w + 0.1, &detail),
     );
 
-    // Before the start every bar would be full: the map is what is worth showing.
     if !out && has_map.is_none() {
         draw_row_bar(c, event, row.id, hp, [rx, y, width, height], flash);
     }
@@ -3826,7 +3746,6 @@ mod tests {
         assert_eq!(knockout_progress(at, at, false), None);
     }
 
-    /// Saturday 2026-12-12 15:00:00 UTC.
     const START: u64 = 1_797_087_600;
 
     #[test]
@@ -3874,7 +3793,6 @@ mod tests {
             danger: false,
             cut: None,
         };
-        // Listed out of table order, as a join order would put them.
         let players = vec![
             mk(1, 12, false),
             mk(2, 0, false),
@@ -3883,11 +3801,8 @@ mod tests {
             mk(5, 2, true),
         ];
         let table = alive_in_table(&players);
-        // Tied with P3 on 4 lost: the lower id ranks higher, so P3 is above P4.
         assert_eq!(strike_target(&table, 4), Some(3));
-        // P5 above P3 is shielded: the strike goes on to P2.
         assert_eq!(strike_target(&table, 3), Some(2));
-        // The top player strikes down.
         assert_eq!(strike_target(&table, 2), Some(3));
     }
 

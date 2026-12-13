@@ -1,8 +1,3 @@
-//! The terms: what the game keeps about a player and why. They're agreed to before an account
-//! is made, and once by every account that hasn't agreed to this version
-//! (`Config::terms_version`). The text lives in `assets/terms/`, one file per language: `# ` is
-//! the title, `## ` a heading, `- ` a point, a blank line a gap.
-
 use std::cell::Cell;
 
 use winit::keyboard::KeyCode;
@@ -11,11 +6,8 @@ use crate::hit::{Canvas, Hit};
 use crate::lang::Lang;
 use crate::render::{accent, rgba};
 
-/// The terms' version: raise it when the text changes in substance, and every account is asked
-/// to agree again.
 pub const VERSION: u32 = 3;
 
-/// The terms in the language the game is in (English where there's no translation).
 pub fn text() -> &'static str {
     match crate::lang::current() {
         Lang::Ja => include_str!("../assets/terms/ja.txt"),
@@ -24,7 +16,6 @@ pub fn text() -> &'static str {
     }
 }
 
-/// Every translation, for checks that must hold in all of them.
 #[cfg(test)]
 pub const ALL: [&str; 3] = [
     include_str!("../assets/terms/en.txt"),
@@ -32,16 +23,12 @@ pub const ALL: [&str; 3] = [
     include_str!("../assets/terms/ru.txt"),
 ];
 
-/// Why the terms are open: what agreeing goes on to do, and what saying no does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
-    /// Before an account is made: agreeing sends the sign-up on, not agreeing just doesn't.
     Register,
-    /// A logged-in account that hasn't agreed to this version: not agreeing logs it out.
     Account,
 }
 
-/// What a key did to the open terms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
     Agreed,
@@ -50,9 +37,7 @@ pub enum Answer {
 
 pub struct View {
     pub purpose: Purpose,
-    /// Lines scrolled past.
     scroll: usize,
-    /// Lines that fit, and how many there are (as last drawn).
     shown: Cell<(usize, usize)>,
 }
 
@@ -65,7 +50,6 @@ impl View {
         }
     }
 
-    /// A key while it's open: Enter agrees, Esc doesn't, the rest scroll.
     pub fn key(&mut self, code: KeyCode) -> Option<Answer> {
         let (fits, all) = self.shown.get();
         let page = fits.saturating_sub(2).max(1) as i32;
@@ -93,7 +77,6 @@ impl View {
     pub fn draw(&self, c: &mut Canvas) {
         let w = c.width;
         c.rect(0.0, 0.0, w, 480.0, rgba(0x000000, 0.72));
-        // Swallows clicks meant for what's underneath.
         c.hit(0.0, 0.0, w, 480.0, Hit::Overlay);
         let phone = crate::mobile::active();
         let pw = if phone { w } else { (w - 32.0).min(640.0) };
@@ -193,7 +176,6 @@ impl View {
 pub(crate) enum Kind {
     Title,
     Heading,
-    /// A line of a point (whether the point starts here).
     Point(bool),
     Text,
     Gap,
@@ -205,7 +187,6 @@ pub(crate) struct Line {
     pub text: String,
 }
 
-/// The terms as lines that fit `width`: the title first.
 pub(crate) fn layout(text: &str, width: f32) -> Vec<Line> {
     let chars =
         |size: f32, room: f32| ((room / Canvas::text_width(size, "M")).floor() as usize).max(8);
@@ -230,19 +211,15 @@ pub(crate) fn layout(text: &str, width: f32) -> Vec<Line> {
             }
         }
     }
-    // One gap where the text has two in a row (a blank line before a heading).
     out.dedup_by(|b, a| a.kind == Kind::Gap && b.kind == Kind::Gap);
     out
 }
 
-/// `text` in lines `width` spaces wide. A line breaks after a space, or anywhere in Japanese
-/// (which has no spaces), but not before its closing marks (`、。` and the like).
 pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let advance = crate::font::advance;
     let room = width * advance(' ');
     let wide = |c: char| c as u32 >= 0x2E80;
     let closing = |c: char| "、。，．）」』！？：".contains(c);
-    // Where the next line may start in `line`: after its last space, or between wide letters.
     let last_break = |line: &[char]| {
         (1..line.len()).rev().find(|&i| {
             let (a, b) = (line[i - 1], line[i]);
@@ -254,7 +231,6 @@ pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut line: Vec<char> = Vec::new();
     let mut used = 0;
     for c in text.chars() {
-        // A space past the end is dropped with the line's end, so it never breaks one.
         if used + advance(c) > room && !line.is_empty() && c != ' ' {
             let at = last_break(&line).unwrap_or(line.len());
             let rest = line.split_off(at);

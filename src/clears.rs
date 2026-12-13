@@ -1,5 +1,3 @@
-//! Failed attempts have no saved score, so clear lamps keep their own persistent history.
-
 use std::collections::HashMap;
 
 use crate::mods::{Mod, Mods};

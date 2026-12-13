@@ -1,13 +1,8 @@
-//! The song list's right-click menu: the map's name once on top, then a row per action. What
-//! can be done to the difficulty or to its whole set is one row with a button for each, a lit
-//! button is already so (loved, EPIC) and takes it back, and deleting comes last, apart.
-
 use super::harness::{self, *};
 use super::maps;
 use super::snapshot::assert_snapshot;
 use crate::*;
 
-/// A client with the test charts, the selected one in osu! set 42.
 fn client(tag: &str) -> (State, Songs, usize) {
     let songs = Songs::new(tag, &maps::all());
     let mut s = state_with(harness::config(), songs.entries());
@@ -31,8 +26,6 @@ fn open(s: &mut State, header: bool) {
     });
 }
 
-/// The menu alone as it draws itself, and its rows' words and buttons. With
-/// `TAIKO_LAYOUT_SHOTS` set, also a picture of it in that folder, as `name`.
 fn drawn(s: &State, name: &str) -> (crate::hit::Canvas, String) {
     let mut c = crate::hit::Canvas {
         audit: true,
@@ -49,7 +42,6 @@ fn drawn(s: &State, name: &str) -> (crate::hit::Canvas, String) {
     (c, text)
 }
 
-/// Every item takes clicks in one place of its own, inside the menu.
 fn each_item_once(s: &State, c: &crate::hit::Canvas) {
     let items = s.select.menu_items(&s.library);
     for (k, item) in items.iter().enumerate() {
@@ -153,9 +145,6 @@ fn a_songs_own_row_offers_only_what_is_done_to_its_whole_set() {
     assert_snapshot("song-menu-song", &text);
 }
 
-/// The menu has every key while it's open: the arrows walk its items and Enter does the one
-/// they're on; Enter before an arrow, Esc or any other key only closes it, and nothing reaches the
-/// list under it (Enter there would start the map, a letter would search).
 #[test]
 fn the_song_menu_keeps_every_key_and_walks_its_items_with_the_arrows() {
     let (mut s, _songs, i) = client("song-menu-keys");
@@ -249,7 +238,6 @@ fn a_phones_song_menu_has_rows_and_buttons_for_a_thumb() {
     }
     assert_snapshot("song-menu-phone", &text);
 
-    // An admin's has the most rows: still on the screen, and still for a thumb.
     s.select.admin = true;
     mobile::phone_for_tests::set(true);
     let (c, _) = drawn(&s, "song-menu-phone-admin");
