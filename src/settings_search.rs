@@ -6,156 +6,11 @@ use std::sync::OnceLock;
 use crate::lang::{self, Lang};
 use crate::settings::{ITEMS, Item, Kind, SECTIONS, section_name};
 
-/// What a setting can be found by, lower case, in all the languages at once.
 struct Entry {
     label: String,
     words: String,
     section: String,
     help: String,
-}
-
-/// Other words for a setting, for the ones its name doesn't use.
-fn words(item: Item) -> &'static str {
-    match item {
-        Item::ScrollSpeed => "sv speed lane fast slow скорость нот быстро медленно",
-        Item::Rate => "dt ht nightcore double half time ускорение замедление",
-        Item::RateKeepPitch => "nightcore daycore тон высота",
-        Item::Offset | Item::OffsetScale | Item::VisualOffset | Item::Calibrate => {
-            "latency delay sync timing universal osu late early задержка рассинхрон тайминг опаздывает раньше позже"
-        }
-        Item::ResetMapOffsets | Item::LiveOffset | Item::LiveOffsetUr => {
-            "latency timing задержка тайминг"
-        }
-        Item::VsyncCompensation | Item::VsyncTune | Item::VsyncCalibrate => {
-            "latency lag input delay задержка лаг"
-        }
-        Item::AudioBuffer => "latency lag crackle stutter wasapi задержка лаг треск заикание",
-        Item::AltF4LeavesMap => "quit exit close stable leave escape выход закрыть выйти",
-        Item::DrumMenus => "navigate controller keys tab song select menu барабан меню навигация",
-        Item::UnfocusedVolume => "quiet alt tab focus background window lower тихо фон окно",
-        Item::MasterVolume | Item::MusicVolume | Item::FxVolume => {
-            "sound loud quiet mute audio звук громко тихо мьют ミュート 静音"
-        }
-        Item::MessageSound => "ping chat звук пинг",
-        Item::LobbyAlerts => {
-            "multiplayer ready notification sound flash taskbar мультиплеер готов уведомление звук"
-        }
-        Item::BackgroundDim | Item::BackgroundDimBlack => {
-            "background dark brightness фон темнее яркость"
-        }
-        Item::KiaiEffects | Item::HitFlash | Item::HideGreat => "effects flash эффекты вспышки",
-        Item::HitFlyStyle => {
-            "hit animation fly arc right linear corner bounce drop gravity pop burst notes effects анимация попадание вылет дуга вправо прямо угол отскок падение вспышка"
-        }
-        Item::PreviewDrum => "drum preview song select барабан превью выбор песни",
-        Item::FailRestart => {
-            "auto restart retry sudden death perfect fail sd pf авто рестарт перезапуск провал"
-        }
-        Item::MenuGlitch => "animation spin transition effects анимация эффекты переход",
-        Item::BlackLane => "dark playfield background contrast тёмный фон поле контраст",
-        Item::CalmMaps => {
-            "tko reduce calm flash glitch shake epilepsy photosensitive motion effects ослабить эффекты вспышки эпилепсия"
-        }
-        Item::TrueNotes => {
-            "tko lie fake colour color size honest truth gimmick настоящие цвет размер обман гиммик"
-        }
-        Item::Animations => "effects motion эффекты движение",
-        Item::SeasonalTheme => {
-            "seasonal new year winter christmas snow garland hat holiday новый год зима снег гирлянда шапка оформление"
-        }
-        Item::PresentMode | Item::MenuVsync => {
-            "vsync mailbox immediate fifo tearing фреймрейт разрывы"
-        }
-        Item::FpsCap => "fps framerate limit lag фпс кадры лимит",
-        Item::ShowFps => "fps framerate counter фпс кадры счетчик",
-        Item::ClearLamps => {
-            "clear lamp fail pass full combo fc progress random unplayed лампа провал пройдено фулл комбо прогресс несыгранные"
-        }
-        Item::SelectInfo => {
-            "songs maps count device gpu status info песни карты число видеокарта инфо"
-        }
-        Item::OriginalNames => {
-            "unicode romanised romaji original language title artist names metadata cyrillic japanese оригинал язык названия исполнитель латиница кириллица японский"
-        }
-        Item::HalfResolution => "performance weak gpu lag производительность слабый лаги",
-        Item::Renderer => {
-            "renderer graphics api vulkan directx dx12 opengl metal crash gpu рендер графика вулкан директ вылет краш видеокарта"
-        }
-        Item::Fullscreen | Item::WindowSize => "resolution borderless windowed разрешение окно",
-        Item::Letterbox | Item::LetterboxSize | Item::LetterboxX | Item::LetterboxY => {
-            "resolution custom black bars driver window разрешение кастомное черные полосы окно драйвер"
-        }
-        Item::PlayfieldArea
-        | Item::PlayfieldPreset
-        | Item::PlayfieldReset
-        | Item::ShowPlayfieldSize
-        | Item::WheelResize => "size position resolution tablet размер позиция разрешение",
-        Item::Skin | Item::SkinParts | Item::SkinFolder => "theme notes look тема внешний вид ноты",
-        Item::MapSkins => "beatmap map skin gimmick disable карта скин отключить",
-        Item::Accent | Item::AccentHue => "theme color hue тема цвет оттенок",
-        Item::NoteColours | Item::DonColour | Item::KatColour => {
-            "color palette red blue цвет палитра красный синий"
-        }
-        Item::Language => "english japanese russian locale английский японский русский",
-        Item::TjaFolder => "tja taiko jiro opentaiko charts folder чарты папка",
-        Item::SongsFolder | Item::ShowConverts | Item::JourneySaveTo | Item::JourneySaveOnLike => {
-            "library beatmaps maps osu stable библиотека карты песни"
-        }
-        Item::SongHeadings => {
-            "song select list groups sort tabs flat difficulty список группы сортировка вкладки сложность"
-        }
-        Item::DataFolder => "save scores replays path сохранения рекорды реплеи путь",
-        Item::MoveCustomMaps | Item::MoveCustomBack => {
-            "custom maps move migrate osu songs folder кастомные карты перенести папка"
-        }
-        Item::CustomFolder => {
-            "custom maps tko editor website folder кастомные карты редактор сайт папка"
-        }
-        Item::Screenshots => "picture clipboard screen картинка буфер экран",
-        Item::CardFade => {
-            "saturation gradient grey gray colour color card насыщенность градиент серый цвет карточка"
-        }
-        Item::ChatFilter => "swear profanity мат цензура",
-        Item::NotifyMessages
-        | Item::NotifyMentions
-        | Item::NotifyRequests
-        | Item::NotifyOnline
-        | Item::NotifyPlaying => "notification ping friends оповещения пинг друзья",
-        Item::DiscordPresence => "rich presence статус",
-        Item::Advanced(_) => "more expert technical hidden extra ещё эксперт технические скрытые",
-        Item::IdleScreen => "afk away screensaver idle timeout отошел заставка простой",
-        Item::CrashReports => "crash report bug telemetry вылет краш отчет баг",
-        Item::Update | Item::UpdateChannel | Item::CheckUpdates | Item::Changelog => {
-            "version release dev latest версия релиз новое"
-        }
-        Item::Splash => "intro startup tutorial заставка запуск обучение",
-        Item::Guide => {
-            "intro startup tutorial help hotkeys shortcuts keys заставка запуск обучение помощь горячие клавиши"
-        }
-        Item::EpilepsyWarning => {
-            "epilepsy photosensitive seizure flashing lights startup warning эпилепсия вспышки мигание предупреждение запуск"
-        }
-        Item::LegacyMenu => {
-            "old classic 1.0 song select list rows старый классика выбор песни список строки"
-        }
-        Item::MenuNotesDim => "lane notes faint dark menu дорожка ноты бледнее меню",
-        Item::MenuNotes => "background multiverse route фон мультиверс маршрут",
-        Item::Interface | Item::InterfaceHides | Item::InterfaceKey => "hud ui hide скрыть худ",
-        Item::InterfaceEditor => {
-            "hud ui layout skin editor move ur unstable rate counter 300 100 miss редактор счётчик"
-        }
-        Item::AutoplayStyle | Item::AutoplayBinding | Item::AutoplayLeftHanded => {
-            "auto bot кдд авто бот"
-        }
-        Item::UiFont => {
-            "font typeface system custom pixel шрифт системный свой пиксельный フォント"
-        }
-        Item::TouchLayout => "phone android tablet телефон андроид планшет",
-        Item::Key(_) | Item::PresetKey(_) | Item::Hotkey(_) => {
-            "keybind binding shortcut hotkey бинд клавиша кнопка"
-        }
-        _ => "",
-    }
 }
 
 fn lower(text: &str) -> String {
@@ -179,7 +34,7 @@ fn entries() -> &'static [Entry] {
                     |text: &dyn Fn() -> String| Lang::ALL.map(|l| lang::with(l, text)).join("\n");
                 Entry {
                     label: lower(&all(&|| item.label().to_string())),
-                    words: lower(words(item)),
+                    words: lower(item.search_words()),
                     section: lower(&all(&|| section_name(s).to_string())),
                     help: lower(&all(&|| item.help().to_string())),
                 }
@@ -360,7 +215,7 @@ mod tests {
                 let name = lang::with(l, || item.label().to_string());
                 assert!(all(&name).contains(&i), "{item:?} by its name {name:?}");
             }
-            for word in words(item).split_whitespace() {
+            for word in item.search_words().split_whitespace() {
                 assert!(all(word).contains(&i), "{item:?} by {word:?}");
             }
         }

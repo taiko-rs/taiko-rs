@@ -187,12 +187,12 @@ impl Screen for SettingsScreen {
             };
             settings::tab_bar(canvas, 1, badge);
             let searching = !state.settings_ui.search.is_empty();
-            let footer = if state.settings_ui.editing.as_ref().is_some_and(|e| {
-                matches!(
-                    e.item,
-                    Item::SongsFolder | Item::TjaFolder | Item::DataFolder
-                )
-            }) {
+            let footer = if state
+                .settings_ui
+                .editing
+                .as_ref()
+                .is_some_and(|e| e.item.edit_mode() == settings::TextEditMode::FolderPath)
+            {
                 tr!(
                     "type the folder's path   Ctrl+V paste   Enter set   Esc cancel",
                     "フォルダーのパスを入力   Ctrl+V 貼り付け   Enter 確定   Esc キャンセル",

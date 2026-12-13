@@ -128,6 +128,7 @@ use taiko_logic::library::search;
 mod services;
 mod setstatus;
 mod settings;
+mod settings_registry;
 mod settings_search;
 mod settings_state;
 #[cfg(test)]
