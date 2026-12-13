@@ -1566,7 +1566,17 @@ impl State {
                 } else {
                     scores::DEVICE_KEYBOARD
                 });
-                game.press(k, at, sound(&self.audio), self.play_offset);
+                if audio::hitsound_played() {
+                    let suppressed = audio::sound_without_hits(&self.audio);
+                    game.press(
+                        k,
+                        at,
+                        suppressed.as_ref().map(|a| a as &dyn game::Audio),
+                        self.play_offset,
+                    );
+                } else {
+                    game.press(k, at, sound(&self.audio), self.play_offset);
+                }
             }
             return;
         }

@@ -1535,6 +1535,16 @@ const KEY_NAMES: &[KeyCode] = &[
 /// A key taken away: nothing presses it.
 pub const NO_KEY: KeyCode = KeyCode::F35;
 
+pub(crate) fn fast_key_id(code: KeyCode) -> Option<u16> {
+    if code == NO_KEY {
+        return None;
+    }
+    KEY_NAMES
+        .iter()
+        .position(|&k| k == code)
+        .and_then(|i| u16::try_from(i + 1).ok())
+}
+
 pub fn interface_key_name(chord: crate::keys::Chord) -> String {
     chord.name()
 }
