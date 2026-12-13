@@ -102,17 +102,13 @@ impl TryFrom<String> for Target {
     fn try_from(s: String) -> Result<Target, String> {
         let mut it = s.split('.');
         match (it.next(), it.next(), it.next(), it.next()) {
-            (Some("field"), Some(p), None, None) => FieldProp::ALL
-                .iter()
-                .find(|q| q.name() == p)
-                .map(|q| Target::Field(*q))
+            (Some("field"), Some(p), None, None) => FieldProp::from_name(p)
+                .map(Target::Field)
                 .ok_or_else(|| format!("no playfield property {p}")),
             (Some("group"), Some(g), Some(p), None) => {
                 let g: usize = g.parse().map_err(|_| format!("bad group {g}"))?;
-                NoteProp::ALL
-                    .iter()
-                    .find(|q| q.name() == p)
-                    .map(|q| Target::Group(g, *q))
+                NoteProp::from_name(p)
+                    .map(|q| Target::Group(g, q))
                     .ok_or_else(|| format!("no note property {p}"))
             }
             _ => Err(format!("bad target {s}")),
