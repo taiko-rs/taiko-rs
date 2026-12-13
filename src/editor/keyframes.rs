@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::history::Command;
 use super::state::Editor;
+use crate::tko::effects::{FIELD_PARAMS, NOTE_PARAMS, Param};
 use crate::tko::gimmick::{FieldProp, Gimmick, NoteProp};
 use crate::tko::scroll::MAX_SPEED;
 use crate::tko::track::{Ease, Key};
@@ -14,28 +15,24 @@ pub enum Subject {
 }
 
 impl Subject {
-    pub fn default_value(self) -> f64 {
+    pub fn param(self) -> Option<&'static Param> {
         match self {
-            Subject::Field(p) => p.default_value(),
-            Subject::Group(_, p) => p.default_value(),
-            Subject::Scroll => 1.0,
+            Subject::Field(p) => Some(&FIELD_PARAMS[p.index()].param),
+            Subject::Group(_, p) => Some(&NOTE_PARAMS[p.index()].param),
+            Subject::Scroll => None,
         }
+    }
+
+    pub fn default_value(self) -> f64 {
+        self.param().map_or(1.0, |p| p.default)
     }
 
     pub fn range(self) -> (f64, f64) {
-        match self {
-            Subject::Field(p) => p.range(),
-            Subject::Group(_, p) => p.range(),
-            Subject::Scroll => (-MAX_SPEED, MAX_SPEED),
-        }
+        self.param().map_or((-MAX_SPEED, MAX_SPEED), |p| p.range())
     }
 
     pub fn name(self) -> &'static str {
-        match self {
-            Subject::Field(p) => p.name(),
-            Subject::Group(_, p) => p.name(),
-            Subject::Scroll => tr!("scroll"),
-        }
+        self.param().map_or_else(|| tr!("scroll"), |p| p.name)
     }
 
     pub fn min_span(self) -> f64 {

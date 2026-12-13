@@ -7,6 +7,7 @@ use crate::editor::motion::{
 use crate::game::{HIT_X, LANE_Y};
 use crate::hit::Canvas;
 use crate::render::{accent, rgba};
+use crate::tko::effects::{NOTE_PARAMS, Unit};
 use crate::tko::gimmick::{BEFORE_BEATS, FieldProp, NoteProp, ShowColour, ShowSize};
 use crate::tko::path::PathTable;
 use crate::tko::track::{Ease, Key};
@@ -18,17 +19,27 @@ const GRAB: f32 = 6.0;
 const HANDLE_INSET: f32 = 4.0;
 const DOUBLE_MS: u128 = 350;
 const CHIP_ROW: f32 = 15.0;
-pub(super) const GRAPH_PROPS: [(NoteProp, &str, f64, f64); 9] = [
-    (NoteProp::Opacity, "Fade", 0.0, 1.0),
-    (NoteProp::Scale, "Size", 0.0, 2.0),
-    (NoteProp::Dy, "Up/down", -250.0, 250.0),
-    (NoteProp::Dx, "Sideways", -250.0, 250.0),
-    (NoteProp::Swirl, "Turn", -180.0, 180.0),
-    (NoteProp::Hidden, "Hide", 0.0, 1.0),
-    (NoteProp::StretchX, "Wide", 0.0, 2.0),
-    (NoteProp::StretchY, "Tall", 0.0, 2.0),
-    (NoteProp::Tint, "Tint", 0.0, 1.0),
+pub(super) const GRAPH_PROPS: [(NoteProp, &str); 9] = [
+    (NoteProp::Opacity, "Fade"),
+    (NoteProp::Scale, "Size"),
+    (NoteProp::Dy, "Up/down"),
+    (NoteProp::Dx, "Sideways"),
+    (NoteProp::Swirl, "Turn"),
+    (NoteProp::Hidden, "Hide"),
+    (NoteProp::StretchX, "Wide"),
+    (NoteProp::StretchY, "Tall"),
+    (NoteProp::Tint, "Tint"),
 ];
+
+fn graph_prop_range(prop: NoteProp) -> (f64, f64) {
+    let param = &NOTE_PARAMS[prop.index()].param;
+    match param.unit {
+        Unit::Factor | Unit::Count => param.range(),
+        Unit::Multiplier => (0.0, 2.0),
+        Unit::VirtualPx => (-250.0, 250.0),
+        Unit::Degrees => (-180.0, 180.0),
+    }
+}
 fn graph_prop_label(i: usize) -> &'static str {
     match i {
         0 => tr!("Fade"),
@@ -1206,7 +1217,7 @@ impl View {
         let items: Vec<(String, Btn, bool)> = GRAPH_PROPS
             .iter()
             .enumerate()
-            .map(|(i, (p, _, _, _))| {
+            .map(|(i, (p, _))| {
                 let name = graph_prop_label(i);
                 let keyed = before.contains_key(p.name());
                 (
@@ -1311,7 +1322,8 @@ impl View {
     }
 
     fn graph_prop(&self) -> (NoteProp, f64, f64) {
-        let (p, _, lo, hi) = GRAPH_PROPS[self.m_prop.min(GRAPH_PROPS.len() - 1)];
+        let (p, _) = GRAPH_PROPS[self.m_prop.min(GRAPH_PROPS.len() - 1)];
+        let (lo, hi) = graph_prop_range(p);
         (p, lo, hi)
     }
 
@@ -1756,5 +1768,25 @@ mod tests {
         assert_eq!(straightened([110.0, 30.0], from), [120.0, 30.0]);
         assert_eq!(straightened([125.0, -4.0], from), [120.0, -4.0]);
         assert_eq!(straightened([4.0, -42.0], from), [4.0, -40.0]);
+    }
+
+    #[test]
+    fn graph_prop_ranges_align_with_note_param_registry() {
+        use super::{GRAPH_PROPS, graph_prop_range};
+        use crate::tko::effects::NOTE_PARAMS;
+
+        for (prop, label) in GRAPH_PROPS {
+            assert!(!label.is_empty());
+            let spec = &NOTE_PARAMS[prop.index()];
+            assert_eq!(spec.prop, prop);
+            let (lo, hi) = graph_prop_range(prop);
+            assert!(lo < hi);
+            assert!(
+                (lo..=hi).contains(&spec.param.default),
+                "{:?} default {} outside graph range ({lo}, {hi})",
+                prop,
+                spec.param.default
+            );
+        }
     }
 }
