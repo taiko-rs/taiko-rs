@@ -1,5 +1,3 @@
-//! The Overtime mod (OT).
-
 use super::ModDef;
 
 pub(super) const DEF: ModDef = ModDef {

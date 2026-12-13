@@ -1,30 +1,17 @@
-//! A continuous game clock slaved to the audio device.
-//!
-//! The audio callback position advances in steps (one step per buffer) and its timestamps
-//! jitter by a fraction of a millisecond. Rendering notes straight from it produces visible
-//! micro-stutter, so instead we free-run on the CPU's monotonic clock and steer gently toward
-//! the audio position, snapping only on large errors (start, seek, underrun).
-
 use std::time::{Duration, Instant};
 
 const SNAP_THRESHOLD_MS: f64 = 40.0;
-/// How quickly drift is corrected; long enough that buffer jitter is invisible.
 const CORRECTION_TIME_CONSTANT_MS: f64 = 150.0;
-/// Maximum time to hold at the start/seek position waiting for the first audio callback before
-/// falling back to the CPU monotonic clock (prevents a permanent stall if audio output dies).
+// Prevents stalling permanently at start/seek if audio output dies.
 const AUDIO_WAIT_TIMEOUT_MS: f64 = 500.0;
 
 pub struct GameClock {
     time: f64,
     at: Instant,
     synced: bool,
-    /// Hold still until the first audio position arrives instead of running ahead and snapping back.
     wait_for_audio: bool,
-    /// Time (ms) already spent holding for the first audio position.
     waited_ms: f64,
-    /// The error of a reading too far off to steer toward, waiting for the next to confirm it. A
-    /// lone bad timestamp (some Windows drivers report them) would otherwise throw the clock
-    /// seconds ahead, and every note on the way would be missed before it came on screen.
+    // Holds an unconfirmed large offset so one bad driver timestamp doesn't jump the clock.
     jump: Option<f64>,
 }
 
@@ -40,7 +27,7 @@ impl GameClock {
         }
     }
 
-    /// Advances to `now`, nudging toward the audio position if one is known.
+    /// Advances to `now` in ms, steering toward `audio_ms` when available.
     pub fn update(&mut self, now: Instant, audio_ms: Option<f64>) -> f64 {
         let dt = now.saturating_duration_since(self.at).as_secs_f64() * 1000.0;
         let predicted = self.time + dt;
@@ -87,13 +74,12 @@ impl GameClock {
         self.time
     }
 
-    /// Keeps the clock frozen (e.g. while paused): time stands still and `now` becomes the new
-    /// reference so the pause duration is never counted.
+    /// Freezes the clock reference at `now` so pause time is excluded.
     pub fn hold(&mut self, now: Instant) {
         self.at = now;
     }
 
-    /// Clock reading at an arbitrary instant (e.g. when a key event arrived), without correction.
+    /// Uncorrected clock reading (ms) at `instant`.
     pub fn at(&self, instant: Instant) -> f64 {
         let delta = if instant >= self.at {
             instant.duration_since(self.at).as_secs_f64()
@@ -104,25 +90,12 @@ impl GameClock {
     }
 }
 
-/// With vsync, frames are shown exactly one refresh apart (or whole refreshes, when one came
-/// too late), however unevenly the swapchain hands out images to draw them in: a little late or
-/// early around each refresh, and right away after a slow frame (an image was free). Notes drawn
-/// for the moment the image was handed out move by uneven steps on even refreshes: stutter.
-/// This gives each frame a time on the refresh grid instead: one refresh after the last, whole
-/// refreshes more when it really came late, following the real clock slowly.
-///
-/// The refresh it goes by is the one it sees, not the one it's told: the window system can name
-/// another screen's (60 Hz while the window is on a 180 Hz one) or none at all (Wayland before
-/// the window is shown: 60), and a grid of the wrong refresh makes notes leap and snap back.
+/// Snaps swapchain acquisition timestamps to the inferred display refresh grid rather than
+/// trusting window-system `refresh_hz` (which can report another monitor's rate or a placeholder).
 pub struct VsyncPacer {
-    /// The refresh interval (ms): the told one at first, then what the images show (and 59.94 Hz
-    /// isn't 60).
     period: f64,
-    /// The refresh it was told last (another one starts over).
     told_hz: f64,
-    /// The last frame's time and when it got its image.
     last: Option<(Instant, Instant)>,
-    /// The latest steps (ms) between images.
     steps: std::collections::VecDeque<f64>,
 }
 
@@ -137,17 +110,12 @@ impl Default for VsyncPacer {
     }
 }
 
-/// How many steps between images it takes to judge the refresh, and how many it's judged by once
-/// there are (more average the jitter out finer).
 const PACE_STEPS: usize = 24;
 const PACE_STEPS_KEPT: usize = 120;
 
 impl VsyncPacer {
-    /// The time to draw a frame for that got its image at `acquired`, on a screen the window
-    /// system says is `refresh_hz`.
     pub fn frame_time(&mut self, acquired: Instant, refresh_hz: f64) -> Instant {
         if refresh_hz != self.told_hz {
-            // Another screen or mode: start over.
             self.told_hz = refresh_hz;
             self.period = 1000.0 / refresh_hz.clamp(24.0, 1000.0);
             self.last = None;
@@ -180,24 +148,18 @@ impl VsyncPacer {
         }
         if let Some(seen) = self.seen_refresh() {
             if (seen - self.period).abs() > 0.15 * self.period {
-                // The images come at another refresh than the one told: go by theirs, from
-                // here.
                 self.period = seen;
                 self.last = Some((acquired, acquired));
                 return acquired;
             }
-            // And to the fraction of a millisecond (59.94 Hz isn't 60), gliding: what's seen
-            // moves a little with each image's jitter.
             self.period += (seen - self.period) * 0.05;
         }
         let p = self.period;
         let mut t = shift(prev, p);
         let mut err = ms(acquired, t);
         if err > 0.5 * p {
-            // Came late: the frame before stayed on screen for whole refreshes more.
             let n = (err / p).round();
             if n > 8.0 {
-                // A stall (or the window was hidden): pick up from now.
                 self.last = Some((acquired, acquired));
                 return acquired;
             }
@@ -205,31 +167,22 @@ impl VsyncPacer {
             err -= n * p;
         }
         if err.abs() < 0.5 * p {
-            // Near the grid: drift toward the real clock, slowly enough that its jitter doesn't
-            // show. (An image handed out right away, after a slow frame, is still shown a refresh
-            // after the one before: no pull toward it.)
             t = shift(t, 0.05 * err);
         } else if err < -2.0 * p {
-            // Far ahead of the real clock: lost track.
             t = acquired;
         }
         self.last = Some((t, acquired));
         t
     }
 
-    /// The refresh (ms) the images come at, once there are enough steps between them: the
-    /// longest step most of the others are whole numbers of, refined to their mean. Below the
-    /// screen's rate frames come one, two or more refreshes apart, and neither the median nor the
-    /// mean of those is a refresh (40 fps on 60 Hz made a 25 ms grid that ran ahead of the clock
-    /// and snapped back: notes stopping and stepping backwards). A slow frame and the quick image
-    /// after it are multiples of nothing, and drop out.
+    // Infer the display refresh interval from step multiples rather than mean/median, which break
+    // when frame rate sits below refresh rate.
     fn seen_refresh(&self) -> Option<f64> {
         if self.steps.len() < PACE_STEPS {
             return None;
         }
         let mut sorted: Vec<f64> = self.steps.iter().copied().collect();
         sorted.sort_by(f64::total_cmp);
-        // How many refreshes of `p` a step is, if it's close to a whole number of them.
         let whole = |s: f64, p: f64| {
             let n = (s / p).round();
             (n >= 1.0 && (s - n * p).abs() < 0.3 * p).then_some(n)
@@ -240,11 +193,6 @@ impl VsyncPacer {
             .rev()
             .copied()
             .find(|&p| sorted.iter().filter(|&&s| whole(s, p).is_some()).count() >= need)?;
-        // All of their time over the refreshes it took, each step's rounded: one image's jitter
-        // is the next one's the other way and cancels, and a slow frame with the quick image
-        // after it adds up to its whole refreshes.
-        // The first guess can be the long end of jittery steps (a two-refresh step then reads
-        // as one): count again by the better one until it settles.
         let time: f64 = sorted.iter().sum();
         let mut p = base;
         for _ in 0..4 {
@@ -254,55 +202,37 @@ impl VsyncPacer {
         Some(p)
     }
 
-    /// The refresh interval (ms) frames are paced to, once it's been seen (for the vsync
-    /// compensation: the told one can be wrong).
+    /// Learned display refresh interval (ms), if enough frames have been observed.
     pub fn refresh_ms(&self) -> Option<f64> {
         self.seen_refresh().map(|_| self.period)
     }
 
-    /// Out of vsync (a song in mailbox, menus in vsync): starts over at the next frame, still
-    /// knowing the refresh it saw.
+    /// Clears frame pacing state while retaining the learned refresh period.
     pub fn reset(&mut self) {
         self.last = None;
     }
 }
 
-/// Frames a second, counted with the queue, from which a frame in it costs next to nothing.
 const FAST_FPS: f64 = 2000.0;
-/// Below this it's no longer fast, and without the queue a rate worth trying it from. Without
-/// it the CPU and the GPU take turns every frame, so the rate there says little about the rate
-/// queued: a DX12 fullscreen window at 1,900 fps without it ran at 4,700 with it.
 const NOT_FAST_FPS: f64 = 1000.0;
-/// How long a rate is counted over before it's believed.
 const RATE_WINDOW: Duration = Duration::from_millis(500);
-/// Whether frames are coming very fast, for the renderer's queue of them. Not with vsync: that has
-/// a queue of its own.
 #[derive(Default)]
 pub struct FrameRate {
-    /// Since when frames are counted, and how many so far.
     window: Option<(Instant, u32)>,
     fast: bool,
-    /// The queue is on for a trial in this screen kind (`in_play`) and its rate isn't counted yet.
     trying: Option<bool>,
-    /// Whether the queue has already been tried outside gameplay (`[0]`) or in gameplay (`[1]`)
-    /// for the current window/cap configuration. Keeping this per screen kind (not per map start)
-    /// avoids rebuilding the swapchain on every map entry or retry when a try didn't pay off.
+    // Per screen kind (`[menus, gameplay]`) so a failed trial doesn't rebuild the swapchain on every map entry.
     tried: [bool; 2],
-    /// The frame cap of the last frame. A change of it earns a new try: the rate under a cap turns
-    /// the queue off without saying it doesn't pay.
     cap: u32,
 }
 
 impl FrameRate {
-    /// Allows a fresh queue trial after the window surface, size or resolution scale changes.
     pub fn on_surface_change(&mut self) {
         self.window = None;
         self.tried = [false; 2];
     }
 
-    /// Counts a frame (`in_play` = gameplay vs menus), drawn under frame cap `cap` (0 = none);
-    /// `held` is true while a temporary cap (pause menu, unfocused window) is holding the rate
-    /// down. Returns the new answer when it changes.
+    /// Returns `Some(use_queue)` when the swapchain queue setting changes (`cap == 0` means uncapped).
     pub fn frame(
         &mut self,
         now: Instant,
@@ -385,7 +315,6 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    /// Frame times (ms from the first) for images handed out at `acquired` (ms).
     fn paced(acquired: &[f64]) -> Vec<f64> {
         let start = Instant::now();
         let mut p = VsyncPacer::default();
@@ -402,7 +331,6 @@ mod tests {
     #[test]
     fn frames_land_on_the_refresh_grid_however_unevenly_images_come() {
         let r = 1000.0 / 60.0;
-        // Images handed out up to 3 ms either side of each refresh.
         let jitter = [0.0, 2.1, -1.4, 2.9, -2.6, 0.7, -0.3, 1.8, -2.9, 2.2];
         let acquired: Vec<f64> = (0..200)
             .map(|k| k as f64 * r + jitter[k % jitter.len()])
@@ -411,14 +339,12 @@ mod tests {
         for w in t.windows(2).skip(1) {
             assert!((w[1] - w[0] - r).abs() < 0.25, "step {}", w[1] - w[0]);
         }
-        // And still with the real clock.
         assert!((t[199] - acquired[199]).abs() < 3.0);
     }
 
     #[test]
     fn a_slow_frame_costs_one_refresh_and_the_quick_one_after_it_none() {
         let r = 1000.0 / 60.0;
-        // Frame 10 comes a refresh and a half late; the next image is free at once.
         let mut acquired: Vec<f64> = (0..40).map(|k| k as f64 * r).collect();
         acquired[10] += 1.5 * r;
         for a in &mut acquired[11..] {
@@ -430,7 +356,6 @@ mod tests {
             .windows(2)
             .map(|w| ((w[1] - w[0]) / r * 100.0).round() / 100.0)
             .collect();
-        // One step of two refreshes (the frame shown twice), all the rest one.
         assert_eq!(
             steps.iter().filter(|&&s| (s - 2.0).abs() < 0.05).count(),
             1,
@@ -444,8 +369,6 @@ mod tests {
         );
     }
 
-    /// Frame times (ms from the first) for images handed out at `acquired` (ms), told the screen
-    /// is `told_hz`.
     fn paced_told(acquired: &[f64], told_hz: f64) -> (Vec<f64>, VsyncPacer) {
         let start = Instant::now();
         let mut p = VsyncPacer::default();
@@ -462,8 +385,6 @@ mod tests {
 
     #[test]
     fn a_screen_other_than_the_one_told_still_steps_evenly() {
-        // The window on a 180 Hz screen, told 60 Hz (another screen's, or none read: 60), and
-        // the other way round: it used to leap a 60 Hz refresh a frame and snap back.
         for (real, told) in [(180.0, 60.0), (60.0, 180.0), (144.0, 60.0), (240.0, 144.0)] {
             let r = 1000.0 / real;
             let jitter = [0.0, 0.4, -0.3, 0.6, -0.5, 0.2];
@@ -471,7 +392,6 @@ mod tests {
                 .map(|k| k as f64 * r + jitter[k % jitter.len()])
                 .collect();
             let (t, p) = paced_told(&acquired, told);
-            // Once it has seen a few dozen frames, every step is one of its refreshes.
             for (k, w) in t.windows(2).enumerate().skip(40) {
                 assert!(
                     (w[1] - w[0] - r).abs() < 0.2,
@@ -492,7 +412,6 @@ mod tests {
 
     #[test]
     fn a_game_drawing_every_other_refresh_still_steps_evenly() {
-        // A 240 Hz screen, frames every second refresh: shown 2 refreshes apart, evenly.
         let r = 2.0 * 1000.0 / 240.0;
         let acquired: Vec<f64> = (0..400)
             .map(|k| k as f64 * r + if k % 2 == 0 { 0.3 } else { -0.3 })
@@ -512,7 +431,6 @@ mod tests {
         for k in 0..60 {
             p.frame_time(at(k as f64 * r), 60.0);
         }
-        // A song in mailbox, then vsync again: straight back on the 180 Hz grid.
         p.reset();
         let t0 = 10_000.0;
         let t: Vec<f64> = (0..10)
@@ -523,13 +441,9 @@ mod tests {
 
     #[test]
     fn a_game_slower_than_the_screen_never_steps_back_or_runs_ahead() {
-        // Below the refresh rate, frames come one or two refreshes apart, unevenly: 40 fps on
-        // 60 Hz, 50 on 60, 100 on 144. The grid is the screen's refresh: times only go forward,
-        // by whole refreshes, and stay with the real clock.
         for (hz, fps) in [(60.0, 40.0), (60.0, 50.0), (144.0, 100.0), (60.0, 45.0)] {
             let r = 1000.0 / hz;
             let jitter = [0.0, 0.6, -0.4, 0.9, -0.7, 0.3, -0.2];
-            // Each frame is shown at the first refresh after it's ready.
             let mut acquired = Vec::new();
             let mut last: f64 = -r;
             for k in 0..900 {
@@ -576,10 +490,8 @@ mod tests {
         let mut c = GameClock::new(0.0, true);
         c.at = start;
         assert_eq!(c.update(at(10), Some(10.0)), 10.0);
-        // One reading a minute ahead (e.g. the previous song's position): not believed.
         assert!((c.update(at(20), Some(60_000.0)) - 20.0).abs() < 1.0);
         assert!((c.update(at(30), Some(30.0)) - 30.0).abs() < 1.0);
-        // Two that agree (a seek, or the audio carried on through a stall): snapped to.
         assert!((c.update(at(40), Some(5_040.0)) - 40.0).abs() < 1.0);
         assert_eq!(c.update(at(50), Some(5_050.0)), 5_050.0);
     }
@@ -590,13 +502,10 @@ mod tests {
         let at = |ms: u64| start + Duration::from_millis(ms);
         let mut c = GameClock::new(1_000.0, true);
         c.at = start;
-        // Holds briefly while waiting for the first audio callback.
         assert_eq!(c.update(at(100), None), 1_000.0);
         assert_eq!(c.update(at(400), None), 1_000.0);
-        // Once the wait timeout expires, advances smoothly instead of stalling forever.
         assert!((c.update(at(550), None) - 1_050.0).abs() < 0.1);
         assert!((c.update(at(650), None) - 1_150.0).abs() < 0.1);
-        // If audio recovers later, the clock still syncs to the first audio position.
         assert_eq!(c.update(at(700), Some(1_220.0)), 1_220.0);
         assert!((c.update(at(750), Some(1_270.0)) - 1_270.0).abs() < 0.1);
     }
@@ -608,8 +517,6 @@ mod tests {
         let mut c = GameClock::new(-1_532.0, true);
         c.at = start;
         assert_eq!(c.update(at(5), None), -1_532.0);
-        // First audio reading arrives 2 ms behind the held start (e.g. small latency jitter):
-        // must not snap backwards, then steers smoothly into sync.
         let mut prev = c.update(at(10), Some(-1_534.0));
         assert!(prev >= -1_532.0, "stepped backwards to {prev}");
         for step in 1..=20 {
@@ -620,12 +527,10 @@ mod tests {
         assert!((prev - (-1_534.0 + 100.0)).abs() < 1.5, "converged: {prev}");
     }
 
-    /// `fps` frames a second for `secs`, from `t`, in gameplay: every answer it gave.
     fn run(r: &mut FrameRate, t: &mut Instant, fps: f64, secs: f64, uncapped: bool) -> Vec<bool> {
         on_screen(r, t, fps, secs, uncapped, true)
     }
 
-    /// The same in gameplay (`in_play = true`) or menus (`in_play = false`).
     fn on_screen(
         r: &mut FrameRate,
         t: &mut Instant,
@@ -663,15 +568,12 @@ mod tests {
             on_screen(&mut r, &mut t, 1900.0, 1.2, true, true),
             [true, false]
         );
-        // Subsequent maps and retries in gameplay don't rebuild the swapchain again.
         assert!(on_screen(&mut r, &mut t, 1900.0, 30.0, true, true).is_empty());
-        // Menus still get their own single try if uncapped.
         assert_eq!(
             on_screen(&mut r, &mut t, 1900.0, 1.2, true, false),
             [true, false]
         );
         assert!(on_screen(&mut r, &mut t, 1900.0, 5.0, true, false).is_empty());
-        // Returning to gameplay still does not retry until the surface/size/scale changes.
         assert!(on_screen(&mut r, &mut t, 1900.0, 5.0, true, true).is_empty());
         r.on_surface_change();
         assert_eq!(
@@ -753,20 +655,15 @@ mod tests {
     fn vsync_keeps_proven_queue_across_menu_and_next_map() {
         let (mut r, mut t) = (FrameRate::default(), Instant::now());
         assert_eq!(on_screen(&mut r, &mut t, 8000.0, 2.0, true, true), [true]);
-        // Returning to song select with menu_vsync (Fifo) keeps the proven queue state.
         assert!(on_screen(&mut r, &mut t, 165.0, 1.0, false, false).is_empty());
-        // Entering the next map starts with the queue already on, with no 500 ms rebuild.
         assert!(on_screen(&mut r, &mut t, 4000.0, 2.0, true, true).is_empty());
     }
 
     #[test]
     fn vsync_during_unproven_trial_drops_queue_and_rearms_try() {
         let (mut r, mut t) = (FrameRate::default(), Instant::now());
-        // 0.6 s into map 1: trial starts, not yet confirmed.
         assert_eq!(on_screen(&mut r, &mut t, 1900.0, 0.6, true, true), [true]);
-        // Quit to menu_vsync before the second 500 ms window finishes: drop unproven queue.
         assert_eq!(on_screen(&mut r, &mut t, 165.0, 0.2, false, false), [false]);
-        // Next map gets a clean trial.
         assert_eq!(on_screen(&mut r, &mut t, 4000.0, 1.2, true, true), [true]);
     }
 

@@ -1,10 +1,3 @@
-//! The interface's language: English, Japanese, Russian, Simplified Chinese or Greek (Settings >
-//! System > Language).
-//! Text is translated where it's written: `tr!("Play", "プレイ", "Играть")` picks one for the
-//! current language, and with format arguments after a `;` (`tr!("{} maps", "{}譜面",
-//! "{} карт"; n)`, or `tr!("{n} maps", "{n}譜面", "{n} карт";)` for captured variables) it formats
-//! it like `format!`. Plain `"..."` text stays English.
-
 use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -19,7 +12,6 @@ pub enum Lang {
 impl Lang {
     pub const ALL: [Lang; 5] = [Lang::En, Lang::Ja, Lang::Ru, Lang::ZhCn, Lang::El];
 
-    /// Its own name for itself, so anyone can find theirs.
     pub fn name(self) -> &'static str {
         match self {
             Lang::En => "English",
@@ -30,7 +22,6 @@ impl Lang {
         }
     }
 
-    /// Its name in the config file.
     pub fn code(self) -> &'static str {
         match self {
             Lang::En => "en",
@@ -47,7 +38,6 @@ impl Lang {
             .find(|l| l.code().eq_ignore_ascii_case(s.trim()))
     }
 
-    /// The language `dir` steps away (wrapping).
     pub fn step(self, dir: i32) -> Lang {
         let i = Lang::ALL.iter().position(|&l| l == self).unwrap_or(0) as i32;
         Lang::ALL[(i + dir).rem_euclid(Lang::ALL.len() as i32) as usize]
@@ -63,7 +53,6 @@ thread_local! {
 }
 
 thread_local! {
-    /// The language `with` is running in.
     static BORROWED: std::cell::Cell<Option<Lang>> = const { std::cell::Cell::new(None) };
 }
 
@@ -112,7 +101,6 @@ pub fn ru_plural<N: TryInto<u64>>(n: N, [one, few, many]: [&'static str; 3]) -> 
     }
 }
 
-/// Has a `{` or `}`: text for `format!`, which the plain `tr!` would show as it is.
 pub const fn has_brace(s: &str) -> bool {
     let b = s.as_bytes();
     let mut i = 0;
@@ -127,7 +115,6 @@ pub const fn has_brace(s: &str) -> bool {
 
 pub type Entry = (&'static str, &'static str, &'static str);
 
-// The client enables the catalog. The server uses the inline strings.
 mod tables {
     #[cfg(feature = "client-catalog")]
     include!(concat!(env!("OUT_DIR"), "/lang_tables.rs"));
@@ -141,7 +128,6 @@ mod tables {
     pub static EL: &[super::Entry] = &[];
 }
 
-/// Every translation `lang` has.
 pub fn entries(lang: Lang) -> &'static [Entry] {
     match lang {
         Lang::En => &[],
@@ -161,12 +147,10 @@ pub fn translation(ctx: &str, en: &str) -> Option<&'static str> {
         .map(|i| table[i].2)
 }
 
-/// `en` in the current language: what `tr!` without arguments gives.
 pub fn text(ctx: &str, en: &'static str) -> &'static str {
     translation(ctx, en).unwrap_or(en)
 }
 
-/// How many forms a word takes for a count in `lang`, in the order `plural` picks them.
 #[cfg(test)]
 pub fn plural_forms(lang: Lang) -> usize {
     match lang {
@@ -195,13 +179,9 @@ pub fn plural(lang: Lang, n: f64) -> usize {
     }
 }
 
-/// One `{...}` in a text: what it shows and how.
 struct Hole<'a> {
-    /// A position (`{}` counts on, `{0}` says which) or a name.
     arg: Arg<'a>,
-    /// What follows a `:` (`+.0`), empty if nothing does.
     spec: &'a str,
-    /// The word forms after `|`s, to pick from by the argument's count.
     forms: Option<&'a str>,
 }
 
@@ -211,8 +191,6 @@ enum Arg<'a> {
     Name(&'a str),
 }
 
-/// Each piece of `text`: plain text (with `{{` / `}}` made single), or a hole. `None` if a brace
-/// isn't closed.
 fn pieces(text: &str) -> Option<Vec<Result<std::borrow::Cow<'_, str>, Hole<'_>>>> {
     let mut out = Vec::new();
     let mut next = 0;
@@ -251,7 +229,6 @@ fn pieces(text: &str) -> Option<Vec<Result<std::borrow::Cow<'_, str>, Hole<'_>>>
     Some(out)
 }
 
-/// `v` written the way `spec` says, for the specs the texts use (anything else writes it plainly).
 fn write_spec(out: &mut String, v: &dyn std::fmt::Display, spec: &str) {
     use std::fmt::Write;
     let _ = match spec {
@@ -268,7 +245,6 @@ fn write_spec(out: &mut String, v: &dyn std::fmt::Display, spec: &str) {
     };
 }
 
-/// The specs `write_spec` knows.
 pub const SPECS: [&str; 10] = ["", ".0", ".1", ".2", ".3", "+.0", "+.1", "+.2", "02", "03"];
 
 /// A translation `t` of the English `en` filled in with the arguments `tr!` was given: a hole
@@ -329,7 +305,6 @@ pub fn fill(
     out
 }
 
-/// Whether `a[from..to]` is `b`, in a `const`.
 const fn same(a: &[u8], from: usize, to: usize, b: &str) -> bool {
     let b = b.as_bytes();
     if to - from != b.len() {
@@ -487,7 +462,6 @@ macro_rules! tr {
     }};
 }
 
-/// The server answered something that makes no sense where it was asked.
 pub fn odd_reply() -> String {
     tr!(
         "odd reply from the server",
@@ -523,8 +497,6 @@ mod tests {
     fn picks_the_current_language() {
         set(Lang::Ja);
         assert_eq!(tr!("Play", "プレイ", "Играть"), "プレイ");
-        // A word only one language needs is captured, not passed (format! wants every argument
-        // used).
         let n = 3;
         let maps = ru_plural(n, ["карта", "карты", "карт"]);
         set(Lang::Ru);
@@ -566,8 +538,6 @@ mod tests {
             ]
         );
     }
-    /// Every translation reads: its braces close, it only asks for arguments its English has
-    /// (or its counts), with specs `write_spec` knows, and its word forms fit its language.
     #[test]
     fn translations_fit_their_english() {
         for lang in Lang::ALL {

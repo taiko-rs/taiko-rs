@@ -1,5 +1,3 @@
-//! The Half Time mod (HT).
-
 use super::{
     Mod::{Daycore, DoubleTime, HalfTime, Nightcore, WindDown, WindUp},
     ModDef,

@@ -1,14 +1,3 @@
-//! The node graph: events fire triggers, logic shapes them, values change over time, and actions
-//! turn them into motion of the playfield or of groups of notes. It is data in the file (`graph`
-//! in the `[Gimmick]` JSON) and evaluated by `runtime`, deterministically.
-//!
-//! Two kinds of wire: a *trigger* wire carries moments in time (a beat, a hit, a kiai start), a
-//! *number* wire carries a value that can be read at any time. An action never changes when a note
-//! is hit or how it is judged: like the keyframes, it only moves what is drawn.
-//!
-//! Hard caps keep a file from hanging the player: nodes, triggers per node, evaluation steps per
-//! frame. Wires that would make a loop are dropped when a file is read.
-
 use serde::{Deserialize, Serialize};
 
 use super::gimmick::{FieldProp, NoteProp};
@@ -16,15 +5,12 @@ use super::track::{Ease, Track};
 
 pub const MAX_NODES: usize = 2000;
 pub const MAX_TRIGGERS_PER_NODE: usize = 20_000;
-/// Evaluation steps (nodes visited) a frame may spend.
 pub const MAX_STEPS: usize = 10_000;
 pub const MAX_PARAMS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Port {
-    /// Moments in time.
     Trigger,
-    /// A value over time.
     Number,
 }
 
@@ -58,8 +44,6 @@ impl Category {
     }
 }
 
-/// A number a node takes: what it is called, where it starts, what it may be and how far a click
-/// on - or + moves it.
 #[derive(Clone, Copy, Debug)]
 pub struct Param {
     pub name: &'static str,
@@ -79,7 +63,6 @@ const fn p(name: &'static str, default: f64, min: f64, max: f64, step: f64) -> P
     }
 }
 
-/// What an action drives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Target {
@@ -155,12 +138,12 @@ macro_rules! kinds {
                 match self { $(Kind::$v => Category::$cat),* }
             }
 
-            /// The input ports, in order.
+            /// Input ports in order.
             pub fn inputs(self) -> &'static [(&'static str, Port)] {
                 match self { $(Kind::$v => &[$(($inname, Port::$in)),*]),* }
             }
 
-            /// What the node gives out (an action gives nothing).
+            /// Output port, or `None` for action nodes.
             pub fn output(self) -> Option<Port> {
                 match self { $(Kind::$v => $out),* }
             }
@@ -173,7 +156,6 @@ macro_rules! kinds {
 }
 
 kinds! {
-    // Events: moments in time.
     OnStart => "Start", Event, [], Some(Port::Trigger), [];
     OnTime => "At time", Event, [], Some(Port::Trigger), [p("ms", 1000.0, 0.0, 3_600_000.0, 500.0)];
     OnBeat => "Every beat", Event, [], Some(Port::Trigger), [p("every", 1.0, 1.0, 64.0, 1.0), p("offset", 0.0, 0.0, 63.0, 1.0)];
@@ -184,13 +166,11 @@ kinds! {
     OnMiss => "Miss", Event, [], Some(Port::Trigger), [p("group", 0.0, 0.0, 256.0, 1.0), p("type", 0.0, 0.0, 4.0, 1.0)];
     OnCombo => "Combo reaches", Event, [], Some(Port::Trigger), [p("every", 50.0, 1.0, 1000.0, 10.0)];
     OnMark => "At mark", Event, [], Some(Port::Trigger), [p("mark", 0.0, 0.0, 256.0, 1.0)];
-    // Triggers: reshape moments.
     Delay => "Delay", Logic, [Trigger "in"], Some(Port::Trigger), [p("ms", 250.0, 0.0, 60_000.0, 50.0)];
     Counter => "Every Nth", Logic, [Trigger "in"], Some(Port::Trigger), [p("n", 2.0, 1.0, 1000.0, 1.0)];
     Once => "Only first", Logic, [Trigger "in"], Some(Port::Trigger), [];
     Gate => "Gate", Logic, [Trigger "in", Number "open"], Some(Port::Trigger), [];
     Merge => "Either", Logic, [Trigger "a", Trigger "b"], Some(Port::Trigger), [];
-    // Values: a number over time.
     Const => "Number", Value, [], Some(Port::Number), [p("value", 1.0, -1000.0, 1000.0, 0.5)];
     Time => "Seconds", Value, [], Some(Port::Number), [];
     BeatPhase => "Beat phase", Value, [], Some(Port::Number), [];
@@ -207,7 +187,6 @@ kinds! {
     Progress => "Progress", Value, [Trigger "in"], Some(Port::Number), [];
     Between => "Between marks", Value, [], Some(Port::Number), [p("from", 1.0, 0.0, 256.0, 1.0), p("to", 2.0, 0.0, 256.0, 1.0)];
     Span => "Span progress", Value, [], Some(Port::Number), [p("from", 1.0, 0.0, 256.0, 1.0), p("to", 2.0, 0.0, 256.0, 1.0)];
-    // Math.
     Add => "Add", Math, [Number "a", Number "b"], Some(Port::Number), [];
     Sub => "Subtract", Math, [Number "a", Number "b"], Some(Port::Number), [];
     Mul => "Multiply", Math, [Number "a", Number "b"], Some(Port::Number), [];
@@ -221,7 +200,6 @@ kinds! {
     Steps => "Steps", Math, [Number "a"], Some(Port::Number), [p("steps", 4.0, 1.0, 256.0, 1.0)];
     Clamp => "Clamp", Math, [Number "a"], Some(Port::Number), [p("min", 0.0, -1000.0, 1000.0, 0.5), p("max", 1.0, -1000.0, 1000.0, 0.5)];
     Map => "Scale", Math, [Number "a"], Some(Port::Number), [p("times", 1.0, -1000.0, 1000.0, 0.5), p("plus", 0.0, -1000.0, 1000.0, 0.5)];
-    // Actions: motion, added to the property's own keyframes.
     Drive => "Drive", Action, [Number "value"], None, [p("gain", 1.0, -1000.0, 1000.0, 0.5)];
     Pulse => "Pulse", Action, [Trigger "on", Number "scale"], None, [p("amount", 0.1, -1000.0, 1000.0, 0.05), p("ms", 300.0, 1.0, 60_000.0, 50.0)];
     Tween => "Tween", Action, [Trigger "flip", Number "scale"], None, [p("to", 1.0, -1000.0, 1000.0, 0.5), p("ms", 300.0, 1.0, 60_000.0, 50.0)];
@@ -230,7 +208,6 @@ kinds! {
 }
 
 impl Kind {
-    /// What the node does, in a sentence or two, for the editor's palette.
     pub fn about(self) -> &'static str {
         match self {
             Kind::OnStart => "Fires once, when the map starts.",
@@ -319,12 +296,10 @@ impl Kind {
         }
     }
 
-    /// Whether the node drives a property.
     pub fn is_action(self) -> bool {
         self.category() == Category::Action
     }
 
-    /// An action that moves something named by its target (Shake moves the playfield on its own).
     pub fn needs_target(self) -> bool {
         self.is_action() && self != Kind::Shake
     }
@@ -333,7 +308,6 @@ impl Kind {
         matches!(self, Kind::Envelope | Kind::Pulse | Kind::Tween)
     }
 
-    /// Fed by what the player does, so its moments are not known until they happen.
     pub fn is_play_event(self) -> bool {
         matches!(self, Kind::OnHit | Kind::OnMiss | Kind::OnCombo)
     }
@@ -343,7 +317,7 @@ impl Kind {
     }
 }
 
-/// A preset for `Kind::Clip`: keys relative to the moment it is triggered.
+/// Returns preset `(name, track)` with key times in ms relative to trigger.
 pub fn clip_preset(n: usize) -> (&'static str, Track) {
     use super::track::Key;
     let k = |t: f64, v: f64, ease: Ease| Key { t, v, ease };
@@ -382,7 +356,6 @@ pub fn clip_preset(n: usize) -> (&'static str, Track) {
 pub struct Node {
     pub id: u32,
     pub kind: Kind,
-    /// Where it sits on the editor's canvas.
     #[serde(default)]
     pub x: f32,
     #[serde(default)]
@@ -393,7 +366,6 @@ pub struct Node {
     pub ease: Ease,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<Target>,
-    /// For each input port, the node feeding it.
     #[serde(default)]
     pub inputs: Vec<Option<u32>>,
     #[serde(default, skip_serializing_if = "Track::is_empty")]
@@ -424,7 +396,7 @@ impl Node {
         n
     }
 
-    /// Parameter `i`, its default when the file left it out.
+    /// Parameter `i`, falling back to the kind default or `0.0`.
     pub fn param(&self, i: usize) -> f64 {
         self.p
             .get(i)
@@ -438,7 +410,7 @@ impl Node {
 pub struct Graph {
     #[serde(default)]
     pub nodes: Vec<Node>,
-    /// Randomness comes from here, so a replay looks the same.
+    /// RNG seed for deterministic playback across replays.
     #[serde(default)]
     pub seed: u64,
 }
@@ -449,8 +421,7 @@ impl Graph {
         self.nodes.is_empty()
     }
 
-    /// Why node `id` can't do anything yet, in words for the editor; None when it is fine.
-    /// A target that is missing, a first input nothing feeds, an output nothing uses.
+    /// Diagnostic for an incomplete node, or `None` when properly wired.
     pub fn problem(&self, id: u32) -> Option<String> {
         let n = self.node(id)?;
         if n.kind.needs_target() && n.target.is_none() {
@@ -480,7 +451,6 @@ impl Graph {
         None
     }
 
-    /// How many nodes can't do anything yet.
     pub fn problem_count(&self) -> usize {
         self.nodes
             .iter()
@@ -488,7 +458,6 @@ impl Graph {
             .count()
     }
 
-    /// The first steps of a first effect, each with whether the graph has got that far.
     pub fn first_steps(&self) -> [(bool, &'static str); 4] {
         let has = |f: &dyn Fn(&Node) -> bool| self.nodes.iter().any(f);
         let event = has(&|n| n.kind.category() == Category::Event);
@@ -523,7 +492,7 @@ impl Graph {
         self.nodes.iter_mut().find(|n| n.id == id)
     }
 
-    /// Adds a node with its defaults. Returns its id.
+    /// Adds a node with defaults and returns its id, or `None` at `MAX_NODES`.
     pub fn add(&mut self, kind: Kind, x: f32, y: f32) -> Option<u32> {
         if self.nodes.len() >= MAX_NODES {
             return None;
@@ -533,7 +502,6 @@ impl Graph {
         Some(id)
     }
 
-    /// Removes a node and every wire from it.
     pub fn remove(&mut self, id: u32) {
         self.nodes.retain(|n| n.id != id);
         for n in &mut self.nodes {
@@ -545,9 +513,7 @@ impl Graph {
         }
     }
 
-    /// Whether wiring `from` into `to` would make a loop.
     pub fn would_loop(&self, from: u32, to: u32) -> bool {
-        // A loop if `from` already (through its inputs) depends on `to`.
         let mut stack = vec![from];
         let mut seen = std::collections::HashSet::new();
         while let Some(id) = stack.pop() {
@@ -564,7 +530,6 @@ impl Graph {
         false
     }
 
-    /// Wires `from`'s output into input `port` of `to`, if the types fit and it makes no loop.
     pub fn connect(&mut self, from: u32, to: u32, port: usize) -> Result<(), String> {
         let out = self
             .node(from)
@@ -591,8 +556,6 @@ impl Graph {
         Ok(())
     }
 
-    /// Makes what a file said safe to run: caps, unique ids, parameters and wires that fit their
-    /// kinds, no loops.
     pub fn sanitize(&mut self, groups: usize) {
         self.nodes.truncate(MAX_NODES);
         let mut seen = std::collections::HashSet::new();
@@ -639,7 +602,6 @@ impl Graph {
                 n.clip = Track::default();
             }
         }
-        // Wires: the source must exist, give the right kind of thing, and not be the node itself.
         let outputs: std::collections::HashMap<u32, Option<Port>> =
             self.nodes.iter().map(|n| (n.id, n.kind.output())).collect();
         for n in &mut self.nodes {
@@ -652,7 +614,6 @@ impl Graph {
                 }
             }
         }
-        // Loops: walk from each node along its inputs; a wire back into the walk is dropped.
         let order: Vec<u32> = self.nodes.iter().map(|n| n.id).collect();
         let mut state: std::collections::HashMap<u32, u8> = std::collections::HashMap::new();
         for start in order {
@@ -661,8 +622,7 @@ impl Graph {
     }
 
     fn break_loops(&mut self, id: u32, state: &mut std::collections::HashMap<u32, u8>) {
-        // Iterative depth-first search (a long chain mustn't overflow the stack): state 1 is on
-        // the path, 2 is done.
+        // Iterative DFS avoids stack overflow on long chains (state: 1 = active, 2 = done).
         let mut path: Vec<(u32, usize)> = vec![(id, 0)];
         if state.get(&id).copied().unwrap_or(0) != 0 {
             return;
@@ -703,7 +663,6 @@ mod tests {
         let mut g = Graph::default();
         let beat = g.add(Kind::OnBeat, 0.0, 0.0).unwrap();
         let pulse = g.add(Kind::Pulse, 100.0, 0.0).unwrap();
-        // The event goes nowhere; the action has no event and no target.
         assert!(g.problem(beat).unwrap().contains("Nothing uses"));
         assert!(g.problem(pulse).unwrap().contains("No target"));
         g.node_mut(pulse).unwrap().target = Some(Target::Field(FieldProp::Zoom));
@@ -711,11 +670,9 @@ mod tests {
         g.connect(beat, pulse, 0).unwrap();
         assert_eq!((g.problem(beat), g.problem(pulse)), (None, None));
         assert_eq!(g.problem_count(), 0);
-        // A drive wants a number.
         let drive = g.add(Kind::Drive, 0.0, 80.0).unwrap();
         g.node_mut(drive).unwrap().target = Some(Target::Field(FieldProp::Zoom));
         assert!(g.problem(drive).unwrap().contains("Nothing feeds it"));
-        // Either input of "Either" will do.
         let merge = g.add(Kind::Merge, 0.0, 160.0).unwrap();
         assert!(g.problem(merge).unwrap().contains("Nothing comes in"));
         assert_eq!(g.problem(999), None);
@@ -795,7 +752,6 @@ mod tests {
         let a = g.add(Kind::Delay, 0.0, 0.0).unwrap();
         let b = g.add(Kind::Delay, 0.0, 0.0).unwrap();
         let c = g.add(Kind::Wave, 0.0, 0.0).unwrap();
-        // A loop and a number wired where a trigger goes, written by hand.
         g.node_mut(a).unwrap().inputs = vec![Some(b)];
         g.node_mut(b).unwrap().inputs = vec![Some(a)];
         let d = g.add(Kind::Once, 0.0, 0.0).unwrap();
@@ -832,7 +788,6 @@ mod tests {
             g.connect(prev, n, 0).unwrap();
             prev = n;
         }
-        // And back to the start: a loop 1500 long.
         let first = g.nodes[0].id;
         g.node_mut(first).unwrap().kind = Kind::Once;
         g.node_mut(first).unwrap().inputs = vec![Some(prev)];

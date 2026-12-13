@@ -1,9 +1,3 @@
-//! The online server: accounts (used by multiplayer for now) and lobbies hosted on the server,
-//! so nobody needs an open port. This is the protocol shared by the game and the server, plus
-//! the game's side of it. A connection sends one request line and reads one reply line; after
-//! `Reply::Joined` the same connection speaks the room protocol (`net.rs`). Direct play
-//! (`net::host` / `net::Client::connect`) stays as the fallback when the server is down.
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
@@ -36,7 +30,6 @@ pub fn install_id() -> Option<String> {
     INSTALL_ID.get().cloned()
 }
 
-/// Longest request or reply line (a lobby list of a few hundred rooms fits easily).
 const MAX_LINE: u64 = 1 << 20;
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -314,9 +307,6 @@ pub enum Request {
     },
 }
 
-/// A crash, as the game sends it in: the build and system, and the report (the panic or the
-/// exception, where it happened, and the end of the log), with the player's own folder names
-/// taken out (`scrub_paths`).
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct CrashReport {
     pub build: String,
@@ -388,7 +378,6 @@ pub fn scrub_user_name(text: &str, user: &str) -> String {
     out
 }
 
-/// How many bytes of `text` spell `prefix` at its start, letters compared in any case.
 fn starts_with_caseless(text: &str, prefix: &str) -> Option<usize> {
     let mut chars = text.char_indices();
     for p in prefix.chars() {
@@ -627,11 +616,9 @@ pub fn past_the_cap(mods: &[String]) -> bool {
 /// The mods that change the notes: older games' pp of plays with them are wrong.
 pub const NOTE_MODS: [&str; 3] = ["HA", "SW", "RD"];
 
-/// A score on a leaderboard or a profile.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct OnlineScore {
     pub player: String,
-    /// "Artist - Title [Version]".
     pub map: String,
     pub map_hash: u64,
     pub score: u64,
@@ -658,13 +645,10 @@ pub struct OnlineScore {
     /// replays).
     #[serde(default)]
     pub id: u64,
-    /// The scroll speed setting it was played at (None: sent before that was).
     #[serde(default)]
     pub scroll_speed: Option<f64>,
-    /// `ScoreSubmit::pp_version`.
     #[serde(default)]
     pub pp_version: u32,
-    /// `ScoreSubmit::rolls`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rolls: u32,
 }
@@ -688,7 +672,6 @@ impl OnlineScore {
     }
 }
 
-/// A play's letter, as the results screen gives it.
 pub fn grade(great: u32, ok: u32, miss: u32, accuracy: f64) -> &'static str {
     let acc = accuracy * 100.0;
     match () {
@@ -701,24 +684,19 @@ pub fn grade(great: u32, ok: u32, miss: u32, accuracy: f64) -> &'static str {
     }
 }
 
-/// A player as the server sees them.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Profile {
     pub name: String,
     /// Unix seconds.
     pub joined: u64,
-    /// Plays (sent to the leaderboards, and the others: failed, quit...), and their pp total
-    /// (best per map, weighted like osu!).
     pub plays: u32,
     pub pp: f64,
     /// Place among everyone by pp (1-based; None without pp yet).
     pub rank: Option<u32>,
-    /// Their best plays by pp, and the latest ones.
     pub top: Vec<OnlineScore>,
     pub recent: Vec<OnlineScore>,
     #[serde(default)]
     pub stats: Stats,
-    /// Maps where theirs is the best score.
     #[serde(default)]
     pub firsts: Vec<OnlineScore>,
     #[serde(default)]
@@ -728,13 +706,11 @@ pub struct Profile {
     pub play_ms: u64,
     #[serde(default)]
     pub medals: MedalSummary,
-    /// How they stand with Relax, which counts apart: none of the above but `recent` and `plays`
-    /// has their Relax plays in it.
+    /// Counted apart from everything above except `recent` and `plays`.
     #[serde(default)]
     pub relax: RelaxStanding,
 }
 
-/// A player's Relax plays: a total, a place and best plays of their own.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct RelaxStanding {
     pub plays: u32,
@@ -744,17 +720,13 @@ pub struct RelaxStanding {
     pub top: Vec<OnlineScore>,
 }
 
-/// A player's totals, like osu!'s profile.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Stats {
-    /// Their best score on each map, added up; and every score.
     pub ranked_score: u64,
     pub total_score: u64,
-    /// Accuracy of their best plays, weighted like pp.
     pub accuracy: f64,
     pub total_hits: u64,
     pub max_combo: u32,
-    /// Best plays per map graded SS, S and A.
     pub ss: u32,
     pub s: u32,
     pub a: u32,
@@ -867,7 +839,6 @@ pub struct Friend {
     pub activity: Option<Activity>,
 }
 
-/// `Friend` as sent: an editing friend is `Menus` plus `editing` (see [`downgrade`]).
 #[derive(Serialize, Deserialize)]
 struct FriendWire {
     name: String,
@@ -969,7 +940,6 @@ pub struct ChatMedal {
 }
 
 impl ChatLine {
-    /// What the line says, in the game's language.
     pub fn shown(&self) -> String {
         let Some(m) = &self.medal else {
             return self.text.clone();
@@ -1078,7 +1048,6 @@ pub fn medal_badge(
         for (x, px) in row.iter_mut().enumerate() {
             let (dx, dy) = (x as f32 - mid, y as f32 - mid);
             let d = dx.hypot(dy);
-            // Each tier up adds points around the ring.
             let turn = (dy.atan2(dx) + std::f32::consts::FRAC_PI_4) / std::f32::consts::TAU;
             let spike =
                 points > 0.0 && d <= 13.9 && ((turn * points).rem_euclid(1.0) - 0.5).abs() < 0.11;
@@ -1112,7 +1081,6 @@ pub fn medal_badge(
     out
 }
 
-/// Someone connected to the server right now.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(from = "OnlinePlayerWire", into = "OnlinePlayerWire")]
 pub struct OnlinePlayer {
@@ -1120,7 +1088,6 @@ pub struct OnlinePlayer {
     pub activity: Activity,
 }
 
-/// `OnlinePlayer` as sent (see [`downgrade`]).
 #[derive(Serialize, Deserialize)]
 struct OnlinePlayerWire {
     name: String,
@@ -1266,21 +1233,18 @@ pub enum AdminOp {
     },
 }
 
-/// Someone online, as an admin sees them.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(from = "AdminPlayerWire", into = "AdminPlayerWire")]
 pub struct AdminPlayer {
     pub name: String,
-    /// What they're really doing (an admin watching someone shows as in the menus to others).
+    /// Real activity (`watching` hides as `Menus` to non-admins).
     pub activity: Option<Activity>,
     pub connections: u32,
-    /// Whose solo play they're watching.
     pub watching: Option<String>,
-    /// Unix seconds their global chat mute lasts until.
+    /// Unix seconds.
     pub muted_until: Option<u64>,
 }
 
-/// `AdminPlayer` as sent (see [`downgrade`]).
 #[derive(Serialize, Deserialize)]
 struct AdminPlayerWire {
     name: String,
@@ -1321,7 +1285,6 @@ impl From<AdminPlayerWire> for AdminPlayer {
     }
 }
 
-/// The server right now, for admins (`AdminOp::Overview`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct AdminOverview {
     pub uptime_secs: u64,
@@ -1329,11 +1292,9 @@ pub struct AdminOverview {
     pub sessions: u32,
     pub players: Vec<AdminPlayer>,
     pub rooms: Vec<RoomInfo>,
-    /// The latest admin actions, newest last ("12:30 auneu banned troll").
     pub log: Vec<String>,
 }
 
-/// One account, for admins (`AdminOp::Lookup`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct AdminLookup {
     pub name: String,
@@ -1344,13 +1305,10 @@ pub struct AdminLookup {
     pub has_email: bool,
     pub muted_until: Option<u64>,
     pub online: bool,
-    /// Plays on the boards.
     pub plays: u32,
-    /// Other accounts seen at one of the same addresses (the addresses themselves aren't sent).
     pub alts: Vec<String>,
 }
 
-/// Server -> game on the social connection.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum Down {
     /// Friends (with what they're doing), requests to us, and ours still waiting.
@@ -1644,7 +1602,6 @@ pub struct RoomInfo {
     pub locked: bool,
     #[serde(default = "sixteen")]
     pub slots: u32,
-    /// Its map is played as Defense (co-op).
     #[serde(default)]
     pub defense: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1726,8 +1683,6 @@ pub fn write_line<T: Serialize>(w: &mut impl Write, msg: &T) -> Result<(), Strin
     w.write_all(line.as_bytes()).map_err(|e| network_error(&e))
 }
 
-/// Why the server couldn't be reached, as one line: every such reason starts the same
-/// (`is_unreachable`).
 fn unreachable(why: &str) -> String {
     format!("{}{why}", unreachable_lead())
 }
@@ -1780,7 +1735,6 @@ pub fn network_error(e: &std::io::Error) -> String {
             "нет подключения к интернету"
         )
         .to_string(),
-        // A TLS handshake that went wrong (something between rewrote it, or an old game).
         K::InvalidData => tr!(
             "the secure connection failed. Check your internet, or update taiko.rs",
             "安全な接続に失敗しました。インターネット接続を確認するか、taiko.rsを更新してください",
@@ -1801,7 +1755,6 @@ pub fn network_error(e: &std::io::Error) -> String {
     })
 }
 
-/// `server` split into its host and port, when it has one.
 fn host_and_port(server: &str) -> (&str, Option<u16>) {
     match server.rsplit_once(':') {
         Some((host, port)) => match port.parse::<u16>() {
@@ -2115,7 +2068,6 @@ mod tests {
 
     #[test]
     fn our_server_is_reached_encrypted_wherever_it_runs() {
-        // Our host name: always the encrypted port, whatever port an older config has.
         assert_eq!(
             dial("jashincraft.space:7800"),
             (true, "jashincraft.space:7801".into())
@@ -2125,7 +2077,6 @@ mod tests {
             dial(" JashinCraft.space "),
             (true, "JashinCraft.space:7801".into())
         );
-        // A `tls://` address keeps its own port, and is encrypted whatever the host.
         assert_eq!(
             dial("tls://130.78.31.127:17801"),
             (true, "130.78.31.127:17801".into())
@@ -2134,7 +2085,6 @@ mod tests {
             dial("tls://game.example"),
             (true, "game.example:7801".into())
         );
-        // Anything else stays plain, on its own port or the default one.
         assert_eq!(dial("192.168.1.5"), (false, "192.168.1.5:7800".into()));
         assert_eq!(dial("example.org:9000"), (false, "example.org:9000".into()));
 
@@ -2187,7 +2137,6 @@ mod tests {
 
     #[test]
     fn a_moved_server_is_told_in_the_account_reply_and_older_ones_say_nothing() {
-        // A server from before it: no address, and none is sent back.
         let old = r#"{"Account":{"name":"Lynerrr","token":"t","nominator":false}}"#;
         let Reply::Account { server, .. } = serde_json::from_str(old).unwrap() else {
             panic!("an account reply");
@@ -2277,14 +2226,12 @@ mod relax_wire_tests {
 
     #[test]
     fn a_game_without_relax_boards_and_a_server_with_them_understand_each_other() {
-        // The usual board is asked for as it always was, so a server from before still answers.
         let usual = serde_json::to_string(&Request::MapScores {
             map: 7,
             relax: false,
         })
         .unwrap();
         assert!(!usual.contains("relax"), "{usual}");
-        // And an old game's request, with no such field, is for the usual board.
         match serde_json::from_str(&usual).unwrap() {
             Request::MapScores { map: 7, relax } => assert!(!relax),
             other => panic!("{other:?}"),
@@ -2335,7 +2282,6 @@ mod editing_activity_tests {
         Activity::Editing { map: map.into() }
     }
 
-    /// The previous release's `Activity` (no `Editing`) and the rows holding it.
     #[derive(Deserialize, Debug, PartialEq)]
     enum OldActivity {
         Menus,
@@ -2349,7 +2295,6 @@ mod editing_activity_tests {
     struct OldPlayer {
         activity: OldActivity,
     }
-    /// The previous release's server `Up`.
     #[derive(Deserialize, Debug)]
     #[allow(dead_code)]
     enum OldUp {
@@ -2427,8 +2372,6 @@ mod editing_activity_tests {
 
     #[test]
     fn an_old_server_cannot_parse_an_editing_status() {
-        // It skips a line that fails to parse (the server's read loop), so the
-        // status it had stays: harmless.
         let s = serde_json::to_string(&Up::Status(editing("m"))).unwrap();
         assert!(serde_json::from_str::<OldUp>(&s).is_err());
         let s = serde_json::to_string(&Up::Status(Activity::Menus)).unwrap();

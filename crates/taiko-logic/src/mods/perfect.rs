@@ -1,5 +1,3 @@
-//! The Perfect mod (PF).
-
 use super::{
     Mod::{ActiveHealth, Autoplay, NoFail, Relax, SuddenDeath},
     ModDef,

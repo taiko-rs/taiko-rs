@@ -1,12 +1,8 @@
-//! The library's logic apart from its files: the search box's query language (`search`) and
-//! the numbers a map is sorted by (`Info`, worked out from the map's bytes).
-
 pub mod search;
 
 use rosu_pp::taiko::Taiko;
 use rosu_pp::{Beatmap, Difficulty};
 
-/// Per-map numbers for sorting the whole library.
 #[derive(Clone, Copy, Debug)]
 pub struct Info {
     pub stars: f32,
@@ -67,7 +63,7 @@ impl Info {
                     kind: HitObjectKind::Circle,
                 })
                 .collect(),
-            // osu!'s hitsounds: whistle or clap make a kat, finish a big note.
+            // osu! hitsound bits: whistle=2 (kat), finish=4 (big).
             hit_sounds: hits
                 .iter()
                 .map(|n| {

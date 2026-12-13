@@ -1,5 +1,3 @@
-//! The Flashlight mod (FL).
-
 use super::{
     Mod::{Multiverse, Radar, Spotlight},
     ModDef,

@@ -1,7 +1,3 @@
-//! What the play shows: read-only access for whoever draws it (the client's playfield and HUD),
-//! to the play and to the parts it hands out (notes' states, Defense's towers, the crumbs).
-//! Small and called every frame across the crate line, so each is `#[inline]`.
-
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Instant;
@@ -16,7 +12,6 @@ use crate::tact;
 use crate::tko::runtime::Runtime;
 
 impl Game {
-    /// The map as it plays: the mods' changes to its notes and speeds made.
     #[inline]
     pub fn map(&self) -> &Beatmap {
         &self.map
@@ -27,13 +22,13 @@ impl Game {
         &self.stats
     }
 
-    /// Map time (ms), the offset applied.
+    /// Map time in ms with offset applied.
     #[inline]
     pub fn time(&self) -> f64 {
         self.time
     }
 
-    /// The track's own time (ms), before the offset.
+    /// Track time in ms before offset.
     #[inline]
     pub fn raw_time(&self) -> f64 {
         self.raw_time
@@ -59,7 +54,6 @@ impl Game {
         self.offset
     }
 
-    /// Each note's judgement and hits so far.
     #[inline]
     pub fn state(&self) -> &[NoteState] {
         &self.state
@@ -70,7 +64,6 @@ impl Game {
         self.tko.as_ref()
     }
 
-    /// A `.tko` map's runtime, which keeps what it worked out for the frame being drawn.
     #[inline]
     pub fn tko_mut(&mut self) -> Option<&mut Runtime> {
         self.tko.as_mut()
@@ -196,19 +189,18 @@ impl Game {
         self.mute_hits
     }
 
-    /// When and where the play failed, if it did.
+    /// `(map_ms, instant)` when play failed, or `None`.
     #[inline]
     pub fn failed_at(&self) -> Option<(f64, Instant)> {
         self.failed
     }
 
-    /// The replay being played back and how far in (None: the player is playing).
+    /// `(inputs, next_index)` replay state, or `None` during live play.
     #[inline]
     pub fn replay(&self) -> &Option<(Vec<(f64, u8)>, usize)> {
         &self.replay
     }
 
-    /// Who played the replay being watched.
     #[inline]
     pub fn replay_of(&self) -> &Option<String> {
         &self.replay_of
@@ -219,7 +211,7 @@ impl Game {
         &self.replay_timeline
     }
 
-    /// The presses kept so far (map time, key).
+    /// Recorded `(map_ms, key)` presses.
     #[inline]
     pub fn inputs(&self) -> &[(f64, u8)] {
         &self.inputs
@@ -250,13 +242,12 @@ impl Game {
         &self.sfx_log
     }
 
-    /// How long the map has been played (ms), pauses left out.
+    /// Active play time in ms excluding pauses.
     #[inline]
     pub fn played_ms(&self) -> f64 {
         self.played_ms
     }
 
-    /// A replay held still (watching).
     #[inline]
     pub fn held(&self) -> bool {
         self.held
@@ -267,7 +258,7 @@ impl Game {
         self.last_audio_ms
     }
 
-    /// How long a failed play lingers before it ends (ms).
+    /// Duration in ms a failed play lingers before ending.
     #[inline]
     pub fn fail_linger(&self) -> f64 {
         self.fail_linger
@@ -285,7 +276,7 @@ impl NoteState {
         self.judged
     }
 
-    /// Map time of the judgement.
+    /// Map time of the judgement in ms.
     #[inline]
     pub fn judged_at(&self) -> f64 {
         self.judged_at
@@ -301,7 +292,6 @@ impl NoteState {
         self.finished
     }
 
-    /// A roll's ticks: whether each was hit.
     #[inline]
     pub fn ticks(&self) -> &[bool] {
         &self.ticks
@@ -339,7 +329,6 @@ impl Tower {
         self.to
     }
 
-    /// The notes it takes.
     #[inline]
     pub fn notes(&self) -> &[usize] {
         &self.notes
@@ -347,31 +336,31 @@ impl Tower {
 }
 
 impl Crumb {
-    /// Map time of the hit.
+    /// Map time of the hit in ms.
     #[inline]
     pub fn at(&self) -> f64 {
         self.at
     }
 
-    /// 1 for a 1/1 note at 200 combo; smaller for faster rhythms and lower combos.
+    /// Normalized scale in `0..=1` (1 for a 1/1 note at 200+ combo).
     #[inline]
     pub fn size(&self) -> f32 {
         self.size
     }
 
-    /// Where it starts, as a part of the lane's length.
+    /// Start offset as a fraction of the lane length.
     #[inline]
     pub fn start(&self) -> f32 {
         self.start
     }
 
-    /// How long it is (px).
+    /// Length in px.
     #[inline]
     pub fn length(&self) -> f32 {
         self.len
     }
 
-    /// Sideways shift at its furthest.
+    /// Maximum lateral shift in px.
     #[inline]
     pub fn shift(&self) -> f32 {
         self.shift

@@ -1,9 +1,3 @@
-//! Works out the pp and star rating of plays on the server again, from a copy of its
-//! scores.jsonl and the `.osu` files found under some folders. The server takes the answer as
-//! DIR/recalculated.json (it can't do this itself: it has neither the maps nor the calculator).
-//!   taiko-recalc scores.jsonl recalculated.json FOLDER...
-//! (or `taiko-rs --recalc-pp …`, which runs this).
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -13,7 +7,6 @@ use taiko_logic::mods::{HalfRule, Mods};
 use taiko_logic::{beatmap, pp, stars};
 use taiko_proto::online::OnlineScore;
 
-/// A line of scores.jsonl.
 #[derive(Deserialize)]
 struct Line {
     id: u64,
@@ -22,15 +15,13 @@ struct Line {
     score: OnlineScore,
 }
 
-/// What a play comes to now. Written as the server reads it: no `pp` for a play that gets
-/// none any more (a mod being reworked).
+/// `pp` is `None` for plays whose mods no longer award pp.
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Recalculated {
     pub pp: Option<f64>,
     pub stars: Option<f64>,
 }
 
-/// The `.osu` files under `dirs`.
 fn osu_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut stack = dirs.to_vec();
     let mut out = Vec::new();
@@ -50,7 +41,6 @@ fn osu_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-/// "Artist - Title [Version]", as the game names a map to the server.
 fn label(text: &str) -> Option<String> {
     let field = |name: &str| {
         text.lines()
@@ -65,7 +55,6 @@ fn label(text: &str) -> Option<String> {
     ))
 }
 
-/// The maps by their hash, and by name for plays of a version since updated.
 fn index(files: Vec<PathBuf>) -> (HashMap<u64, PathBuf>, HashMap<String, PathBuf>) {
     let (mut by_hash, mut by_label) = (HashMap::new(), HashMap::new());
     for path in files {
@@ -80,7 +69,6 @@ fn index(files: Vec<PathBuf>) -> (HashMap<u64, PathBuf>, HashMap<String, PathBuf
     (by_hash, by_label)
 }
 
-/// The play on the map at `path` as it counts now, using its saved Random colouring.
 fn recalculate(s: &OnlineScore, path: &Path) -> Option<Recalculated> {
     let mods = Mods::from_list(&s.mods);
     let scroll_speed = s.scroll_speed.unwrap_or(1.0);
@@ -97,7 +85,6 @@ fn recalculate(s: &OnlineScore, path: &Path) -> Option<Recalculated> {
         seed: s.seed.unwrap_or(0),
         half,
     };
-    // A play that gets no pp now is worked out all the same: it had some.
     let pp = if pp::gives_pp(mods) {
         Some(pp::play_pp(&map, &play)?)
     } else {
@@ -116,7 +103,6 @@ fn recalculate(s: &OnlineScore, path: &Path) -> Option<Recalculated> {
     })
 }
 
-/// Runs `--recalc-pp`.
 pub fn run(args: &[String]) -> Result<(), String> {
     let [scores, out, dirs @ ..] = args else {
         return Err("usage: taiko-rs --recalc-pp scores.jsonl recalculated.json FOLDER...".into());
@@ -136,7 +122,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .filter_map(|l| serde_json::from_str::<Line>(l).ok())
     {
         let s = &line.score;
-        // Plays that never had pp (a start point, Autoplay) and Claude's showpiece stay as they are.
         let Some(sent) = s.pp.filter(|_| !line.hidden) else {
             continue;
         };
@@ -218,7 +203,6 @@ mod tests {
             half.stars.unwrap() < full && half.pp.unwrap() < 900.0,
             "{half:?}, {full}"
         );
-        // A mod being reworked: worked out, with no pp.
         let mut tact = line.score.clone();
         tact.mods = vec!["TC".into()];
         let tact = recalculate(&tact, &path).unwrap();

@@ -1,13 +1,6 @@
-//! Genres, read from a map's tags: the player's folders. Tags are free text, so each genre is
-//! the words mappers actually use for it, matched whole ("metalcore" isn't "core"). A song can
-//! be in several.
-
 pub struct Genre {
-    /// In English: the client words it in the player's language (`player::genre_name`).
     pub name: &'static str,
-    /// The folder's colour.
     pub colour: u32,
-    /// Single words, or several in a row.
     words: &'static [&'static str],
 }
 
@@ -152,7 +145,7 @@ pub const GENRES: [Genre; 17] = [
     },
 ];
 
-/// The genres `tags` name, a bit for each of `GENRES`.
+/// Bitmask indexed by `GENRES`.
 pub fn of(tags: &str) -> u32 {
     let tags = tags.to_lowercase();
     let words: Vec<&str> = tags.split_whitespace().collect();

@@ -1,5 +1,3 @@
-//! The Daycore mod (DC).
-
 use super::{
     Mod::{Daycore, DoubleTime, HalfTime, Nightcore, WindDown, WindUp},
     ModDef,

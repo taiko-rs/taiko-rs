@@ -1,48 +1,29 @@
-//! Effect clips: the simple way to make a `.tko` map's effects, as blocks on the timeline.
-//!
-//! A clip says *what* it moves (a playfield property, a shake, or the notes), *when* (from its
-//! start to its end, chart ms), *how much*, and *how often*: for its whole length, or again on
-//! every few beats, every note, every hit or every miss inside it. "Kick the zoom on every
-//! second beat of the kiai" is one clip laid over the kiai, set to every 2 beats. Lengths are in
-//! beats of the map, so a clip keeps time with the music.
-//!
-//! What clips give is added to the keyframes and the node graph, like the graph's actions, and
-//! is visual only: judging never reads it.
-
 use serde::{Deserialize, Serialize};
 
 use super::gimmick::{FieldProp, NoteProp};
 use super::track::Ease;
 
 pub const MAX_CLIPS: usize = 4096;
-/// Rows of clips on the timeline.
 pub const LANES: u8 = 64;
-/// What a clip may say, at the most (beats).
 const MAX_BEATS: f64 = 256.0;
 
-/// How often a clip acts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum When {
-    /// For its whole length: in over `fade_in` beats, out over `fade_out`.
     #[default]
     Span,
-    /// Every `every` beats from its start.
     Beats {
         #[serde(default = "one")]
         every: f64,
     },
-    /// On each note that reaches the drum inside it (`notes`: which).
     Notes {
         #[serde(default)]
         notes: Notes,
     },
-    /// On each note the player hits inside it.
     Hits {
         #[serde(default)]
         notes: Notes,
     },
-    /// On each note the player misses inside it.
     Misses,
 }
 
@@ -50,7 +31,6 @@ fn one() -> f64 {
     1.0
 }
 
-/// Which notes a clip counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Notes {
@@ -75,17 +55,12 @@ impl Notes {
     }
 }
 
-/// What a repeating clip does at each moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Motion {
-    /// Jumps by the amount and settles back over `length` beats.
     #[default]
     Kick,
-    /// Swings to the amount, then to minus it, and so on, taking `length` beats each way.
     Swing,
-    /// Moves on by the amount each time, taking `length` beats: 90 on rotation is a quarter
-    /// turn more at every moment.
     Step,
 }
 
@@ -102,40 +77,35 @@ impl Motion {
     }
 }
 
-/// What a clip moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Field(FieldProp),
-    /// The whole playfield jolted in random directions, the amount in virtual units.
+    /// Whole-playfield shake; `amount` is in virtual units.
     Shake,
-    /// The notes: all of them (`None`) or a group's.
+    /// Note group index, or `None` for all notes.
     Notes(Option<usize>, NoteProp),
-    /// The lane bent into shape `LANE_SHAPES[k]`: the amount is how far, 0 straight to 1 the
-    /// whole shape.
+    /// Index into `LANE_SHAPES`; `amount` blends from `0` (straight) to `1`.
     Lane(usize),
-    /// Text or a picture on screen for the clip's length (`Clip::layer`). Repeating, it pulses:
-    /// the amount is how much bigger it gets, in percent.
+    /// Layer clip (`Clip::layer`); repeating clips pulse scale by `amount` percent.
     Layer,
-    /// Copy `k` (of `MAX_COPIES`) of the playfield: drawn behind it, moved on its own.
+    /// Playfield copy `0..MAX_COPIES` drawn behind the main playfield.
     Copy(usize, CopyProp),
 }
 
-/// Copies of the playfield a map can show at once.
 pub const MAX_COPIES: usize = 4;
 
-/// What a copy of the playfield does, on top of where the playfield is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CopyProp {
-    /// How much of it shows: 0 none (there is no copy), 1 as solid as the playfield.
+    /// Opacity in `0..=1`.
     Show,
     /// Virtual units right and down from the playfield.
     X,
     Y,
-    /// Degrees clockwise about the middle of the screen.
+    /// Degrees clockwise around screen center.
     Turn,
-    /// Size, 1 as the playfield.
+    /// Scale multiplier where `1` matches the playfield.
     Zoom,
-    /// How see-through its lane is (0 solid, 1 gone: only its notes).
+    /// Lane opacity reduction (`0` solid, `1` notes only).
     LaneFade,
 }
 
@@ -161,7 +131,6 @@ impl CopyProp {
         }
     }
 
-    /// What it is with no clip on it.
     pub fn default_value(self) -> f64 {
         match self {
             CopyProp::Zoom => 1.0,
@@ -201,34 +170,29 @@ impl CopyProp {
     }
 }
 
-/// The longest text a layer shows.
 pub const MAX_TEXT: usize = 120;
-/// The fastest a layer may spin, in degrees a beat.
+/// Maximum spin speed in degrees per beat.
 pub const MAX_SPIN: f64 = 3600.0;
 
-/// What a layer shows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Show {
-    /// In the game's own font.
     Text { text: String },
-    /// An image file in the map's folder.
     Picture { file: String },
 }
 
-/// Where and how a layer is, in units of the 480 tall screen.
+/// Position and appearance in 480p screen-height units.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Pose {
-    /// From the middle of the screen, right.
+    /// Horizontal offset from screen center (right positive).
     pub x: f64,
-    /// From the top of the screen, down.
+    /// Vertical offset from top of screen (down positive).
     pub y: f64,
-    /// How tall: a line of text, or the picture.
     pub size: f64,
-    /// Degrees, clockwise.
+    /// Degrees clockwise.
     pub turn: f64,
-    /// 0 unseen to 1.
+    /// Opacity in `0..=1`.
     pub alpha: f64,
 }
 
@@ -255,7 +219,6 @@ impl Pose {
         self.alpha = num(self.alpha, 0.0, 1.0, 1.0);
     }
 
-    /// Between `self` (0) and `b` (1).
     pub fn lerp(&self, b: &Pose, k: f64) -> Pose {
         let m = |a: f64, b: f64| a + (b - a) * k;
         Pose {
@@ -268,23 +231,20 @@ impl Pose {
     }
 }
 
-/// Text or a picture a clip puts on screen.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
     pub show: Show,
-    /// At the clip's start.
     #[serde(default)]
     pub from: Pose,
-    /// At its end, reached by its easing; none: it stays as it starts.
+    /// End pose interpolated via clip easing, or `None` to hold `from`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<Pose>,
-    /// RGB the text or picture is tinted.
+    /// RGB tint (`0xRRGGBB`).
     #[serde(default = "white")]
     pub colour: u32,
-    /// Under the lane and notes instead of over them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
-    /// Degrees it keeps turning by each beat, on top of its pose (0: it doesn't spin).
+    /// Degrees per beat added to pose turn (`0` disables spin).
     #[serde(default, skip_serializing_if = "no_spin")]
     pub spin: f64,
 }
@@ -343,34 +303,31 @@ impl Layer {
     }
 }
 
-/// A layer as it is at a moment: where, and how strongly seen (fades in).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayerAt {
     pub pose: Pose,
-    /// Pulses: how many times its size it is.
+    /// Size multiplier (`1.0` unscaled).
     pub scale: f64,
-    /// Ms since the clip began: where an animated picture is in its frames.
+    /// Ms elapsed since clip start.
     pub since: f64,
 }
 
-/// The shapes a lane can be bent into, by name: the Shapeshift mod's, in its order.
+/// Lane shape names in `Shapeshift` order.
 pub const LANE_SHAPES: [&str; 6] = ["zigzag", "uturn", "spiral", "loop", "elbow", "meadow"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
-    /// Stays with the clip through edits (the editor's selection).
     #[serde(default)]
     pub id: u32,
-    /// The row it sits on in the editor.
     #[serde(default)]
     pub lane: u8,
-    /// A playfield property's name (`zoom`), `shake`, or `notes.<property>` (`notes.dy`).
     pub what: String,
-    /// For `notes.`: 0 all notes, else group `group - 1`.
+    /// `0` for all notes, or 1-based group/copy index (`index + 1`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub group: u16,
-    /// Chart ms.
+    /// Start time in chart ms.
     pub start: f64,
+    /// End time in chart ms.
     pub end: f64,
     #[serde(default)]
     pub amount: f64,
@@ -378,20 +335,19 @@ pub struct Clip {
     pub when: When,
     #[serde(default)]
     pub motion: Motion,
-    /// Beats a kick, swing or step takes.
+    /// Duration in beats for `Kick`, `Swing`, or `Step`.
     #[serde(default = "one")]
     pub length: f64,
-    /// Beats a span takes to come in and to go out.
+    /// Fade-in duration in beats for `When::Span`.
     #[serde(default)]
     pub fade_in: f64,
+    /// Fade-out duration in beats for `When::Span`.
     #[serde(default)]
     pub fade_out: f64,
     #[serde(default)]
     pub ease: Ease,
-    /// What it reached stays after its end (a turn that ends half way round stays there).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep: bool,
-    /// For a `layer` clip: what it shows, and where.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer: Option<Box<Layer>>,
 }
@@ -401,7 +357,6 @@ fn is_zero(v: &u16) -> bool {
 }
 
 impl Clip {
-    /// A clip of `what` from `start` to `end`, doing nothing yet (amount 0).
     pub fn new(what: Target, start: f64, end: f64) -> Clip {
         let (what, group) = match what {
             Target::Field(p) => (p.name().to_string(), 0),
@@ -467,22 +422,17 @@ impl Clip {
             .map(Target::Field)
     }
 
-    /// Whether what it does depends on how the player plays.
     pub fn is_dynamic(&self) -> bool {
         matches!(self.when, When::Hits { .. } | When::Misses)
     }
 
-    /// What it adds at `t` (chart ms), given its `moments` (ascending, from `moments`) and the
-    /// length of a beat at a time.
-    /// A layer clip's layer at `t`: none before its start, after its end (unless it keeps), or
-    /// for a clip that isn't a layer. It fades in and out over its fades, moves from its start
-    /// pose to its end pose by its easing, and, repeating, pulses by its amount (percent).
+    /// Layer state at chart time `t` (ms), or `None` outside the clip or for non-layer clips.
     pub fn layer_at(&self, t: f64, moments: &[f64], beat: impl Fn(f64) -> f64) -> Option<LayerAt> {
         let l = self.layer.as_deref()?;
         if t < self.start || (t > self.end && !self.keep) {
             return None;
         }
-        // An animation plays on while the layer is kept after its end.
+        // Keep animation clock advancing past `end` when `keep` is set.
         let since = t - self.start;
         let t = t.min(self.end);
         let b = beat(self.start).max(1.0);
@@ -513,6 +463,7 @@ impl Clip {
         Some(LayerAt { pose, scale, since })
     }
 
+    /// Contribution at chart time `t` (ms) given sorted `moments` and `beat(t)` in ms.
     pub fn value(&self, t: f64, moments: &[f64], beat: impl Fn(f64) -> f64) -> f64 {
         if t < self.start {
             return 0.0;
@@ -562,7 +513,6 @@ impl Clip {
             Motion::Swing => {
                 let side = |k: usize| if k.is_multiple_of(2) { a } else { -a };
                 let from = if k == 0 { 0.0 } else { side(k - 1) };
-                // After the clip it swings back to the middle.
                 if t >= self.end {
                     let last = moments.last().copied().unwrap_or(m);
                     let back = ((t - self.end.max(last)) / len).min(1.0);
@@ -585,7 +535,6 @@ impl Clip {
         }
     }
 
-    /// Brings what a file said into range. False for a clip to drop (unknown target, no length).
     fn sanitize(&mut self) -> bool {
         if !self.start.is_finite() || !self.end.is_finite() || self.target().is_none() {
             return false;
@@ -610,7 +559,6 @@ impl Clip {
         if let When::Beats { every } = &mut self.when {
             *every = num(*every, 1.0 / 16.0, MAX_BEATS, 1.0);
         }
-        // As far as the property itself goes, either way.
         let span = match self.target() {
             Some(Target::Field(p)) => {
                 let (lo, hi) = p.range();
@@ -623,7 +571,6 @@ impl Clip {
             Some(Target::Lane(_)) => 1.0,
             _ => 400.0,
         };
-        // A step can go round and round.
         let span = if self.motion == Motion::Step {
             span * 64.0
         } else {
@@ -634,8 +581,6 @@ impl Clip {
     }
 }
 
-/// Makes a file's clips safe to run: known targets, sane numbers, at most `MAX_CLIPS`, by start,
-/// each with its own id.
 pub fn sanitize(clips: &mut Vec<Clip>) {
     clips.retain_mut(Clip::sanitize);
     clips.truncate(MAX_CLIPS);
@@ -651,7 +596,7 @@ pub fn sanitize(clips: &mut Vec<Clip>) {
     }
 }
 
-/// Every `every` beats from `start` until `end`, with `beat` the length of a beat at a time.
+/// Generates up to `cap` timestamps spaced by `every` beats (`beat(t)` ms) in `start..end`.
 pub fn beat_moments(
     start: f64,
     end: f64,
@@ -668,7 +613,7 @@ pub fn beat_moments(
     out
 }
 
-/// A file name a map may give for a picture: inside its folder, nothing climbing out of it.
+/// True for non-empty relative filenames with only normal path components.
 pub fn safe_name(name: &str) -> bool {
     let p = std::path::Path::new(name);
     !name.is_empty()
@@ -729,7 +674,6 @@ mod tests {
         };
         let after = kept.layer_at(9000.0, &[], beat).unwrap();
         assert_eq!((after.pose.x, after.pose.alpha), (100.0, 1.0));
-        // Repeating, it pulses by its amount in percent.
         let pulse = Clip {
             amount: 20.0,
             when: When::Beats { every: 1.0 },
@@ -740,7 +684,6 @@ mod tests {
         let moments = [1000.0, 1500.0];
         let p = pulse.layer_at(1000.0, &moments, beat).unwrap();
         assert!((p.scale - 1.2).abs() < 1e-9);
-        // Not a layer: nothing.
         assert!(
             clip(When::Span, Motion::Kick)
                 .layer_at(3000.0, &[], beat)
@@ -762,12 +705,10 @@ mod tests {
             (turn(1000.0 + 4.0 * BEAT) - 370.0).abs() < 1e-9,
             "past a whole turn"
         );
-        // Saved only when it spins; maps from before read as still.
         let json = serde_json::to_string(&c).unwrap();
         assert!(json.contains("\"spin\":90"));
         c.layer.as_deref_mut().unwrap().spin = 0.0;
         assert!(!serde_json::to_string(&c).unwrap().contains("spin"));
-        // Made safe like the rest.
         c.layer.as_deref_mut().unwrap().spin = f64::INFINITY;
         let mut list = vec![c];
         sanitize(&mut list);
@@ -782,7 +723,6 @@ mod tests {
         assert!(json.contains("\"kind\":\"text\""));
         let back: Clip = serde_json::from_str(&json).unwrap();
         assert_eq!(back, c);
-        // Words without control characters, numbers in range.
         let l = c.layer.as_deref_mut().unwrap();
         l.show = Show::Text {
             text: format!("a\nb{}", "x".repeat(500)),
@@ -801,7 +741,6 @@ mod tests {
             Show::Picture { .. } => panic!(),
         }
         assert_eq!((l.from.alpha, l.from.size, l.colour), (1.0, 36.0, 0x123456));
-        // A picture outside the map's folder, or a layer clip without its layer, goes.
         let mut bad = c.clone();
         bad.layer.as_deref_mut().unwrap().show = Show::Picture {
             file: "../../secret.png".into(),
@@ -849,7 +788,6 @@ mod tests {
     fn a_swing_goes_from_side_to_side_and_a_step_keeps_going() {
         let s = clip(When::Beats { every: 1.0 }, Motion::Swing);
         let m = beat_moments(s.start, s.end, 1.0, beat, 100);
-        // A beat out to one side, the next to the other.
         assert!((s.value(1250.0, &m, beat) - 0.5).abs() < 1e-9);
         assert_eq!(s.value(1500.0, &m, beat), 1.0, "out to one side");
         assert!(s.value(1750.0, &m, beat).abs() < 1e-9, "through the middle");

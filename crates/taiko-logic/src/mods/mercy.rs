@@ -1,5 +1,3 @@
-//! The Mercy mod (MC).
-
 use super::{Mod::Panic, ModDef};
 
 pub(super) const DEF: ModDef = ModDef {
