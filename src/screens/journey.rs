@@ -1,7 +1,3 @@
-//! The Journey screen: an endless, level-and-taste-matched map feed drawn in the client's
-//! own visual language (`style.rs`): a mini session lane across the top, one focused map card
-//! in the middle, and a Song-Select-style action bar along the bottom.
-
 use super::screen::{Frame, Key, Screen};
 use crate::config::{JourneyFlow, JourneyFocus, JourneyLength, JourneyRates, MarathonGap};
 use crate::journey::{Gate, LEVEL_CHOICES, MapSource, PastOutcome};
@@ -79,7 +75,6 @@ impl Screen for JourneyScreen {
             return;
         }
 
-        // A key on the Journey screen takes over from Non-stop's own start.
         state.journey.autostart = false;
 
         if let Some(gate) = state.journey.gate {
@@ -193,7 +188,6 @@ impl Screen for JourneyScreen {
             state.journey.lane_slide = 0.0;
         }
 
-        // Non-stop: the map after a play starts by itself once it's ready.
         if state.journey_autostart_due() {
             state.journey_play_current_with(true);
             return None;
@@ -203,8 +197,6 @@ impl Screen for JourneyScreen {
         draw_top_lane(state, canvas, w);
         draw_center_card(state, canvas, w, h);
         if state.journey.settings.is_some() {
-            // Clear underlying hit areas while the settings modal is open so clicks outside
-            // close the modal instead of activating buttons underneath.
             canvas.hits.truncate(hits_before);
             draw_settings(state, canvas, w, h);
         }
@@ -212,8 +204,6 @@ impl Screen for JourneyScreen {
     }
 }
 
-/// Logical settings in Journey's settings panel. Only settings relevant to the active
-/// `JourneyFlow` are shown and navigable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SettingId {
     Focus,
@@ -372,10 +362,7 @@ fn focus_chip_label(f: JourneyFocus) -> &'static str {
     }
 }
 
-/// Journey's settings modal: opaque over a dark backdrop scrim, split into Map Pool (always active)
-/// and Session Flow (showing only controls relevant to the selected flow mode).
 fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
-    // Full-screen dark scrim: dims the bright Journey card underneath and catches outside clicks.
     c.rect(0.0, 0.0, w, h, rgba(0x080a12, 0.80));
     c.hit(0.0, 0.0, w, h, hit::Hit::JourneySettings);
 
@@ -401,7 +388,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
     let rule_gap = 8.0;
     let flow_h = 28.0;
     let flow_gap = 6.0;
-    // Height adapts cleanly to the active flow mode so there's never dead space or hidden rows.
     let sub_h = match flow {
         JourneyFlow::Off => 28.0,
         JourneyFlow::Nonstop => 58.0,
@@ -430,7 +416,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
     let x = (w - pw) / 2.0;
     let y = ((h - ph) / 2.0).max(8.0);
 
-    // Solid modal surface (0.99 alpha over 0.80 scrim: zero bleed-through).
     c.round_rect(
         [x, y],
         [pw, ph],
@@ -439,10 +424,8 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
         rgba(style::tone::EDGE, 1.0),
         1.5,
     );
-    // Swallow clicks on empty panel space so they don't dismiss the modal.
     c.hit(x, y, pw, ph, hit::Hit::JourneySettingsBody);
 
-    // Header + close button.
     let heading = tr!("JOURNEY SETTINGS", "ジャーニー設定", "НАСТРОЙКИ JOURNEY");
     let tw = Canvas::text_width(12.0, heading);
     style::title(c, x + (pw - tw) / 2.0, y + 11.0, 12.0, 0xffffff, heading);
@@ -469,7 +452,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
 
     let row_index_of = |id: SettingId| visible.iter().position(|&v| v == id);
 
-    // Helper for row highlight + keyboard selector brackets.
     let draw_row_bg = |c: &mut Canvas,
                        rx: f32,
                        ry: f32,
@@ -505,7 +487,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
         }
     };
 
-    // The "Up next" card's row, in Non-stop's options and Marathon's alike.
     let up_next_row = |c: &mut Canvas, [rx, ry, rw, rh]: [f32; 4], active_id: &mut SettingId| {
         draw_row_bg(c, rx, ry, rw, rh, SettingId::UpNext, 0x22c8b8, active_id);
         if let Some(idx) = row_index_of(SettingId::UpNext) {
@@ -531,7 +512,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
     let mut cy = y + header_h;
     let rx = x + pad;
 
-    // --- SECTION 1: MAP POOL (always active) ---
     c.text(
         rx + 4.0,
         cy,
@@ -541,7 +521,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
     );
     cy += section_hdr_h;
 
-    // 1. Focus (segmented chips)
     draw_row_bg(
         c,
         rx,
@@ -615,7 +594,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
     }
     cy += row_step;
 
-    // 2. Length (segmented chips)
     draw_row_bg(
         c,
         rx,
@@ -676,7 +654,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
     }
     cy += row_step;
 
-    // 3. Rates (Auto / Off / On segmented chips)
     draw_row_bg(
         c,
         rx,
@@ -746,7 +723,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
     }
     cy += row_step;
 
-    // 4. Chill (switch)
     draw_row_bg(
         c,
         rx,
@@ -792,7 +768,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
     style::rule(c, rx, cy, inner_w);
     cy += rule_gap;
 
-    // --- SECTION 2: SESSION FLOW ---
     c.text(
         rx + 4.0,
         cy,
@@ -802,7 +777,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
     );
     cy += section_hdr_h;
 
-    // 4. Flow mode cards (Manual | Non-stop | Marathon)
     draw_row_bg(
         c,
         rx,
@@ -852,7 +826,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
     }
     cy += flow_h + flow_gap;
 
-    // Contextual sub-card directly tied to the chosen Flow mode.
     let sub_accent = match flow {
         JourneyFlow::Off => style::tone::EDGE,
         JourneyFlow::Nonstop => 0x22d4c0,
@@ -943,7 +916,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
             );
             let mut my = cy + 16.0;
 
-            // Between maps (Wheel | Short | Seamless)
             let gap_row_h = 24.0;
             draw_row_bg(
                 c,
@@ -996,7 +968,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
             }
             my += 26.0;
 
-            // Skip intros
             let mrow_h = 22.0;
             let mrow_step = 24.0;
             draw_row_bg(
@@ -1032,7 +1003,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
             up_next_row(c, [sub_rx, my, sub_rw, mrow_h], &mut active_id);
             my += mrow_step;
 
-            // Hardcore
             let hc_col = if state.cfg.journey_hardcore {
                 style::DANGER
             } else {
@@ -1087,7 +1057,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
             );
             my += mrow_step;
 
-            // Save played maps
             draw_row_bg(
                 c,
                 sub_rx,
@@ -1139,7 +1108,6 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
     }
     cy += sub_h + sub_after_gap;
 
-    // Footer help strip: full wrapped description (never truncated with '...').
     c.round_rect(
         [rx, cy],
         [inner_w, help_h],
@@ -1177,13 +1145,9 @@ fn draw_settings(state: &State, c: &mut Canvas, w: f32, h: f32) {
     );
 }
 
-/// How long before the last note, and from how long into a break, Non-stop/Marathon shows up-next.
 const UP_NEXT_LEAD_MS: f64 = 12_000.0;
-/// A gap between notes at least this long is a break.
 const BREAK_MS: f64 = 5_000.0;
 
-/// Whether Non-stop/Marathon shows what's up next at map time `t`: towards the end of the map,
-/// after it, and in its breaks (not right at their edges).
 pub(crate) fn up_next_due(notes: &[beatmap::Note], t: f64) -> bool {
     let Some(last) = notes.last() else {
         return false;
@@ -1207,9 +1171,7 @@ fn format_length_short(ms: u64) -> Option<String> {
     Some(format!("{}:{:02}", s / 60, s % 60))
 }
 
-/// `item`'s BPM and length at playback `speed`. The server sends both already scaled by
-/// `item.rate`, so they go back to 1.0x first: neither a recommended rate nor DT/HT or a manual
-/// rate over it is applied twice.
+// Server item.bpm and item.length_ms are pre-scaled by item.rate; unscale before applying speed.
 pub(crate) fn item_bpm_len_at(item: &online::JourneyItem, speed: f64) -> (f64, u64) {
     let item_rate = item
         .rate
@@ -1222,13 +1184,10 @@ pub(crate) fn item_bpm_len_at(item: &online::JourneyItem, speed: f64) -> (f64, u
     )
 }
 
-/// A playback speed as a label (`1.35x`), None at 1.0x.
 pub(crate) fn speed_label(speed: f64) -> Option<String> {
     ((speed - 1.0).abs() > 0.005).then(|| format!("{speed:.2}x"))
 }
 
-/// In-play "Up next" card in the bottom-right corner with smooth entrance (`alpha` 0..=1),
-/// difficulty-colored accent bar, the speed it plays at, map duration, and `[N] Swap` keycap.
 pub(crate) fn draw_up_next(
     c: &mut Canvas,
     next: Option<&online::JourneyItem>,
@@ -1341,8 +1300,6 @@ pub(crate) fn draw_up_next(
     c.fade_since(start, alpha, 1.0);
 }
 
-/// What Journey asks before it goes on: log in or go offline (signed out), or wait for the
-/// server or go offline (server down).
 fn draw_gate(state: &State, gate: Gate, c: &mut Canvas, w: f32, h: f32) {
     let pw = (w - 48.0).clamp(420.0, 560.0);
     let ph = 230.0;
@@ -1423,7 +1380,6 @@ fn draw_gate(state: &State, gate: Gate, c: &mut Canvas, w: f32, h: f32) {
             (&style::FOLDER, offline, false, hit::Hit::JourneyOffline),
         ],
     };
-    // Centred: each about as wide as its label and icon (as the action bar reckons).
     let gap = 10.0;
     let row: f32 = buttons
         .iter()
@@ -1453,7 +1409,6 @@ fn draw_gate(state: &State, gate: Gate, c: &mut Canvas, w: f32, h: f32) {
     }
 }
 
-/// Whether the Journey level picker should offer an Auto row (server-estimated comfort stars).
 fn level_picker_has_auto(state: &State) -> bool {
     !state.journey.local_mode
         && !state.cfg.online_token.is_empty()
@@ -1564,7 +1519,6 @@ fn draw_level_picker(state: &State, c: &mut Canvas, w: f32, h: f32) {
     );
 }
 
-/// The Skip icon turned around: back to the map before.
 const PREV_ICON: [&str; 16] = [
     "................",
     "................",
@@ -1617,7 +1571,6 @@ fn draw_top_lane(state: &State, c: &mut Canvas, w: f32) {
         .unwrap_or(("LOADING", 0x787890));
 
     style::cold_panel(c, [x, y, pw, h]);
-    // Subtle role-coloured accent bar on the left edge of the session bar.
     c.rect(x + 1.0, y + 6.0, 2.5, h - 12.0, rgba(role_col, 0.9));
 
     let back = tr!("Exit", "終了", "Выход");
@@ -1633,7 +1586,6 @@ fn draw_top_lane(state: &State, c: &mut Canvas, w: f32) {
         26.0,
     );
 
-    // Interactive comfort star-rating control: [-] [~7.25* AUTO] [+] (0.25* steps).
     let mode_tag = if state.journey.local_mode {
         let local = tr!("LOCAL", "ローカル", "ЛОКАЛЬНО");
         format!("~{:.2}*  {local}", state.journey.comfort_stars)
@@ -1649,7 +1601,6 @@ fn draw_top_lane(state: &State, c: &mut Canvas, w: f32) {
     let total_ctrl_w = step_w + 4.0 + mw + 4.0 + step_w;
     let ctrl_x = x + pw - 10.0 - total_ctrl_w;
 
-    // Minus (-0.25*)
     let minus_h = c.hovered(ctrl_x, mid_y - 11.0, step_w, 22.0);
     c.round_rect(
         [ctrl_x, mid_y - 11.0],
@@ -1674,7 +1625,6 @@ fn draw_top_lane(state: &State, c: &mut Canvas, w: f32) {
         hit::Hit::JourneyLevelStep(-1),
     );
 
-    // Clickable level chip (opens level picker)
     let mx = ctrl_x + step_w + 4.0;
     let chip_h = c.hovered(mx, mid_y - 11.0, mw, 22.0);
     c.round_rect(
@@ -1694,7 +1644,6 @@ fn draw_top_lane(state: &State, c: &mut Canvas, w: f32) {
     );
     c.hit(mx, mid_y - 11.0, mw, 22.0, hit::Hit::JourneyLevelOpen);
 
-    // Plus (+0.25*)
     let px = mx + mw + 4.0;
     let plus_h = c.hovered(px, mid_y - 11.0, step_w, 22.0);
     c.round_rect(
@@ -1741,7 +1690,6 @@ fn draw_top_lane(state: &State, c: &mut Canvas, w: f32) {
         rgba(0x2a2a3c, 1.0),
     );
     let center_x = (lane_left + track_right) / 2.0;
-    // Coloured glow along the active half of the track.
     c.rect(
         lane_left,
         mid_y - 1.0,
@@ -1763,7 +1711,6 @@ fn draw_top_lane(state: &State, c: &mut Canvas, w: f32) {
         c.circle(nx, mid_y, 5.5, rgba(col, 0.9), rgba(0xffffff, 0.4), 1.0);
     }
 
-    // Active node with soft role halo.
     c.circle(
         center_x,
         mid_y,
@@ -1847,7 +1794,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         state.preview.potential = None;
         style::cold_panel(c, [cx, cy, cw, ch]);
         let msg = if state.journey.outage_since.is_some() && !state.journey.local_mode {
-            // A drop of a few seconds: retried before it's called an outage (`Gate::ServerDown`).
             tr!(
                 "Reconnecting to the server...",
                 "サーバーに再接続中...",
@@ -1915,7 +1861,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
 
     let card_start = c.shapes.len();
 
-    // Base cold panel + role-coloured accent edge and top glow.
     style::cold_panel(c, [cx, cy, cw, ch]);
     c.round_rect(
         [cx, cy],
@@ -1926,7 +1871,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         1.0,
     );
 
-    // 1. Top artwork banner (like song select's split banner) with role tint.
     let banner_h = (ch * 0.34).clamp(96.0, 122.0);
     if let Some(bg) = bg_path {
         let drawn = c.picture_cover_round_top(
@@ -1948,7 +1892,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
             );
         }
     }
-    // Soft role colour wash at top of banner + crisp 2.5px accent strip.
     c.round_rect(
         [cx + 1.0, cy + 1.0],
         [cw - 2.0, 3.0],
@@ -1962,9 +1905,7 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
     let pad = 16.0;
     let inner_w = cw - pad * 2.0;
 
-    // Top-right star chip + map status badge (EPIC / RANKED / LOVED / GRAVEYARD / etc.).
-    // Drawn before the reason text so we know the exact room left on the top banner row.
-    // star_chip frames at y - 3, so y = cy + 14 aligns with the role pill and status badge along cy + 19.
+    // star_chip frames at y - 3, so y = cy + 14 aligns with role pill and status badge at cy + 19.
     let stars_opt = (shown_stars > 0.05).then_some(shown_stars as f32);
     let star_w = style::star_chip(c, cx + cw - pad, cy + 14.0, 9.5, entry_level, stars_opt);
     let status_w = if is_epic {
@@ -2011,7 +1952,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         src_w
     };
 
-    // Top-left role pill + difficulty delta + reason.
     let delta = if shown_stars > 0.1 && state.journey.comfort_stars > 0.1 {
         Some(shown_stars - state.journey.comfort_stars)
     } else {
@@ -2070,8 +2010,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         &Canvas::fit(7.5, reason_room, &item.reason),
     );
 
-    // Bottom of banner: title, artist, difficulty + mapper, plus active Journey filter chips on
-    // the right so players can see active Focus/Length/Chill/Flow without opening Settings.
     let mut active_tags: Vec<(&str, u32)> = Vec::new();
     if state.cfg.journey_flow == JourneyFlow::Marathon {
         active_tags.push((tr!("MARATHON", "マラソン", "МАРАФОН"), 0xffd24a));
@@ -2136,19 +2074,15 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         &Canvas::fit(8.5, diff_room, &diff_text),
     );
 
-    // Divider under banner.
     let body_y = cy + banner_h;
     style::rule(c, cx + 1.0, body_y, cw - 2.0);
 
-    // 2. Body split: left (~58%) = map stats + live preview + density graph;
-    //                right (~42%) = match profile (comfort bar + 5 coloured feature bars).
     let body_h = (cy + ch - body_y).max(120.0);
     let left_w = (inner_w * 0.58).floor();
     let col_gap = 16.0;
     let right_x = cx + pad + left_w + col_gap;
     let right_w = (cx + cw - pad - right_x).max(120.0);
 
-    // Vertical divider between left & right columns.
     c.rect(
         right_x - col_gap / 2.0,
         body_y + 10.0,
@@ -2157,11 +2091,7 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         rgba(style::tone::EDGE, 0.65),
     );
 
-    // --- LEFT COLUMN: stats, Don/Kat bar, pp row, live autoplay preview + density graph ---
     let mut ly = body_y + 10.0;
-    // Server `item.bpm` and `item.length_ms` are already scaled by `item.rate`; unscale them to
-    // 1.0x before applying the actual playback speed so neither recommended rates nor DT/HT/manual
-    // overrides double-scale or misreport stats.
     let (item_nomod_bpm, item_nomod_len_ms) = item_bpm_len_at(&item, 1.0);
     let (raw_bpm, raw_len_ms, dons, kats, rolls, swells) = match loaded_stats {
         Some(st) => (
@@ -2227,7 +2157,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
     }
     ly += 15.0;
 
-    // Don/Kat proportion bar (red + blue, matching song select).
     if let (Some(d), Some(k)) = (dons, kats) {
         let total = (d + k).max(1) as f32;
         let frac = d as f32 / total;
@@ -2267,7 +2196,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         ly += 6.0;
     }
 
-    // Potential pp row (SS / 99% / 98%) when calculated.
     if let Some([ss, p99, p98]) = pot_pp {
         let pp_items = [
             ("SS", format!("{ss:.0}pp")),
@@ -2283,7 +2211,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         ly += 14.0;
     }
 
-    // Live autoplay preview lane + density graph (or download progress bar).
     let rem_h = (cy + ch - 12.0 - ly).max(58.0);
     let graph_h = (rem_h * 0.30).clamp(24.0, 42.0);
     let lane_h = (rem_h - graph_h - 14.0).max(40.0);
@@ -2354,13 +2281,11 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         }
     }
 
-    // --- RIGHT COLUMN: WHY THIS MAP (comfort difficulty gauge + 5 coloured feature bars) ---
     let mut ry = body_y + 12.0;
     let heading = tr!("MATCH PROFILE", "マッチ分析", "ПРОФИЛЬ ПОДБОРА");
     c.text(right_x, ry, 7.0, rgba(role_col, 0.95), heading);
     ry += 14.0;
 
-    // Difficulty vs comfort gauge (spans comfort - 1.5* .. comfort + 1.5*).
     const GAUGE_EASIER_DELTA: f64 = -0.30;
     const GAUGE_STRETCH_DELTA: f64 = 0.25;
     let comfort = state.journey.comfort_stars.max(1.0);
@@ -2379,7 +2304,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
     );
     ry += 11.0;
 
-    // Gauge track: blue (easier) -> green (comfort) -> red (stretch), matching marker thresholds.
     let g_h = 6.0;
     let comfort_lo = ((GAUGE_EASIER_DELTA + 1.5) / 3.0) as f32;
     let comfort_hi = ((GAUGE_STRETCH_DELTA + 1.5) / 3.0) as f32;
@@ -2391,7 +2315,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         rgba(style::tone::EDGE, 0.6),
         1.0,
     );
-    // Comfort zone highlight in the middle.
     c.rect(
         right_x + right_w * comfort_lo,
         ry + 1.0,
@@ -2399,7 +2322,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         g_h - 2.0,
         rgba(0x4ee07a, 0.35),
     );
-    // Stretch zone tint on the right.
     c.rect(
         right_x + right_w * comfort_hi,
         ry + 1.0,
@@ -2407,7 +2329,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         g_h - 2.0,
         rgba(0xff4d5a, 0.28),
     );
-    // Marker for current map.
     if shown_stars > 0.1 {
         let frac = ((shown_stars - comfort + 1.5) / 3.0).clamp(0.04, 0.96) as f32;
         let mx = right_x + right_w * frac;
@@ -2429,7 +2350,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
     }
     ry += 16.0;
 
-    // 5 coloured bars: Map value (filled bar) vs Player comfort profile (white tick marker).
     let mp = item.profile;
     let pp = state.journey.player_profile;
     let scroll_too_fast = matches!(
@@ -2502,7 +2422,6 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         ry += 12.0;
     }
 
-    // Legend for white tick + separate Save button at bottom of right column (no duplicate text).
     if pp.is_some() {
         c.rect(right_x, ry + 2.0, 2.0, 7.0, rgba(0xffffff, 0.9));
         c.text(
@@ -2550,13 +2469,11 @@ fn draw_center_card(state: &mut State, c: &mut Canvas, w: f32, h: f32) {
         );
     }
 
-    // Smooth card entrance animation (slide from right + fade in, matching song select).
     if enter < 1.0 {
         c.transform_since(card_start, [0.0, 0.0], 1.0, (1.0 - enter) * 14.0, 0.0);
         c.fade_since(card_start, 0.25 + 0.75 * enter, 1.0);
     }
 
-    // 3. Bottom action bar — unified with the reworked Song Select style (no duplicate Save).
     let ay = cy + ch + 8.0;
     let mid = ay + actions_h / 2.0;
     let bh = actions_h - 4.0;
@@ -2666,7 +2583,6 @@ pub(crate) fn role_badge(role: &str) -> (&'static str, u32) {
 }
 
 impl State {
-    /// Opens the Journey screen and starts fetching (or falls back to local library if offline).
     pub(crate) fn open_journey(&mut self) {
         self.main_menu = None;
         self.picking_lobby_map = false;
@@ -2704,7 +2620,6 @@ impl State {
         self.journey_preview_current();
     }
 
-    /// Switches Journey back to server-estimated Auto comfort stars and refreshes the queue.
     pub(crate) fn journey_pick_auto(&mut self) {
         self.journey.level_cursor = 0;
         self.journey.set_auto_level();
@@ -2712,7 +2627,6 @@ impl State {
         self.journey_preview_current();
     }
 
-    /// Steps the manual target star rating by `delta * 0.25*` and refreshes the queue.
     pub(crate) fn journey_step_level(&mut self, delta: i32) {
         let base = self
             .journey
@@ -2724,7 +2638,6 @@ impl State {
         self.journey_preview_current();
     }
 
-    /// Opens the comfort level picker overlay inside Journey.
     pub(crate) fn journey_open_level_picker(&mut self) {
         let has_auto = level_picker_has_auto(self);
         self.journey.level_cursor = if has_auto && self.journey.target_stars.is_none() {
@@ -2758,8 +2671,6 @@ impl State {
             );
         }
         let now = Instant::now();
-        // Failed fetches are retried quietly while there's a map to play, and for a few seconds
-        // with none: the server often drops only that long.
         if self.journey.gate.is_none()
             && !self.journey.local_mode
             && !self.journey.needs_level
@@ -2783,8 +2694,6 @@ impl State {
         }
     }
 
-    /// Journey's upkeep away from its screen (a marathon): answers and downloads come in and the
-    /// queue is kept filled, with no preview played.
     pub(crate) fn journey_tick_quiet(&mut self) {
         self.journey_poll_saves();
         self.journey.poll_fetch(&self.library);
@@ -2806,8 +2715,6 @@ impl State {
         if self.journey.gate == Some(Gate::SignedOut) || !self.journey.can_refill(Instant::now()) {
             return;
         }
-        // A server known to be up without Journey leaves the library. Otherwise Journey asks:
-        // the account check may not have answered yet, or the server may be down a moment.
         let without_journey =
             !self.journey_supported && matches!(self.mp_menu.online, Some(Ok(())));
         let can_online = !self.cfg.online_token.is_empty() && !without_journey;
@@ -2862,14 +2769,11 @@ impl State {
         }
     }
 
-    /// Drops a failed download without sending a negative `JourneySkip` taste signal.
     fn journey_drop_failed(&mut self) {
         self.journey_drop_unplayable();
         self.journey_preview_current();
     }
 
-    /// Goes past a map that can't be played (its download failed, its file is gone), telling
-    /// the server nothing: it isn't the player's verdict.
     pub(crate) fn journey_drop_unplayable(&mut self) {
         self.journey.advance(PastOutcome::Skipped);
         self.journey.pool_exhausted = false;
@@ -2883,14 +2787,10 @@ impl State {
         }
     }
 
-    /// Skips the current map (after `seen_secs` of it), telling the server, with no preview of
-    /// the next one; false when there was none.
     pub(crate) fn journey_skip_quiet(&mut self, seen_secs: f64) -> bool {
         let Some(skipped) = self.journey.advance(PastOutcome::Skipped) else {
             return false;
         };
-        // A map gone back to had its verdict sent when it was first left; a library pick made
-        // offline is no server map.
         if !skipped.revisited
             && !self.journey.local_mode
             && !self.cfg.online_token.is_empty()
@@ -2911,14 +2811,12 @@ impl State {
         true
     }
 
-    /// Back to the map shown before the current one.
     pub(crate) fn journey_back(&mut self) {
         if self.journey.go_back() {
             self.journey_preview_current();
         }
     }
 
-    /// Journey's gear: its settings panel comes up, or goes.
     pub(crate) fn journey_toggle_settings(&mut self) {
         self.journey.settings = match self.journey.settings {
             Some(_) => None,
@@ -2926,8 +2824,6 @@ impl State {
         };
     }
 
-    /// Steps a visible row of Journey's settings panel: kept in config, rebuilding the queue
-    /// whenever the effective map filter changed.
     pub(crate) fn journey_change_setting(&mut self, row: usize, dir: i32) {
         let visible = visible_settings(self.cfg.journey_flow);
         let Some(&id) = visible.get(row) else {
@@ -2976,8 +2872,6 @@ impl State {
         self.journey_apply_settings();
     }
 
-    /// Steps the speed from the one shown, a recommended rate included, and keeps the player's
-    /// choice over later recommendations.
     pub(crate) fn journey_step_rate(&mut self, up: bool) {
         if let Some(recommended) = self.journey_applied_recommended_rate(0) {
             self.cfg.rate = recommended;
@@ -2986,8 +2880,6 @@ impl State {
         self.step_rate(up);
     }
 
-    /// Server-recommended rate for Journey queue slot `queue_idx` when it is actually in
-    /// effect (Journey is active and neither DT/HT nor the player's rate overrides it).
     pub(crate) fn journey_applied_recommended_rate(&self, queue_idx: usize) -> Option<f64> {
         let mod_speed = self.cfg.mods.speed(1.0, false).0;
         if (self.cfg.rate - 1.0).abs() > 0.005 || (mod_speed - 1.0).abs() > 0.005 {
@@ -3004,16 +2896,11 @@ impl State {
             .map(|r| r.clamp(RATE_RANGE.0, RATE_RANGE.1))
     }
 
-    /// Effective playback rate for Journey queue slot `queue_idx`: the player's explicit rate
-    /// or DT/HT mod always wins; otherwise a server-recommended `item.rate` is applied without
-    /// mutating `cfg.rate`.
     pub(crate) fn journey_rate_for(&self, queue_idx: usize) -> f64 {
         self.journey_applied_recommended_rate(queue_idx)
             .unwrap_or(self.cfg.rate)
     }
 
-    /// Effective `(speed, keep_pitch)` for Journey queue slot `queue_idx`, combining mods
-    /// (DT/HT/NC/DC) with [`State::journey_rate_for`].
     pub(crate) fn journey_play_speed(&self, queue_idx: usize) -> (f64, bool) {
         self.cfg
             .mods
@@ -3057,8 +2944,6 @@ impl State {
         }
     }
 
-    /// Non-stop: the map up on the Journey screen is to start by itself now (it's ready, and
-    /// nothing is asked of the player first).
     pub(crate) fn journey_autostart_due(&mut self) -> bool {
         if !self.journey.autostart {
             return false;
@@ -3081,8 +2966,6 @@ impl State {
         due
     }
 
-    /// Non-stop / Marathon, in a play: no to the map up next. The server hears of it as a skip,
-    /// and any marathon preload of the discarded map is dropped so the replacement can preload.
     pub(crate) fn journey_skip_upcoming(&mut self) {
         let Some(skipped) = self.journey.skip_upcoming() else {
             return;
@@ -3105,11 +2988,9 @@ impl State {
                 let _ = online::call(&server, req);
             });
         }
-        // Downloads wait for the play to end; the refill only asks the server.
         self.journey_refill();
     }
 
-    /// Leaves Journey for the account form: logging in (`register` false) or making an account.
     pub(crate) fn journey_login(&mut self, register: bool) {
         self.exit_journey();
         self.mp_menu.open(if register {
@@ -3120,7 +3001,6 @@ impl State {
         self.goto_tab(2);
     }
 
-    /// Goes on with the library only, for the reason Journey asked.
     pub(crate) fn journey_go_offline(&mut self) {
         let reason = self.journey.gate.unwrap_or_else(|| {
             if !self.cfg.online_token.is_empty() && self.journey.outage_since.is_some() {
@@ -3136,7 +3016,6 @@ impl State {
         }
     }
 
-    /// Asks the server again now instead of after the backoff.
     pub(crate) fn journey_retry(&mut self) {
         self.journey.retry_after = None;
         self.journey_refill();
@@ -3146,8 +3025,6 @@ impl State {
         self.journey_play_current_with(false);
     }
 
-    /// Plays the map up in Journey; `by_itself`: Non-stop started it (its intro may be skipped).
-    /// A marathon starts on its own screen instead.
     pub(crate) fn journey_play_current_with(&mut self, by_itself: bool) {
         if self.cfg.journey_flow == JourneyFlow::Marathon {
             if self.journey.current().is_some() {
@@ -3158,17 +3035,13 @@ impl State {
         let Some(entry_idx) = self.journey_current_entry(false) else {
             return;
         };
-        // Cancel any background prefetch downloads/extractions before gameplay starts
-        // so weak CPUs never stutter during play.
+        // Cancel prefetch downloads/extractions before gameplay so weak CPUs do not stutter.
         self.journey.pause_background_downloads();
         self.journey.in_play = true;
         self.journey.skip_intro_next = by_itself && self.cfg.journey_skip_intro;
         self.start_loading_from(entry_idx, None);
     }
 
-    /// The library index of the map up in Journey, made ready to play (a cached one joins the
-    /// library): None while it's still on its way (said with a toast unless `quiet`) or when it
-    /// can't be played (then it's gone past, with no preview of the next when `quiet`).
     pub(crate) fn journey_current_entry(&mut self, quiet: bool) -> Option<usize> {
         let give_up = |s: &mut State| {
             if quiet {
@@ -3189,8 +3062,6 @@ impl State {
                 idx
             }
             MapSource::Cached { folder, entry } => {
-                // The difficulty picked when it was unpacked; gone from the cache since
-                // (pruned, deleted by hand), it can't be played.
                 if !entry.path.is_file() {
                     give_up(self);
                     return None;
@@ -3205,7 +3076,7 @@ impl State {
                 match self.library.iter().position(|e| e.path == entry.path) {
                     Some(existing) => existing,
                     None => {
-                        // Joins the end of the list: the indices handed out stay good.
+                        // Append instead of inserting/resorting so existing library indices stay valid.
                         self.append_maps(vec![entry]);
                         self.library.len() - 1
                     }
@@ -3252,7 +3123,6 @@ impl State {
     }
 
     pub(crate) fn journey_save_current_with(&mut self, toast_on_success: bool) {
-        // The map just played (from its results), else the one up on the Journey screen.
         let cached_info = if let Some((folder, item)) = self.journey.playing_cached.clone() {
             Some((folder, item))
         } else if let Some(q) = self.journey.current() {
@@ -3282,8 +3152,6 @@ impl State {
         if self.journey.saving.iter().any(|j| j.folder == folder) {
             return;
         }
-        // osu!'s Songs folder: the one picked in Settings, else an osu! install found (never
-        // taiko.rs's own, which the other choice is).
         let own = [
             Some(crate::config::own_songs_dir()),
             crate::config::own_dir("Songs"),
@@ -3318,8 +3186,6 @@ impl State {
         }
     }
 
-    /// Runs a cross-drive Journey folder copy and sibling difficulty scan on a background thread
-    /// so UI and audio never stall.
     pub(crate) fn spawn_journey_copy(
         &mut self,
         folder: PathBuf,
@@ -3345,8 +3211,7 @@ impl State {
     }
 
     fn journey_finish_move(&mut self, folder: &Path, dest: &Path, toast_on_success: bool) {
-        // The maps the list has from the cache are where they were moved to now: the same
-        // entries at the same indices (a play's results, Ctrl+R, still find theirs).
+        // Update moved paths in place so existing library indices stay valid.
         let mut moved = Vec::new();
         for (i, e) in self.library.iter_mut().enumerate() {
             if e.path.starts_with(folder) {
@@ -3362,8 +3227,6 @@ impl State {
             }
         }
         self.select.refilter(&self.library);
-        // Every queued map of the set is in the library now, and the play of it has
-        // nothing left to save.
         self.journey.saved(folder, dest);
         if let Some(p) = self.journey.marathon.as_mut().and_then(|m| m.last.as_mut())
             && p.cached.as_ref().is_some_and(|(f, _)| f == folder)
@@ -3382,7 +3245,6 @@ impl State {
         }
     }
 
-    /// Polls background cross-drive Journey save jobs.
     pub(crate) fn journey_poll_saves(&mut self) {
         let mut done = Vec::new();
         let mut i = 0;

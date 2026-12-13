@@ -1,10 +1,5 @@
-//! The question before a moderation action that can't simply be taken back: what it does, to
-//! exactly whom or what, Cancel picked at first (Enter or Esc right away cancels), and nothing
-//! under it taking a click or a key. The action runs only on its own button.
-
 use crate::*;
 
-/// What runs once the action is confirmed, its target taken when it was asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Confirmed {
     Admin(online::AdminOp),
@@ -12,22 +7,16 @@ pub(crate) enum Confirmed {
     Epic(EpicAsk),
 }
 
-/// The open question.
 pub(crate) struct ConfirmModal {
     pub question: String,
-    /// The player, map, play or lobby it's done to, as the admin knows it.
     pub target: String,
-    /// What it does, when the question alone doesn't say.
     pub detail: Option<String>,
     pub confirm_label: String,
     pub action: Confirmed,
-    /// The confirming button has the keys; at first Cancel has.
     pub on_confirm: bool,
 }
 
 impl State {
-    /// Sends an admin action, asking first when it hurts someone (a ban, a kick, a mute,
-    /// deleting plays or chat, closing a lobby).
     pub(crate) fn moderate(&mut self, op: online::AdminOp) {
         match self.confirmation(&op) {
             Some((question, target, detail, confirm_label)) => {
@@ -44,8 +33,6 @@ impl State {
         }
     }
 
-    /// The question for `op`: (question, target, detail, button), or None for one that goes
-    /// without asking.
     fn confirmation(
         &self,
         op: &online::AdminOp,
@@ -174,7 +161,6 @@ impl State {
         }
     }
 
-    /// Map `hash` as the admin knows it: its title when it's in the library.
     fn map_named(&self, hash: u64) -> String {
         match self.library.iter().find(|e| e.hash() == hash) {
             Some(e) => e.shown_label(),
@@ -185,7 +171,6 @@ impl State {
         }
     }
 
-    /// Play `id` as the admin knows it: who set it on what, from a board shown lately.
     fn play_named(&self, id: u64) -> String {
         let shown = self
             .online_boards
@@ -200,7 +185,6 @@ impl State {
         }
     }
 
-    /// Lobby `room` as the admin knows it: its title from the overview.
     fn room_named(&self, room: u32) -> String {
         let title = self
             .social
@@ -214,7 +198,6 @@ impl State {
         }
     }
 
-    /// The song menu's map as its question names it: the difficulty (`one`), or its set.
     pub(crate) fn menu_map_named(&self, one: bool) -> String {
         let Some(e) = self.select.menu_map().and_then(|i| self.library.get(i)) else {
             return String::new();
@@ -226,7 +209,6 @@ impl State {
         }
     }
 
-    /// Asks before loving a set or difficulty (`loved`) or taking it back.
     pub(crate) fn ask_loved(&mut self, ask: LovedAsk, target: String) {
         let LovedAsk::Change(_, loved, _) = ask else {
             return;
@@ -260,7 +242,6 @@ impl State {
         });
     }
 
-    /// Asks before marking a map EPIC (`on`) or taking the mark off.
     pub(crate) fn ask_epic(&mut self, ask: EpicAsk, target: String) {
         let EpicAsk::Change(_, on) = ask else {
             return;
@@ -290,7 +271,6 @@ impl State {
         });
     }
 
-    /// The question's answer: the action runs on yes, and goes either way.
     pub(crate) fn confirm_answer(&mut self, yes: bool) {
         let Some(modal) = self.confirm.take() else {
             return;
@@ -329,8 +309,6 @@ impl State {
         }
     }
 
-    /// Keys while asked: Left / Right (or Tab) move between Cancel and the action, Enter or
-    /// Space does the one picked, Esc or Backspace cancels.
     pub(crate) fn confirm_key(&mut self, code: KeyCode) {
         let Some(modal) = &mut self.confirm else {
             return;
@@ -350,7 +328,6 @@ impl State {
         }
     }
 
-    /// The question over everything: nothing under it takes the pointer.
     pub(crate) fn draw_confirm(&self, c: &mut Canvas) {
         let Some(modal) = &self.confirm else {
             return;

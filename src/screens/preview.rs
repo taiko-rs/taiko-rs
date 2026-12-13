@@ -1,18 +1,11 @@
-//! Song select's preview made big: the map played by autoplay over the whole screen (in the
-//! playfield area, which can be moved and resized here), with its timeline to pick a start
-//! point. Opened from song select or from the multiplayer lobby.
-
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// The fullscreen preview up.
 pub(crate) struct Preview {
-    /// Song select or the multiplayer lobby, which it goes back to.
     back: Scene,
 }
 
 impl Preview {
-    /// Back to where it was opened from.
     fn close(&mut self, state: &mut State) {
         state.scene = std::mem::replace(&mut self.back, SongSelect::scene());
     }
@@ -27,9 +20,6 @@ impl State {
         self.scene = Scene::new(Preview { back });
     }
 
-    /// The preview opened by the screen up while it handles an event (`State::with_screen`):
-    /// the scene then is a stand-in, not a screen to go back to, so the screen says what to
-    /// go back to (`back`, a fresh one of itself).
     pub(crate) fn open_preview_over(&mut self, back: Scene) {
         if self.preview_target().is_none() {
             return;
@@ -37,7 +27,6 @@ impl State {
         self.scene = Scene::new(Preview { back });
     }
 
-    /// Back from the preview as Esc goes (the screen's own `close`), for the tests.
     #[cfg(test)]
     pub(crate) fn close_preview(&mut self) {
         let back = self
@@ -47,7 +36,6 @@ impl State {
         self.scene = back.unwrap_or_else(SongSelect::scene);
     }
 
-    /// Host, in the lobby preview: the picked start point becomes the match's.
     pub(crate) fn set_match_start(&mut self) {
         let Some(s) = &mut self.mp else { return };
         if !s.is_host() || s.in_match {
@@ -65,8 +53,6 @@ impl State {
         self.toast(text);
     }
 
-    /// The preview's button: play from the start point (or the match's start point).
-    /// `over_lobby`: the preview is the lobby's.
     pub(crate) fn preview_button(&mut self, over_lobby: bool) {
         if over_lobby {
             self.set_match_start();
@@ -79,8 +65,6 @@ impl State {
         }
     }
 
-    /// Plays the selected map from the start point picked on its timeline (up to the end point,
-    /// if one is set).
     pub(crate) fn play_from_marker(&mut self) {
         let Some(i) = self.select.selected().filter(|&i| i < self.library.len()) else {
             return;
@@ -104,7 +88,6 @@ impl Screen for Preview {
         "map preview"
     }
 
-    /// Song select's.
     fn presence(&self, _state: &State) -> Option<(String, String)> {
         None
     }
@@ -170,7 +153,6 @@ impl Screen for Preview {
         }
         match code {
             KeyCode::Space => state.toggle_preview_held(),
-            // The speed, as in song select: the preview plays at it.
             KeyCode::BracketLeft | KeyCode::BracketRight => {
                 state.step_rate(code == KeyCode::BracketRight);
             }
@@ -238,7 +220,6 @@ impl Screen for Preview {
                     button,
                 );
                 state.preview.hide_end = false;
-                // A thumb's over the timeline on a phone, where its times don't run into it.
                 let [bx, by, bw, bh] = if mobile::active() {
                     [x + w - 130.0, y - 50.0, 130.0, 44.0]
                 } else {
@@ -254,7 +235,6 @@ impl Screen for Preview {
                     hit::Hit::Key(KeyCode::Space),
                     false,
                 );
-                // The speed beside it, when no mod sets it.
                 if !mobile::active() && state.cfg.mods.rate_override().is_none() {
                     crate::screens::select::song_select::rate_stepper(
                         canvas,

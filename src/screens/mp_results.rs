@@ -1,10 +1,6 @@
-//! A multiplayer match's results: every player's score for the room's map. The results are
-//! the session's (`State::mp`), which the lobby shows too (the last winner).
-
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// The match's results up.
 pub(crate) struct MpResults;
 
 impl MpResults {
@@ -74,7 +70,6 @@ impl Screen for MpResults {
         if repeat || state.handle_global_key(code, window) {
             return;
         }
-        // Results stay on the session so the lobby can show the last winner.
         if matches!(
             code,
             KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape

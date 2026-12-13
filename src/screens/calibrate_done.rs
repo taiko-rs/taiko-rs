@@ -1,23 +1,16 @@
-//! The VSync calibration result: what was measured, the offset it suggests, and keys to
-//! take it (Enter), leave it (Esc), go again (R) or change the click's tempo (Left/Right).
-
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// The result of a calibration run.
 pub(crate) struct CalibrateDone {
     pub(crate) estimate: calibrate::Estimate,
-    /// Where calibrating was started from, and goes back to.
     pub(crate) back: Scene,
 }
 
 impl CalibrateDone {
-    /// The result screen of a run, as a scene.
     pub(crate) fn scene(estimate: calibrate::Estimate, back: Scene) -> Scene {
         Scene::new(CalibrateDone { estimate, back })
     }
 
-    /// Goes back to where calibrating was started from; with `apply`, the suggestion is taken.
     pub(crate) fn leave(self, state: &mut State, apply: bool) {
         state.stop_audio();
         let CalibrateDone { estimate, back } = self;
@@ -29,7 +22,6 @@ impl CalibrateDone {
         state.scene = back;
     }
 
-    /// Takes the screen apart for `leave`, leaving it empty.
     fn take(&mut self) -> CalibrateDone {
         CalibrateDone {
             estimate: self.estimate,
@@ -83,7 +75,6 @@ impl Screen for CalibrateDone {
             KeyCode::Enter | KeyCode::NumpadEnter => self.take().leave(state, true),
             KeyCode::Escape => self.take().leave(state, false),
             KeyCode::KeyR => {
-                // Again, the same kind, going back to the same place in the end.
                 state.scene = self.take().back;
                 state.start_calibration_as(true);
             }

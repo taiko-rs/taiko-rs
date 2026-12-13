@@ -1,35 +1,23 @@
-//! Waiting for a multiplayer match to start: the room's map loads, the server is told it
-//! did, and at the start time the server set the match begins (`screens::mp_play`).
-
 use super::event_chat::EventChat;
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// The match's map loading, then the count to its start.
 pub(crate) struct MpWait {
     rx: Job<Loaded>,
     loaded: Option<Box<(Beatmap, Arc<Track>)>>,
-    /// When the match starts, once the server has said.
     pub(crate) start: Option<Instant>,
     last_tick: Option<u32>,
-    /// The library entry actually loaded for this match (picked freestyle difficulty or host map).
     pub(crate) entry: usize,
-    /// The map left the library while waiting (e.g. library refreshed).
     pub(crate) gone: bool,
-    /// Map time the match starts at.
     from: Option<f64>,
-    /// Defense co-op match (never ranked or saved).
     defense: bool,
     event: Option<(u8, taiko_proto::last_man::RoundRules)>,
-    /// The Last Man round whose map is still on its way here: the card waits on it, without a
-    /// map to load, until the server prepares the round (`MpWait::scene` takes over).
     fetching: Option<u8>,
     waiting_visuals: Option<last_man::WaitingVisuals>,
     pub(crate) chat: EventChat,
 }
 
 impl MpWait {
-    /// Waiting for the match on `entry` (`rx` loading it), from map time `from`.
     pub(crate) fn scene(
         rx: Job<Loaded>,
         entry: usize,
@@ -53,7 +41,6 @@ impl MpWait {
         })
     }
 
-    /// The Last Man's card between rounds, before round `round` is prepared for us.
     pub(crate) fn fetching(round: u8) -> Scene {
         Scene::new(MpWait {
             rx: Job::default(),
@@ -83,7 +70,6 @@ impl MpWait {
         self.event.is_some() || self.fetching.is_some()
     }
 
-    /// Hands the card's chat and backdrop on to the screen that waits for the prepared round.
     pub(crate) fn carry_over(&mut self, from: &mut MpWait) {
         self.chat = std::mem::take(&mut from.chat);
         if let Some(visuals) = from.waiting_visuals.take() {
@@ -109,7 +95,6 @@ impl Screen for MpWait {
         "multiplayer match"
     }
 
-    /// The match's own (`State::presence_text` asks `in_match`, as for the match itself).
     fn presence(&self, _state: &State) -> Option<(String, String)> {
         None
     }
@@ -235,7 +220,6 @@ impl Screen for MpWait {
                 .as_ref()
                 .and_then(|s| s.map.as_ref())
                 .and_then(|m| m.defense);
-            // Defense is played on the Maze, whatever else bent the lane.
             let mut mods = std::mem::take(&mut state.pending_mods);
             if defense.is_some_and(|d| d.maze) && !mods.has(mods::Mod::Maze) {
                 mods.toggle(mods::Mod::Maze);

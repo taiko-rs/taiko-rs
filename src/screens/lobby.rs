@@ -1,11 +1,7 @@
-//! A multiplayer room's lobby: its players, the map the host picked, the chat, and the
-//! host's keys for the room. The room is the session's (`State::mp`).
-
 use super::mp_menu::MULTIPLAYER_TAB;
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// The room's lobby up.
 pub(crate) struct Lobby;
 
 impl Lobby {
@@ -24,7 +20,6 @@ impl Screen for Lobby {
         "lobby"
     }
 
-    /// The room's (`State::presence_text` says the lobby when in a room).
     fn presence(&self, _state: &State) -> Option<(String, String)> {
         None
     }
@@ -33,7 +28,6 @@ impl Screen for Lobby {
         true
     }
 
-    /// The multiplayer tab, as the menu is.
     fn tab(&self) -> Option<usize> {
         Some(MULTIPLAYER_TAB)
     }
@@ -70,7 +64,6 @@ impl Screen for Lobby {
             window,
             ..
         } = key;
-        // A chat line being typed in the lobby takes the keys (function keys still work).
         if state.mp.as_ref().is_some_and(|s| s.chat_input.is_some()) {
             let function_key = matches!(
                 code,
@@ -194,7 +187,6 @@ impl Screen for Lobby {
             state.guessr_key(code);
             return;
         }
-        // The host typing a new password (K): it takes the keys until Enter or Esc.
         if let Some(typed) = &mut s.edit_password {
             match code {
                 KeyCode::Enter | KeyCode::NumpadEnter => {
@@ -265,7 +257,6 @@ impl Screen for Lobby {
             }
             KeyCode::KeyT => state.focus_lobby_chat(),
             KeyCode::KeyP if s.map_entry.is_some() => state.open_preview_over(Lobby::scene()),
-            // Defense: C turns it on or off, 1-5 step its rules.
             KeyCode::KeyC
             | KeyCode::Digit1
             | KeyCode::Digit2
@@ -298,7 +289,6 @@ impl Screen for Lobby {
                     }
                     (None, None) => {
                         m.defense = Some(net::Defense::DEFAULT);
-                        // Defense plays one chart together.
                         m.freestyle = false;
                         tr!(
                             "Defense co-op on: 1-5 change its rules",
@@ -324,16 +314,12 @@ impl Screen for Lobby {
                         return;
                     }
                 };
-                // Defense takes the host's mods for everyone; an ordinary match, the speed's
-                // (or all of them, when the host took them).
                 let mods = state.cfg.mods.lobby(m.defense, m.host_mods);
                 m.mods = mods.list();
                 (m.multiverse, m.shapeshift) = mod_settings(mods);
                 s.client.send(net::ClientMsg::SelectMap(m));
                 state.toast(text);
             }
-            // F: the host takes the mods for everyone, or gives them back (each player's own,
-            // starting from the ones the host had).
             KeyCode::KeyF if s.is_host() && !s.in_match => {
                 let Some(mut m) = s.map.clone() else {
                     state.toast(tr!("pick a map first (M)").into());
@@ -370,8 +356,6 @@ impl Screen for Lobby {
                 s.client.send(net::ClientMsg::SelectMap(m));
                 state.toast(text.into());
             }
-            // V: freestyle, each player on a difficulty of the set they pick, or back to the
-            // host's for all.
             KeyCode::KeyV if s.is_host() && !s.in_match => {
                 let Some(mut m) = s.map.clone() else {
                     state.toast(tr!("pick a map first (M)").into());
@@ -405,7 +389,6 @@ impl Screen for Lobby {
                 s.client.send(net::ClientMsg::SelectMap(m));
                 state.toast(text.into());
             }
-            // The room: K types a new password, L steps how many players it takes.
             KeyCode::KeyK if s.is_host() && !s.in_match => s.edit_password = Some(String::new()),
             KeyCode::KeyL if s.is_host() && !s.in_match => {
                 let list = net::RoomSettings::SLOTS;
@@ -413,7 +396,6 @@ impl Screen for Lobby {
                     .iter()
                     .position(|&n| n == s.slots)
                     .unwrap_or(list.len() - 1);
-                // Never below who's in it already.
                 let next = list
                     .iter()
                     .cycle()
@@ -435,7 +417,6 @@ impl Screen for Lobby {
                     state.toast(tr!("you need the map to spectate").into());
                 }
             }
-            // Before a match: watch it (and the next ones) instead of playing.
             KeyCode::KeyS if !s.in_match => {
                 let on = !s.me().is_some_and(|p| p.spectator);
                 s.ready = false;
@@ -449,8 +430,6 @@ impl Screen for Lobby {
                     .into(),
                 );
             }
-            // Missing the map: from the host by default (fast, works for any map), the
-            // mirrors with M or Shift+D.
             KeyCode::KeyD | KeyCode::KeyM
                 if !s.have_map
                     && s.map.is_some()
@@ -545,7 +524,6 @@ impl Screen for Lobby {
             }
             None => return Some(MpMenu::scene()),
         }
-        // Both lobbies show the chat: what came while the player was away is read once back.
         if let Some(s) = &mut state.mp {
             s.chat_unread = 0;
         }

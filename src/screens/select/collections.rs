@@ -1,7 +1,3 @@
-//! Collections in the song select: the list of them (Ctrl+L, the "Collection" button), putting
-//! the selected difficulty or song in one (its right-click menu, a long press on a phone), and
-//! making, renaming, moving, deleting and copying them.
-
 #[allow(unused_imports)]
 use crate::*;
 
@@ -9,8 +5,6 @@ use crate::collections::{self, BadName, Finder, MapRef, Own};
 use crate::ui::{NameFor, Naming, PickList, Shown};
 
 impl State {
-    /// Lists the collections (with osu!'s brought in again first, once `db` is read) and the
-    /// library's maps in each. Returns whether the collection list was refreshed.
     pub(crate) fn show_collections(&mut self, db: Option<&osudb::OsuDb>) -> bool {
         let now = unix_now();
         let mirrored =
@@ -26,7 +20,6 @@ impl State {
                 self.collections = all;
                 self.collections_read = true;
             }
-            // Without the database: the player's own from this run, and osu!'s as they are now.
             None => {
                 let osu = match db {
                     Some(db) => collections::from_osu(db),
@@ -54,8 +47,6 @@ impl State {
         true
     }
 
-    /// Song select's list of `self.collections`: the player's own, then osu!'s with maps here.
-    /// The one shown stays shown.
     pub(crate) fn list_collections(&mut self) {
         if self.collections.is_empty() {
             self.select.collections.clear();
@@ -63,14 +54,12 @@ impl State {
             self.select.collection = None;
             return;
         }
-        // The one shown, else the one kept from the last run (osu!'s can come later).
         let shown = self
             .select
             .collection
             .and_then(|k| self.select.collections.get(k))
             .map(|c| (c.name.clone(), c.own))
             .or_else(|| kept_collection(&self.cfg.collection));
-        // The player's own follow their maps when they're moved or updated.
         let finder = Finder::new(&self.library);
         let own = collections::own_len(&self.collections);
         let mut moved = false;
@@ -103,8 +92,6 @@ impl State {
         self.remember_collection();
     }
 
-    /// Keeps the collection shown in config.txt for the next run. One that isn't here (yet:
-    /// osu!'s are read later) stays kept until another is picked.
     pub(crate) fn remember_collection(&mut self) {
         let Some(c) = self
             .select
@@ -120,7 +107,6 @@ impl State {
         }
     }
 
-    /// Shows every song again from now on, and keeps that for the next run.
     fn forget_collection(&mut self) {
         self.select.collection = None;
         if !self.cfg.collection.is_empty() {
@@ -129,7 +115,6 @@ impl State {
         }
     }
 
-    /// Where song select's collection `k` is in `self.collections`.
     fn collection_at(&self, k: usize) -> Option<usize> {
         let c = self.select.collections.get(k)?;
         let source = if c.own {
@@ -142,8 +127,6 @@ impl State {
             .position(|s| s.source == source && s.name == c.name)
     }
 
-    /// Keeps the player's own collections in `taiko.db`, lists them again, and the songs shown
-    /// if the one shown changed.
     fn collections_changed(&mut self) {
         if !self.keep_own_collections() && !cfg!(test) {
             self.toast(
@@ -159,8 +142,7 @@ impl State {
         self.select.refilter(&self.library);
     }
 
-    /// Writes the player's own collections to `taiko.db`; whether they were. Not before they
-    /// were read from it: what this run has would replace what's there.
+    // Guard against overwriting taiko.db before collections have been loaded.
     fn keep_own_collections(&mut self) -> bool {
         if !self.collections_read {
             return false;
@@ -178,8 +160,6 @@ impl State {
         self.select.picker = Some(self.select.collection.map(|c| c + 1).unwrap_or(0));
     }
 
-    /// From the song's right-click menu: the player's collections to put the menu's difficulty
-    /// (or its whole song) in.
     pub(crate) fn start_collecting(&mut self, whole: bool) {
         let Some(i) = self.select.menu_map() else {
             return;
@@ -200,7 +180,6 @@ impl State {
         self.select.picker = Some(0);
     }
 
-    /// Ctrl+K: the player's collections to put the selected difficulty in.
     pub(crate) fn collect_selected(&mut self) {
         if let Some(i) = self.select.selected() {
             self.select.list = PickList::AddTo(vec![i]);
@@ -208,7 +187,6 @@ impl State {
         }
     }
 
-    /// Row `i` of a collections list picked.
     pub(crate) fn pick_collection_row(&mut self, i: usize) {
         let own = self.select.own_collections();
         match self.select.list.clone() {
@@ -255,7 +233,6 @@ impl State {
         }
     }
 
-    /// What can be done with song select's collection `k` (its "..." or Tab).
     pub(crate) fn open_collection_menu(&mut self, k: usize) {
         if k < self.select.collections.len() {
             self.select.list = PickList::Manage(k);
@@ -268,7 +245,6 @@ impl State {
         self.select.picker = Some((k + 1).min(self.select.collections.len()));
     }
 
-    /// Row `row` of collection `k`'s own list.
     fn manage_collection(&mut self, k: usize, row: usize) {
         let Some(c) = self.select.collections.get(k) else {
             return;
@@ -305,7 +281,6 @@ impl State {
         self.select.naming = Some(Naming { text, then });
     }
 
-    /// Keys while a collection's name is typed: Enter keeps it, Esc doesn't.
     pub(crate) fn collection_naming_key(&mut self, code: KeyCode, text: Option<&str>) {
         let Some(naming) = &mut self.select.naming else {
             return;
@@ -352,8 +327,6 @@ impl State {
         }
     }
 
-    /// Library entries `maps` as a collection keeps them; the ones whose file can't be read are
-    /// left out.
     fn map_refs(&self, maps: &[usize]) -> Vec<(usize, MapRef)> {
         maps.iter()
             .filter_map(|&i| Some((i, MapRef::of(self.library.get(i)?)?)))
@@ -404,7 +377,6 @@ impl State {
             return Ok(());
         };
         Own(&mut self.collections).rename(at, name)?;
-        // The list keeps showing it under its new name.
         if self.select.collection == Some(k) {
             self.select.collections[k].name =
                 name.trim().chars().take(collections::MAX_NAME).collect();
@@ -420,7 +392,6 @@ impl State {
         };
         let to = Own(&mut self.collections).shift(at, up);
         self.collections_changed();
-        // The cursor goes with it.
         self.back_to_collections(to);
     }
 
@@ -451,7 +422,6 @@ impl State {
         self.toast(tr!("copied to your collections as {name}", "コレクション「{name}」としてコピーしました", "Скопировано в ваши коллекции под именем «{name}»"; [] [name]));
     }
 
-    /// osu!'s `collection.db` beside a Songs folder in use (by its `osu!.db`), if there's one.
     fn osu_collection_db(&self) -> Option<PathBuf> {
         self.song_dirs
             .iter()
@@ -460,7 +430,6 @@ impl State {
             .map(|p| p.join("collection.db"))
     }
 
-    /// Writes the player's own collections into osu!'s `collection.db`, unless osu! is open.
     fn export_collections(&mut self) {
         let Some(path) = self.osu_collection_db() else {
             return;
@@ -478,7 +447,6 @@ impl State {
         }
         let finder = Finder::new(&self.library);
         let library = &self.library;
-        // Each map's MD5 now: a map updated in place has another.
         let md5_of = |m: &MapRef| {
             finder
                 .at(m)
@@ -517,7 +485,6 @@ impl State {
         self.toast(text);
     }
 
-    /// Downloads the sets of collection `k`'s maps that aren't here (the ones with a set ID).
     fn download_missing(&mut self, k: usize) {
         let Some(at) = self.collection_at(k) else {
             return;
@@ -541,7 +508,6 @@ impl State {
             n => tr!("downloading {n} sets", "{n} セットをダウンロード中", "Скачивается наборов — {n}"; [] [n]),
         });
         for (id, folder) in sets {
-            // "123 Artist - Title", as osu! names a set's folder.
             let name = folder
                 .split_once(' ')
                 .filter(|(n, _)| n.parse::<u32>().is_ok())
@@ -565,7 +531,6 @@ impl State {
         }
     }
 
-    /// Puts `maps` in the player's collection `k`, or takes them out if they're all in it.
     fn collect(&mut self, k: usize, maps: &[usize]) {
         let Some(at) = self.collection_at(k) else {
             return;
@@ -586,7 +551,6 @@ impl State {
         });
     }
 
-    /// Keys on an open collections list (not the sorts).
     pub(crate) fn collections_list_key(&mut self, code: KeyCode, cursor: usize) {
         let row = cursor
             .checked_sub(1)
@@ -621,7 +585,6 @@ impl State {
         }
     }
 
-    /// Moving through an open list, picking a row and closing it.
     pub(crate) fn list_key(&mut self, code: KeyCode, cursor: usize) {
         let n = self.select.picker_len().max(1);
         match code {
@@ -645,7 +608,6 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-/// A collection's name being typed, over the song select.
 pub(crate) fn draw_collection_naming(c: &mut Canvas, naming: &Naming) {
     c.hits.clear();
     let w = c.width;
@@ -737,8 +699,6 @@ pub(crate) fn draw_collection_naming(c: &mut Canvas, naming: &Naming) {
     );
 }
 
-/// The collection kept in config.txt (`own:<name>` or `osu:<name>`): its name, and whether it's
-/// the player's own.
 fn kept_collection(kept: &str) -> Option<(String, bool)> {
     let (source, name) = kept.split_once(':')?;
     let own = match source {
@@ -763,8 +723,6 @@ mod tests {
         s.use_library(vec![tja], None);
         s.collections.clear();
 
-        // Creating a new collection from a TJA chart must not create an empty collection
-        // or show a misleading "put in ..., a new collection" toast.
         assert!(s.new_collection("My TJA", &[0]).is_ok());
         assert!(
             s.collections.is_empty(),
@@ -776,7 +734,6 @@ mod tests {
             "expected clear TJA notice toast, got: {toast:?}"
         );
 
-        // Existing collection: toggling a TJA chart also gives the clear TJA notice.
         assert!(s.new_collection("Existing", &[]).is_ok());
         assert_eq!(s.collections.len(), 1);
         s.collect(0, &[0]);

@@ -1,26 +1,15 @@
-//! Moving taiko.rs's maps out of osu!'s Songs folder (`custom::migrate`): offered once over
-//! song select when some are found there, and any time from Settings > Library, which also
-//! moves them back. The moves run in the background; what is keyed by a map's path (when it was
-//! last played, the editor's recent maps) follows them, and the song list is read again.
-
 #[allow(unused_imports)]
 use crate::*;
 
 use crate::custom::migrate::{self, Found, Moved};
 use crate::ui::MoveAsk;
 
-/// What a background look or move brings back.
 pub(crate) enum MoveJob {
-    /// The look found these (`asked`: from settings, which moves them at once).
     Found(Vec<Found>, bool),
-    /// These moved (`back`: to osu!'s Songs folder), and why the rest couldn't.
     Moved(Vec<Moved>, Vec<String>, bool),
 }
 
 impl State {
-    /// Each frame: once in a game's life, with the song list read, looks for taiko.rs's maps in
-    /// osu!'s Songs folder unless that was offered already; then picks up what a look or move
-    /// brought.
     pub(crate) fn poll_custom_move(&mut self) {
         if !self.cfg.custom_move_asked
             && !self.custom_move_looked
@@ -41,8 +30,6 @@ impl State {
         }
     }
 
-    /// Looks in the background for taiko.rs's maps in the Songs folders. `asked`: from
-    /// settings: they're moved as soon as they're found.
     pub(crate) fn look_for_custom_maps(&mut self, asked: bool) {
         if self.custom_move.is_busy() {
             if asked {
@@ -75,7 +62,6 @@ impl State {
                     .into(),
                 );
             } else {
-                // Nothing to offer: no need to look at every start.
                 self.cfg.custom_move_asked = true;
                 self.cfg.save();
             }
@@ -93,9 +79,7 @@ impl State {
         }
     }
 
-    /// Moves `found` into taiko.rs's own folder in the background.
     fn start_custom_move(&mut self, mut found: Vec<Found>) {
-        // Only a set folder right in one of the Songs folders, never one of them.
         let roots = self.song_dirs.clone();
         found.retain(|f| {
             !roots.contains(&f.folder)
@@ -120,7 +104,6 @@ impl State {
         });
     }
 
-    /// Settings > Library: moves what was moved back to osu!'s Songs folder.
     pub(crate) fn move_custom_maps_back(&mut self) {
         if self.custom_move.is_busy() {
             self.look_for_custom_maps(true);
@@ -144,7 +127,6 @@ impl State {
         });
     }
 
-    /// The moves are done: what is kept by a map's path follows it, and the list is read again.
     fn custom_maps_moved(&mut self, moved: Vec<Moved>, failed: Vec<String>, back: bool) {
         let pairs: Vec<(PathBuf, PathBuf)> = moved
             .iter()
@@ -167,7 +149,6 @@ impl State {
             if recent_moved {
                 self.cfg.save();
             }
-            // Where the sets are has changed under the website's answers: asked again.
             for (from, _) in &pairs {
                 self.select.custom_folder.remove(from);
             }
@@ -176,7 +157,7 @@ impl State {
             let scanning = self.scan.is_running();
             self.refresh_library(false);
             if !scanning {
-                // Its "N new, N gone" would only say the move again, less clearly.
+                // Silent check avoids repeating the move count as "N new, N gone".
                 self.scan.check_silently();
             }
         }
@@ -205,8 +186,6 @@ impl State {
         }
     }
 
-    /// Keys while the move is offered: Left / Right (or Tab) choose between Not now and Move
-    /// (picked at first), Enter or Space does it, Esc is Not now.
     pub(crate) fn move_ask_key(&mut self, code: KeyCode, repeat: bool) {
         let Some(ask) = &mut self.select.moving else {
             return;
@@ -230,7 +209,6 @@ impl State {
         }
     }
 
-    /// The offer's Move.
     pub(crate) fn confirm_custom_move(&mut self) {
         let Some(ask) = self.select.moving.take() else {
             return;
@@ -240,7 +218,6 @@ impl State {
         self.start_custom_move(ask.found);
     }
 
-    /// The offer's Not now: it isn't offered again; settings have it.
     fn decline_custom_move(&mut self) {
         self.select.moving = None;
         self.cfg.custom_move_asked = true;
@@ -256,8 +233,6 @@ impl State {
     }
 }
 
-/// The offer over song select: how many sets and how big, where they go, Not now beside Move
-/// (picked at first).
 pub(crate) fn draw_move_ask(c: &mut Canvas, ask: &MoveAsk) {
     c.hits.clear();
     let w = c.width;

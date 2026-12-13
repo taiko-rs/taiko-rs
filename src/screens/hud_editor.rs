@@ -1,12 +1,7 @@
-//! The interface editor: where each part of the play's interface goes, its size, colour and
-//! presets, on a made-up play (`State::hud_sample`), opened from settings.
-
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// The interface editor up.
 pub(crate) struct HudEdit {
-    /// Where it was opened from, and goes back to.
     back: Scene,
     pub(crate) ed: hud_edit::Editor,
 }
@@ -94,7 +89,6 @@ impl Screen for HudEdit {
         match self.ed.key(code, text, mods, &mut state.cfg) {
             hud_edit::Outcome::Nothing => {}
             hud_edit::Outcome::Toast(text) => state.toast(text),
-            // `State::close_hud_editor`, from in here.
             hud_edit::Outcome::Close => {
                 state.cfg.save();
                 state.hud_sample = None;
