@@ -1,5 +1,5 @@
 pub use taiko_logic::tko::{
-    TKO_VERSION, clips, format, gimmick, graph, path, runtime, scroll, track,
+    TKO_VERSION, clips, effects, format, gimmick, graph, path, runtime, scroll, track,
 };
 
 static CALM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

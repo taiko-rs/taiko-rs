@@ -7,7 +7,8 @@ use super::look::{self, Look};
 use super::{Btn, Drag, Mode, View, inside};
 use crate::hit::Canvas;
 use crate::render::rgba;
-use crate::tko::gimmick::{FieldProp, NoteProp, PropGroup};
+use crate::tko::effects::{FIELD_PARAMS, NOTE_PARAMS};
+use crate::tko::gimmick::PropGroup;
 use crate::tko::graph::{Category, Kind, Node, Port, Target};
 use crate::tko::recipes::Recipe;
 
@@ -650,24 +651,22 @@ impl View {
                     .and_then(|id| self.ed.node(id))
                     .and_then(|n| n.target);
                 let col_w = (w - 16.0) / 4.0;
-                let groups: Vec<FieldProp> = Vec::new();
-                drop(groups);
                 for (k, grp) in PropGroup::ALL.iter().enumerate() {
                     let gx = x + 8.0 + k as f32 * col_w;
                     c.text(gx, y + 8.0, 6.5, rgba(0xF0B64A, 1.0), grp.label());
                     let mut ry = y + 20.0;
-                    for p in FieldProp::ALL.iter().filter(|p| p.group() == *grp) {
+                    for spec in FIELD_PARAMS.iter().filter(|s| s.group == *grp) {
                         let rect = [gx, ry, col_w - 6.0, 15.0];
-                        let t = Target::Field(*p);
+                        let t = Target::Field(spec.prop);
                         self.button(
                             c,
                             rect,
-                            p.name(),
+                            spec.param.name,
                             Btn::N(NAct::SetTarget(t)),
                             current == Some(t),
                         );
                         self.tips
-                            .push((rect, format!("{}\n{}", p.name(), p.about())));
+                            .push((rect, format!("{}\n{}", spec.param.name, spec.about)));
                         ry += 17.0;
                     }
                 }
@@ -716,18 +715,18 @@ impl View {
                         false,
                     );
                     let mut ry = y + 20.0;
-                    for p in NoteProp::ALL {
+                    for spec in &NOTE_PARAMS {
                         let rect = [gx, ry, col_w - 6.0, 15.0];
-                        let t = Target::Group(g, p);
+                        let t = Target::Group(g, spec.prop);
                         self.button(
                             c,
                             rect,
-                            p.name(),
+                            spec.param.name,
                             Btn::N(NAct::SetTarget(t)),
                             current == Some(t),
                         );
                         self.tips
-                            .push((rect, format!("{}\n{}", p.name(), p.about())));
+                            .push((rect, format!("{}\n{}", spec.param.name, spec.about)));
                         ry += 17.0;
                     }
                 }
