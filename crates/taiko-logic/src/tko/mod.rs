@@ -1,4 +1,5 @@
 pub mod clips;
+pub mod effects;
 pub mod format;
 pub mod gimmick;
 pub mod graph;

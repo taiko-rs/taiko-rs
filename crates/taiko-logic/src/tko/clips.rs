@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use super::effects::{self, CopyParam, Param, Unit};
 use super::gimmick::{FieldProp, NoteProp};
 use super::track::Ease;
 
@@ -119,54 +120,51 @@ impl CopyProp {
         CopyProp::LaneFade,
     ];
 
+    pub const COUNT: usize = Self::ALL.len();
+
     #[inline]
-    pub fn name(self) -> &'static str {
-        match self {
-            CopyProp::Show => "show",
-            CopyProp::X => "x",
-            CopyProp::Y => "y",
-            CopyProp::Turn => "turn",
-            CopyProp::Zoom => "zoom",
-            CopyProp::LaneFade => "lane_fade",
-        }
-    }
-
-    pub fn default_value(self) -> f64 {
-        match self {
-            CopyProp::Zoom => 1.0,
-            _ => 0.0,
-        }
-    }
-
-    pub fn range(self) -> (f64, f64) {
-        match self {
-            CopyProp::Show | CopyProp::LaneFade => (0.0, 1.0),
-            CopyProp::X | CopyProp::Y => (-2000.0, 2000.0),
-            CopyProp::Turn => (-3600.0, 3600.0),
-            CopyProp::Zoom => (0.05, 8.0),
-        }
+    pub const fn index(self) -> usize {
+        self as usize
     }
 
     #[inline]
-    pub fn about(self) -> &'static str {
-        match self {
-            CopyProp::Show => {
-                "Shows a copy of the playfield behind it: 0 none, 1 solid. Only the real one is played; the copy just shows the same notes."
-            }
-            CopyProp::X => {
-                "Slides the copy right of the playfield (left below 0), in virtual units."
-            }
-            CopyProp::Y => {
-                "Slides the copy below the playfield (above it below 0), in virtual units."
-            }
-            CopyProp::Turn => {
-                "Turns the copy about the middle of the screen, in degrees: 180 is upside down with the drum on the right."
-            }
-            CopyProp::Zoom => {
-                "How big the copy is: the amount adds to 1, so -0.5 is half the size."
-            }
-            CopyProp::LaneFade => "How see-through the copy's lane is: 1 leaves only its notes.",
-        }
+    pub const fn spec(self) -> &'static CopyParam {
+        &effects::COPY_PARAMS[self as usize]
+    }
+
+    #[inline]
+    pub const fn param(self) -> &'static Param {
+        &self.spec().param
+    }
+
+    #[inline]
+    pub fn from_name(name: &str) -> Option<CopyProp> {
+        effects::copy_prop_by_name(name)
+    }
+
+    #[inline]
+    pub const fn name(self) -> &'static str {
+        self.spec().param.name
+    }
+
+    #[inline]
+    pub const fn unit(self) -> Unit {
+        self.spec().param.unit
+    }
+
+    #[inline]
+    pub const fn default_value(self) -> f64 {
+        self.spec().param.default
+    }
+
+    #[inline]
+    pub const fn range(self) -> (f64, f64) {
+        self.spec().param.range()
+    }
+
+    #[inline]
+    pub const fn about(self) -> &'static str {
+        self.spec().about
     }
 }
 
@@ -407,19 +405,16 @@ impl Clip {
                 .map(Target::Lane);
         }
         if let Some(p) = self.what.strip_prefix("copy.") {
-            let p = CopyProp::ALL.into_iter().find(|q| q.name() == p)?;
+            let p = CopyProp::from_name(p)?;
             let k = (self.group as usize).saturating_sub(1).min(MAX_COPIES - 1);
             return Some(Target::Copy(k, p));
         }
         if let Some(p) = self.what.strip_prefix("notes.") {
-            let p = NoteProp::ALL.into_iter().find(|q| q.name() == p)?;
+            let p = NoteProp::from_name(p)?;
             let g = (self.group > 0).then(|| self.group as usize - 1);
             return Some(Target::Notes(g, p));
         }
-        FieldProp::ALL
-            .into_iter()
-            .find(|p| p.name() == self.what)
-            .map(Target::Field)
+        FieldProp::from_name(&self.what).map(Target::Field)
     }
 
     pub fn is_dynamic(&self) -> bool {
