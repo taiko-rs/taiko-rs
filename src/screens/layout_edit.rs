@@ -7,15 +7,13 @@ use crate::*;
 /// The playfield area's editor up.
 pub(crate) struct LayoutEdit {
     /// Where it was opened from, and goes back to.
-    back: Box<Scene>,
+    back: Scene,
 }
 
 impl State {
     pub(crate) fn open_layout_editor(&mut self) {
         let back = std::mem::replace(&mut self.scene, SongSelect::scene());
-        self.scene = Scene::Other(Box::new(LayoutEdit {
-            back: Box::new(back),
-        }));
+        self.scene = Scene::new(LayoutEdit { back });
     }
 }
 
@@ -102,7 +100,7 @@ impl Screen for LayoutEdit {
             }
             KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape => {
                 state.cfg.save();
-                state.scene = *std::mem::replace(&mut self.back, Box::new(SongSelect::scene()));
+                state.scene = std::mem::replace(&mut self.back, SongSelect::scene());
                 return;
             }
             _ => return,

@@ -62,7 +62,7 @@ impl State {
 
 impl SongSelect {
     pub(crate) fn scene() -> Scene {
-        Scene::Other(Box::new(SongSelect))
+        Scene::new(SongSelect)
     }
 }
 

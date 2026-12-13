@@ -200,6 +200,7 @@ use library::{
 };
 use multiplayer::{lobby_seed, map_info, mod_settings, use_mod_settings};
 use screens::editor_home::EditorHome;
+use screens::fmt_time;
 use screens::hud_editor::HudEdit;
 use screens::loading::Loading;
 use screens::lobby::Lobby;
@@ -212,6 +213,7 @@ use screens::mp_wait::MpWait;
 use screens::play::{FAIL_RESTART_LINGER, PlayScreen, draw_spectate_all, pause_label, pause_width};
 use screens::preview::Preview;
 use screens::results::{ResultsScreen, results_job, results_title};
+use screens::screen::Scene;
 use screens::select::leaderboard::{
     BOARD_HEAD, BOARD_ROW, BoardLine, BoardScope, BoardShown, COLUMN_TAB_H, ColumnTab, ScopeView,
     draw_board_section, draw_column_tabs, draw_divider, draw_leaderboard, draw_online_leaderboard,
@@ -228,7 +230,6 @@ use screens::settings::{
 use screens::spectate::{Spectate, SpectateView};
 use screens::video_edit::VideoEdit;
 use screens::watch::Watch;
-use screens::{fmt_time, shows_own_background};
 use services::jobs::Job;
 #[cfg(not(windows))]
 use services::system::file_uri;
@@ -236,12 +237,6 @@ use services::system::{map_url, open_url, profile_url};
 use video::no_ffmpeg;
 
 type Loaded = Result<(Beatmap, Arc<Track>), String>;
-
-enum Scene {
-    /// A screen that lives outside lib.rs (`screens::screen`): song select is
-    /// `screens::select::SongSelect`.
-    Other(Box<dyn screens::screen::Screen>),
-}
 
 /// How slowly a new background comes in on the main menu, where it's the whole picture.
 const MENU_BACKGROUND_FADE_MS: f32 = 900.0;
@@ -509,7 +504,7 @@ struct State {
     calibration_over: bool,
     /// The scene the settings were opened over, while they are up (`State::behind_settings`);
     /// closing them goes back to it. Left over when the settings went another way.
-    behind: Option<Box<Scene>>,
+    behind: Option<Scene>,
     audio: Option<Engine>,
     toast: Option<Toast>,
     /// What an input method (Japanese, ...) is composing, not typed yet: shown until it's
@@ -1180,7 +1175,7 @@ impl State {
 
     /// Screens that go idle after a while: menus and lists, never a song or an open dialog.
     fn idle_allowed(&self) -> bool {
-        (self.scene.is_select() || self.scene.screen().is_some_and(|s| s.idle_allowed()))
+        (self.scene.is_select() || self.scene.idle_allowed())
             && !self.quit_asked
             && self.confirm.is_none()
             && self.crash.is_none()
@@ -1205,7 +1200,7 @@ impl State {
 
     /// Scenes that use the gameplay present mode; everything else is a menu.
     fn in_song(&self) -> bool {
-        self.scene.screen().is_some_and(|s| s.in_song())
+        self.scene.in_song()
     }
 
     /// The frame rate cap (0 = none). The pause menu gets no more frames than the screen shows:
@@ -1244,11 +1239,12 @@ impl State {
     /// The player is hitting notes (the gameplay present mode's job): not a replay or autoplay,
     /// not waiting for a multiplayer match to start.
     fn player_plays(&self) -> bool {
-        match &self.scene {
-            Scene::Other(s) if s.song_play().is_some() => self.game().is_some_and(|game| {
+        if self.scene.song_play().is_some() {
+            self.game().is_some_and(|game| {
                 game.replay().is_none() && !self.auto && !game.mods().has(mods::Mod::Autoplay)
-            }),
-            Scene::Other(s) => s.holds_game(),
+            })
+        } else {
+            self.scene.holds_game()
         }
     }
 
@@ -1369,13 +1365,10 @@ impl State {
                 })
                 .map(|m| m.rate)
         });
-        let lobby = self
-            .behind_settings()
-            .is_some_and(|back| back.screen().is_some_and(|s| s.room_lobby()))
-            || self
-                .scene
-                .screen()
-                .is_some_and(|s| s.over_lobby() || s.in_room() || s.spectating());
+        let lobby = self.behind_settings().is_some_and(|back| back.room_lobby())
+            || self.scene.over_lobby()
+            || self.scene.in_room()
+            || self.scene.spectating();
         if let Some(p) = &self.player {
             return p.rate();
         }
@@ -1895,12 +1888,9 @@ impl State {
                 }
             }
         }
-        let free = (self.scene.is_select()
-            || self
-                .scene
-                .screen()
-                .is_some_and(|s| s.song_select() || s.opens_score_links()))
-            && self.mp.is_none();
+        let free =
+            (self.scene.is_select() || self.scene.song_select() || self.scene.opens_score_links())
+                && self.mp.is_none();
         if self.scan.is_running() || !free {
             return;
         }
@@ -1993,12 +1983,9 @@ impl State {
     }
 
     fn poll_set_link(&mut self) {
-        let free = (self.scene.is_select()
-            || self
-                .scene
-                .screen()
-                .is_some_and(|s| s.song_select() || s.opens_score_links()))
-            && self.mp.is_none();
+        let free =
+            (self.scene.is_select() || self.scene.song_select() || self.scene.opens_score_links())
+                && self.mp.is_none();
         if self.scan.is_running() || !free {
             return;
         }
@@ -2387,12 +2374,10 @@ impl State {
         {
             return Some(entry);
         }
-        let lobby = match &self.scene {
-            Scene::Other(s) if s.settings() => self
-                .behind
-                .as_deref()
-                .is_some_and(|back| back.screen().is_some_and(|s| s.room_lobby())),
-            Scene::Other(s) => s.over_lobby() || s.in_room() || s.spectating(),
+        let lobby = if self.scene.settings() {
+            self.behind.as_ref().is_some_and(|back| back.room_lobby())
+        } else {
+            self.scene.over_lobby() || self.scene.in_room() || self.scene.spectating()
         };
         if lobby && self.mp.as_ref().is_some_and(|room| room.last_man.is_some()) {
             return self.last_man_preview_map().and_then(|(_, entry)| entry);
@@ -2440,7 +2425,7 @@ impl State {
 
     /// A song is being loaded to be played.
     fn loading_song(&self) -> bool {
-        self.scene.screen().is_some_and(|s| s.loads_song())
+        self.scene.loads_song()
     }
 
     /// Android: the app went to the background (or came back). The menus' music and the player
@@ -2600,10 +2585,10 @@ impl State {
     /// Which menu screen is showing, if one is. Songs, loading and the editors aren't: going into
     /// or out of them never glitches, so nothing gets in the way of a play.
     fn menu_screen(&self) -> Option<u8> {
-        match self.scene {
-            Scene::Other(ref sel) if sel.select_screen() && self.on_menu() => Some(0),
-            Scene::Other(ref sel) if sel.select_screen() => Some(1),
-            Scene::Other(ref s) => s.menu_screen(),
+        if self.scene.select_screen() {
+            Some(if self.on_menu() { 0 } else { 1 })
+        } else {
+            self.scene.menu_screen()
         }
     }
 
@@ -3075,15 +3060,16 @@ impl State {
     /// The game of the song, match or calibration up; None on any other screen (the settings
     /// over its pause menu included).
     fn game(&self) -> Option<&Play> {
-        match &self.scene {
-            Scene::Other(s) if s.holds_game() => self.play.as_deref(),
-            _ => None,
+        if self.scene.holds_game() {
+            self.play.as_deref()
+        } else {
+            None
         }
     }
 
     /// A calibration run is up: Some(true) the vsync compensation's (by sight).
     fn calibration_run(&self) -> Option<bool> {
-        self.scene.screen().and_then(|s| s.calibration())
+        self.scene.calibration()
     }
 
     /// Drops the game when its scene has gone. The settings over its pause menu keep it, and so
@@ -3093,13 +3079,16 @@ impl State {
         let mut scene = &self.scene;
         // The way back: an editor to the settings, the settings to what they were opened over.
         for _ in 0..4 {
-            match scene.screen() {
-                Some(s) if s.holds_game() => return,
-                Some(s) if s.back_scene().is_some() => scene = s.back_scene().unwrap(),
-                Some(s) if s.settings() && self.behind.is_some() => {
-                    scene = self.behind.as_deref().unwrap();
-                }
-                _ => break,
+            if scene.holds_game() {
+                return;
+            } else if let Some(back) = scene.back_scene() {
+                scene = back;
+            } else if scene.settings()
+                && let Some(behind) = &self.behind
+            {
+                scene = behind;
+            } else {
+                break;
             }
         }
         self.play = None;
@@ -3636,7 +3625,7 @@ impl State {
     /// settings and no multiplayer room to drop out of.
     fn can_restart(&self) -> bool {
         let scene = self.behind_settings().unwrap_or(&self.scene);
-        (scene.is_select() || scene.screen().is_some_and(|s| s.update_corner()))
+        (scene.is_select() || scene.update_corner())
             && self.mp.is_none()
             && !self.startup_blocking()
     }
@@ -3711,10 +3700,9 @@ impl State {
     /// once it's installed (which waits for a moment that costs the player nothing).
     fn draw_update(&mut self, c: &mut Canvas) {
         // What's new, top right in the menus (left of the update badge when there is one).
-        let menus = (self.scene.is_select() || self.in_settings())
-            || self.scene.screen().is_some_and(|s| s.update_corner());
+        let menus = (self.scene.is_select() || self.in_settings()) || self.scene.update_corner();
         // Elsewhere (the results) the profile alone, and no restart to update from there.
-        let account_only = !menus && self.scene.screen().is_some_and(|s| s.account_corner());
+        let account_only = !menus && self.scene.account_corner();
         if (menus || account_only)
             && !self.mobile_bar()
             && !self.startup_blocking()
@@ -3953,16 +3941,18 @@ impl State {
     // ponytail: Play and song select's preview only (and their settings); multiplayer /
     // spectating keep your skin.
     fn follow_map_skin(&mut self) {
-        let entry = match &self.scene {
-            Scene::Other(s) if s.song_play().is_some() => s.song_play().map(|p| p.0),
-            Scene::Other(sel) if sel.select_screen() => self.preview_target(),
-            Scene::Other(s) if s.map_from_song_select() => self.preview_target(),
-            Scene::Other(s) if s.settings() => match self.behind.as_deref() {
+        let entry = if let Some((entry, _)) = self.scene.song_play() {
+            Some(entry)
+        } else if self.scene.select_screen() || self.scene.map_from_song_select() {
+            self.preview_target()
+        } else if self.scene.settings() {
+            match self.behind.as_ref() {
                 Some(b) if b.is_play() => b.song_play().map(|p| p.0),
                 Some(b) if b.is_select() => self.preview_target(),
                 _ => None,
-            },
-            _ => None,
+            }
+        } else {
+            None
         };
         let dir = entry
             .and_then(|e| self.library.get(e))
@@ -3982,30 +3972,34 @@ impl State {
         if let Some(e) = self.scene.screen_as::<MapEditor>() {
             return e.view.ed.path.parent().map(Path::to_path_buf);
         }
-        let entry = match &self.scene {
+        let entry = if self.scene.previews_remote() {
             // A custom map's preview may show its own pictures (the results' covers come from
             // their own folder, `pictures::COVER_PREFIX`).
-            Scene::Other(s) if s.previews_remote() => {
-                return self
-                    .browse
-                    .shown
-                    .and_then(|i| self.browse.remote.get(i))
-                    .and_then(|e| e.path.parent())
-                    .map(Path::to_path_buf);
-            }
-            Scene::Other(s) if s.song_play().is_some() => s.song_play()?.0,
+            return self
+                .browse
+                .shown
+                .and_then(|i| self.browse.remote.get(i))
+                .and_then(|e| e.path.parent())
+                .map(Path::to_path_buf);
+        } else if let Some((entry, _)) = self.scene.song_play() {
+            entry
+        } else if self.scene.in_match() {
             // A match, played or spectated: the difficulty played (host's when spectating).
-            Scene::Other(s) if s.in_match() => s
+            self.scene
                 .map_entry()
-                .or_else(|| self.mp.as_ref()?.playing_entry())?,
-            Scene::Other(s) if s.spectating() => self.mp.as_ref()?.map_entry?,
+                .or_else(|| self.mp.as_ref()?.playing_entry())?
+        } else if self.scene.spectating() {
+            self.mp.as_ref()?.map_entry?
+        } else if self.scene.watching() {
             // A friend's play: the library's copy of the map.
-            Scene::Other(s) if s.watching() => s.watched_map()?,
-            Scene::Other(s) if s.settings() => match self.behind.as_deref() {
+            self.scene.watched_map()?
+        } else if self.scene.settings() {
+            match self.behind.as_ref() {
                 Some(b) if b.is_play() => b.song_play()?.0,
                 _ => return None,
-            },
-            _ => return None,
+            }
+        } else {
+            return None;
         };
         self.library
             .get(entry)
@@ -4433,42 +4427,44 @@ impl State {
                 .unwrap_or_default();
             return Some((tr!("AFK", "離席中", "Отошёл").into(), song));
         }
-        Some(match &self.scene {
-            Scene::Other(s) if s.in_match() => in_match()?,
+        Some(if self.scene.in_match() {
+            in_match()?
+        } else if self.scene.presence_first() {
             // Anywhere else while in a room (its lobby, or song select picking its map).
-            Scene::Other(s) if s.presence_first() => s.presence(self)?,
-            _ if self.mp.is_some() => lobby(self.mp.as_ref()?),
-            Scene::Other(sel) if sel.select_screen() && self.player.is_some() => {
-                let song = self
-                    .player
-                    .as_ref()
-                    .and_then(|p| p.list.entry())
-                    .and_then(|i| self.library.get(i))
-                    .map(Entry::label);
-                (
-                    tr!("Listening to music", "音楽を聴いている", "Слушает музыку").into(),
-                    song.unwrap_or_default(),
-                )
-            }
-            _ if self.on_menu() => {
-                let song = self
-                    .idle_song()
-                    .map(|(title, artist)| format!("{artist} - {title}"))
-                    .unwrap_or_default();
-                (
-                    tr!("In the main menu", "メインメニュー", "В главном меню").into(),
-                    song,
-                )
-            }
-            Scene::Other(s) if s.presence(self).is_some() => s.presence(self).unwrap_or_default(),
-            _ => (
+            self.scene.presence(self)?
+        } else if let Some(room) = self.mp.as_ref() {
+            lobby(room)
+        } else if self.scene.select_screen() && self.player.is_some() {
+            let song = self
+                .player
+                .as_ref()
+                .and_then(|p| p.list.entry())
+                .and_then(|i| self.library.get(i))
+                .map(Entry::label);
+            (
+                tr!("Listening to music", "音楽を聴いている", "Слушает музыку").into(),
+                song.unwrap_or_default(),
+            )
+        } else if self.on_menu() {
+            let song = self
+                .idle_song()
+                .map(|(title, artist)| format!("{artist} - {title}"))
+                .unwrap_or_default();
+            (
+                tr!("In the main menu", "メインメニュー", "В главном меню").into(),
+                song,
+            )
+        } else if let Some(presence) = self.scene.presence(self) {
+            presence
+        } else {
+            (
                 tr!("Choosing a song", "曲を選んでいます", "Выбирает песню").into(),
                 self.select
                     .selected()
                     .and_then(|i| self.library.get(i))
                     .map(|e| e.label())
                     .unwrap_or_default(),
-            ),
+            )
         })
     }
 
@@ -4534,30 +4530,25 @@ impl State {
         if let Some(run) = self.scene.screen_mut::<screens::calibration::Calibration>() {
             let back = run.take_back();
             self.stop_audio();
-            self.scene = *back;
+            self.scene = back;
             return;
         }
-        match std::mem::replace(&mut self.scene, SongSelect::scene()) {
-            other @ Scene::Other(_) if other.screen().is_some_and(|s| s.calibrating()) => {
-                // The result screen leaves on its own keys.
-                self.scene = other;
-                let key = if apply {
-                    KeyCode::Enter
-                } else {
-                    KeyCode::Escape
-                };
-                self.screen_key(screens::screen::Key {
-                    code: key,
-                    repeat: false,
-                    text: None,
-                    at: Instant::now(),
-                    window: None,
-                });
-            }
-            other => {
-                self.stop_audio();
-                self.scene = other;
-            }
+        if self.scene.calibrating() {
+            // The result screen leaves on its own keys.
+            let key = if apply {
+                KeyCode::Enter
+            } else {
+                KeyCode::Escape
+            };
+            self.screen_key(screens::screen::Key {
+                code: key,
+                repeat: false,
+                text: None,
+                at: Instant::now(),
+                window: None,
+            });
+        } else {
+            self.stop_audio();
         }
     }
 
@@ -4610,26 +4601,29 @@ impl State {
 
     /// The map played now, or whose results are up (its own offset is what -/+ and O change).
     fn song_entry(&self) -> Option<usize> {
-        match &self.scene {
-            Scene::Other(s) if s.map_entry().is_some() => s.map_entry(),
+        if let Some(entry) = self.scene.map_entry() {
+            Some(entry)
+        } else if self.scene.in_room() && !self.scene.room_lobby() {
             // The room's map is the song of its match, of the wait for it and of its results;
             // the lobby only shows it.
-            Scene::Other(s) if s.in_room() && !s.room_lobby() => {
-                self.mp.as_ref().and_then(|s| s.playing_entry())
-            }
-            _ => None,
+            self.mp.as_ref().and_then(|s| s.playing_entry())
+        } else {
+            None
         }
     }
 
     /// The map whose offset applies on this screen (also the selected one, for the preview).
     fn offset_entry(&self) -> Option<usize> {
-        match &self.scene {
-            Scene::Other(s) if s.spectating() => self.mp.as_ref().and_then(|s| s.map_entry),
-            Scene::Other(s) if s.room_lobby() => self.mp.as_ref().and_then(|s| s.playing_entry()),
-            Scene::Other(s) if s.watching() => s.watched_map(),
-            Scene::Other(sel) if sel.select_screen() => self.select.selected(),
-            Scene::Other(s) if s.map_from_song_select() => self.select.selected(),
-            _ => self.song_entry(),
+        if self.scene.spectating() {
+            self.mp.as_ref().and_then(|s| s.map_entry)
+        } else if self.scene.room_lobby() {
+            self.mp.as_ref().and_then(|s| s.playing_entry())
+        } else if self.scene.watching() {
+            self.scene.watched_map()
+        } else if self.scene.select_screen() || self.scene.map_from_song_select() {
+            self.select.selected()
+        } else {
+            self.song_entry()
         }
     }
 
@@ -5125,13 +5119,13 @@ impl State {
     /// Gameplay hides the pointer once it has been still for a second; menus (and the pause
     /// menu) always show it.
     fn cursor_hidden(&self, now: Instant) -> bool {
-        let playing = match &self.scene {
-            Scene::Other(s) if s.holds_game() => {
-                self.game().is_some_and(|game| game.paused().is_none())
-            }
+        let playing = if self.scene.holds_game() {
+            self.game().is_some_and(|game| game.paused().is_none())
+        } else if self.scene.watching() {
             // Watching: hidden unless the friends overlay is open (it needs the pointer).
-            Scene::Other(s) if s.watching() => !self.social.open,
-            _ => false,
+            !self.social.open
+        } else {
+            false
         };
         // The idle screen all the way in: nothing to point at.
         if self.idle.amount() >= 1.0 {
@@ -5146,7 +5140,7 @@ impl State {
 
     /// Scenes where the playfield area can be moved and resized with the mouse.
     fn area_editable(&self) -> bool {
-        self.scene.is_play() || self.scene.screen().is_some_and(|s| s.area_editable())
+        self.scene.is_play() || self.scene.area_editable()
     }
 
     fn refresh_presets(&mut self) {
@@ -5539,8 +5533,7 @@ impl State {
             return;
         }
         if self.area_editable()
-            && (self.cfg.wheel_resizes_playfield
-                || self.scene.screen().is_some_and(|s| s.wheel_scales_area()))
+            && (self.cfg.wheel_resizes_playfield || self.scene.wheel_scales_area())
         {
             self.cfg.playfield_area = self.cfg.playfield_area.scaled(1.05f32.powi(notches));
             self.cfg.save();
@@ -5587,60 +5580,47 @@ impl State {
                 .clamp(0, self.board_max as i64) as usize;
             return;
         }
-        match &self.scene {
-            Scene::Other(sel)
-                if sel.select_screen()
-                    && self.preview_on_top(vx, vy)
-                    && self.preview.time_at(vx, vy).is_some() =>
-            {
+        if self.scene.select_screen() {
+            if self.preview_on_top(vx, vy) && self.preview.time_at(vx, vy).is_some() {
                 self.preview
-                    .seek_by(notches as f64 * 5000.0, self.audio.as_ref())
-            }
-            Scene::Other(sel) if sel.select_screen() && self.select.picker.is_some() => {
+                    .seek_by(notches as f64 * 5000.0, self.audio.as_ref());
+            } else if self.select.picker.is_some() {
                 let n = self.select.picker_len() as i32;
                 self.select.picker = self
                     .select
                     .picker
                     .map(|c| (c as i32 - notches).clamp(0, n - 1) as usize);
+            } else {
+                self.select.scroll_by(-notches, &self.library);
             }
-            Scene::Other(sel) if sel.select_screen() => {
-                self.select.scroll_by(-notches, &self.library)
-            }
-            Scene::Other(s)
-                if s.previews_remote()
-                    && self.preview_on_top(vx, vy)
-                    && self.preview.time_at(vx, vy).is_some() =>
-            {
+        } else if self.scene.previews_remote() {
+            if self.preview_on_top(vx, vy) && self.preview.time_at(vx, vy).is_some() {
                 self.preview
-                    .seek_by(notches as f64 * 5000.0, self.audio.as_ref())
+                    .seek_by(notches as f64 * 5000.0, self.audio.as_ref());
+            } else {
+                self.browse.scroll_by(notches);
             }
-            Scene::Other(s) if s.previews_remote() => self.browse.scroll_by(notches),
-            Scene::Other(s) if s.settings() && self.settings_ui.dropdown.is_some() => {
-                if let Some(dd) = &mut self.settings_ui.dropdown {
-                    dd.wheel(notches);
-                }
+        } else if self.scene.settings() {
+            if let Some(dd) = &mut self.settings_ui.dropdown {
+                dd.wheel(notches);
+            } else if let Some(p) = &mut self.settings_ui.choices {
+                p.move_cursor(-notches);
+            } else {
+                self.settings_ui.scroll_by(-notches);
             }
-            Scene::Other(s) if s.settings() && self.settings_ui.choices.is_some() => {
-                if let Some(p) = &mut self.settings_ui.choices {
-                    p.move_cursor(-notches);
-                }
-            }
-            Scene::Other(s) if s.settings() => self.settings_ui.scroll_by(-notches),
-            _ => {}
         }
     }
 
     /// Whether touches play the drum now (a song or calibration running, not paused); otherwise
     /// the first finger works as the mouse.
     fn touch_drums(&self) -> bool {
-        match &self.scene {
-            Scene::Other(s) if s.song_play().is_some() => self
-                .game()
-                .is_some_and(|game| game.paused().is_none() && !self.watching_play(game)),
-            Scene::Other(s) if s.holds_game() => {
-                self.game().is_some_and(|game| game.paused().is_none())
-            }
-            _ => false,
+        if self.scene.song_play().is_some() {
+            self.game()
+                .is_some_and(|game| game.paused().is_none() && !self.watching_play(game))
+        } else if self.scene.holds_game() {
+            self.game().is_some_and(|game| game.paused().is_none())
+        } else {
+            false
         }
     }
 
@@ -6566,17 +6546,20 @@ impl State {
 
     /// What's on screen, and the map, for a crash report (`CRASH_SCENE`).
     fn note_scene_for_crashes(&self) {
-        let screen = match &self.scene {
-            Scene::Other(sel) if sel.select_screen() && self.on_menu() => "main menu",
-            Scene::Other(sel) if sel.select_screen() => "song select",
-            Scene::Other(s) if s.song_play().is_some() => {
-                if self.game().is_some_and(|game| game.replay().is_some()) {
-                    "watching a replay"
-                } else {
-                    "playing"
-                }
+        let screen = if self.scene.select_screen() {
+            if self.on_menu() {
+                "main menu"
+            } else {
+                "song select"
             }
-            Scene::Other(s) => s.activity(),
+        } else if self.scene.song_play().is_some() {
+            if self.game().is_some_and(|game| game.replay().is_some()) {
+                "watching a replay"
+            } else {
+                "playing"
+            }
+        } else {
+            self.scene.activity()
         };
         let map = self
             .offset_entry()
@@ -6720,11 +6703,7 @@ impl State {
         scene
             .song_play()
             .map(|p| p.0)
-            .or_else(|| {
-                scene
-                    .screen()
-                    .and_then(|s| s.map_entry().filter(|_| s.in_match()))
-            })
+            .or_else(|| scene.map_entry().filter(|_| scene.in_match()))
             .or_else(|| self.mp.as_ref().and_then(|s| s.playing_entry()))
             .and_then(|i| self.library.get(i))
             .is_some_and(Entry::is_tja)
@@ -6733,11 +6712,10 @@ impl State {
     /// The map of the live play, as the server is told it.
     fn live_map(&self) -> Option<online::PlayedMap> {
         let scene = self.behind_settings().unwrap_or(&self.scene);
-        let entry = scene.song_play().map(|p| p.0).or_else(|| {
-            scene
-                .screen()
-                .and_then(|s| s.map_entry().filter(|_| s.in_match()))
-        });
+        let entry = scene
+            .song_play()
+            .map(|p| p.0)
+            .or_else(|| scene.map_entry().filter(|_| scene.in_match()));
         if let Some(e) = entry.and_then(|i| self.library.get(i)) {
             return Some(online::PlayedMap {
                 hash: e.hash(),
@@ -6816,7 +6794,7 @@ impl State {
     fn follow_attempt(&mut self) {
         let scene = self.behind_settings().unwrap_or(&self.scene);
         let from = scene.song_play().and_then(|(_, from)| from);
-        let in_match = scene.screen().is_some_and(|s| s.in_match());
+        let in_match = scene.in_match();
         let Some(g) = self.play.as_deref() else {
             return;
         };
@@ -7864,21 +7842,20 @@ impl State {
                     .choices
                     .as_ref()
                     .is_some_and(Choices::searchable))
-            || self.scene.screen().is_some_and(|s| s.typing())
+            || self.scene.typing()
             || self.settings_ui.editing.is_some()
             || self.player.as_ref().is_some_and(|p| p.searching)
             || self.random_setup.is_some()
             || self.preset_naming.is_some()
             || self.select.naming.is_some()
-            || self.scene.screen().is_some_and(|s| s.typing())
+            || self.scene.typing()
             || self
                 .universe_setup
                 .as_ref()
                 .is_some_and(|u| u.typing.is_some())
             || (self.mod_select.is_none()
                 && !self.on_menu()
-                && (self.scene.is_select()
-                    || self.scene.screen().is_some_and(|s| s.tab().is_some())))
+                && (self.scene.is_select() || self.scene.tab().is_some()))
             || (self.in_settings()
                 && self.settings_ui.binding.is_none()
                 && self.settings_ui.choices.is_none()
@@ -7898,7 +7875,7 @@ impl State {
             || self.random_setup.is_some()
             || self.preset_naming.is_some()
             || self.select.naming.is_some()
-            || self.scene.screen().is_some_and(|s| s.typing())
+            || self.scene.typing()
             || self
                 .universe_setup
                 .as_ref()
@@ -8159,26 +8136,24 @@ impl State {
         if self.social_keys() {
             return Some(self.social.input.clone()).filter(|t| !t.is_empty());
         }
-        match &self.scene {
-            Scene::Other(sel)
-                if sel.select_screen()
-                    && !self.select.filter.is_empty()
-                    && self.select.selected().is_none() =>
-            {
+        if self.scene.select_screen() {
+            if !self.select.filter.is_empty() && self.select.selected().is_none() {
                 Some(self.select.filter.clone())
+            } else {
+                self.select
+                    .selected()
+                    .and_then(|i| self.library.get(i))
+                    .map(Entry::label)
             }
-            Scene::Other(sel) if sel.select_screen() => self
-                .select
-                .selected()
-                .and_then(|i| self.library.get(i))
-                .map(Entry::label),
-            Scene::Other(s) if s.previews_remote() => self.browse.selected().map(|s| {
+        } else if self.scene.previews_remote() {
+            self.browse.selected().map(|s| {
                 format!(
                     "{} - {}  https://osu.ppy.sh/beatmapsets/{}",
                     s.artist, s.title, s.id
                 )
-            }),
-            _ => None,
+            })
+        } else {
+            None
         }
     }
 
@@ -8591,7 +8566,7 @@ impl State {
 
     /// Showing a song, its background dimmed by the background dim setting.
     fn dims_background(&self) -> bool {
-        self.scene.is_play() || self.scene.screen().is_some_and(|s| s.dims_background())
+        self.scene.is_play() || self.scene.dims_background()
     }
 
     /// What the window is cleared to under the background: black in a song when the background
@@ -8664,7 +8639,7 @@ impl State {
     /// Song select, or a screen that is part of it (its fullscreen preview, the download tab):
     /// the song list's pointer, the preview panel and the map's stars work there.
     fn in_song_select(&self) -> bool {
-        self.scene.is_select() || self.scene.screen().is_some_and(|s| s.song_select())
+        self.scene.is_select() || self.scene.song_select()
     }
 
     /// Whether a chart is currently open in the map editor (directly, or paused behind a test
@@ -8826,10 +8801,7 @@ impl State {
         if self.hotkey_place(code).is_some()
             && ((self.in_song() && pressed == self.cfg.interface_key)
                 || (!self.in_settings()
-                    && !self
-                        .scene
-                        .screen()
-                        .is_some_and(|s| s.editor() || s.keeps_preset_keys())
+                    && !(self.scene.editor() || self.scene.keeps_preset_keys())
                     && self.cfg.preset_keys.contains(&pressed)))
         {
             self.key_inner(code, repeat, text, at, window);
@@ -8992,7 +8964,7 @@ impl State {
     /// a search.
     fn hotkey_place(&self, code: KeyCode) -> Option<keys::Place> {
         let busy = self.startup_blocking()
-            || self.scene.screen().is_some_and(|s| s.takes_every_key())
+            || self.scene.takes_every_key()
             || self.profile.is_some()
             || self.medals.is_some()
             || self.unlock.showing()
@@ -9027,22 +8999,20 @@ impl State {
         {
             return None;
         }
-        Some(match &self.scene {
-            Scene::Other(sel) if sel.select_screen() && self.on_menu() => keys::Place::Other,
-            Scene::Other(sel)
-                if sel.select_screen()
-                    && self.select.picker.is_none()
-                    && self.select.menu.is_none() =>
-            {
+        Some(if self.scene.select_screen() {
+            if !self.on_menu() && self.select.picker.is_none() && self.select.menu.is_none() {
                 keys::Place::Select
+            } else {
+                keys::Place::Other
             }
-            Scene::Other(s)
-                if s.song_play().is_some() && self.game().is_some_and(|g| g.paused().is_some()) =>
-            {
+        } else if self.scene.song_play().is_some() {
+            if self.game().is_some_and(|g| g.paused().is_some()) {
                 keys::Place::Paused
+            } else {
+                keys::Place::Play
             }
-            Scene::Other(s) if s.song_play().is_some() => keys::Place::Play,
-            Scene::Other(s) => s.key_place().unwrap_or(keys::Place::Other),
+        } else {
+            self.scene.key_place().unwrap_or(keys::Place::Other)
         })
     }
 
@@ -9141,10 +9111,7 @@ impl State {
         if !repeat
             && !self.clicked_key
             && !self.in_settings()
-            && !self
-                .scene
-                .screen()
-                .is_some_and(|s| s.editor() || s.keeps_preset_keys())
+            && !(self.scene.editor() || self.scene.keeps_preset_keys())
             && self.settings_ui.dropdown.is_none()
             && let Some(i) = self
                 .cfg
@@ -9354,7 +9321,7 @@ impl State {
         }
         {
             // The Download tab and Journey cached maps preview non-library maps through the same preview.
-            let browsing = self.scene.screen().is_some_and(|s| s.previews_remote());
+            let browsing = self.scene.previews_remote();
             let in_journey = self.scene.screen_is::<screens::journey::JourneyScreen>();
             // Journey's map: its library index when it's a library map, so the preview follows
             // it rather than song select's selection; nothing while it's downloading.
@@ -9393,7 +9360,7 @@ impl State {
             }
             // The lobby's map panel shows the autoplay of its map too (not on a phone).
             let lobby_preview = !mobile::active()
-                && self.scene.screen().is_some_and(|s| s.room_lobby())
+                && self.scene.room_lobby()
                 && self
                     .mp
                     .as_ref()
@@ -9411,11 +9378,11 @@ impl State {
                     .is_some_and(|r| r.results.opened.is_some() && r.results.music.is_none())
                 || self.behind_settings().is_some_and(|prev| {
                     prev.is_select()
-                        || prev.screen().is_some_and(|s| s.room_lobby())
+                        || prev.room_lobby()
                         || prev.screen_is::<Preview>()
                         || prev.screen_is::<screens::journey::JourneyScreen>()
                 })
-                || self.scene.screen().is_some_and(|s| s.tab().is_some());
+                || self.scene.tab().is_some();
             let (entries, selected): (&[library::Entry], Option<usize>) = if browsing {
                 (&self.browse.remote, self.browse.shown)
             } else if let Some(entry) = journey_cached_entry {
@@ -9428,8 +9395,10 @@ impl State {
             let rate = self.preview_rate();
             self.preview.kiai_effects = self.cfg.kiai_effects;
             self.preview.hide_drum = !self.cfg.preview_drum;
-            self.preview.own_background =
-                shows_own_background(self.behind_settings().unwrap_or(&self.scene));
+            self.preview.own_background = self
+                .behind_settings()
+                .unwrap_or(&self.scene)
+                .shows_own_background();
             self.preview.autoplay = self.cfg.autoplay;
             self.preview.player = self.player.is_some();
             self.preview.menu = self.on_menu();
@@ -9500,22 +9469,18 @@ impl State {
                 self.poll_set_status(now);
             }
             let has_bg = self.preview.has_background;
-            self.bg_brightness = match self.scene {
-                _ if !has_bg => 0.0,
-                _ if self.dims_background() => 1.0 - self.cfg.bg_dim,
-                _ if self.on_menu() => {
-                    if self.player.is_some() {
-                        0.25
-                    } else {
-                        0.5
-                    }
-                }
+            self.bg_brightness = if !has_bg {
+                0.0
+            } else if self.dims_background() {
+                1.0 - self.cfg.bg_dim
+            } else if self.on_menu() {
+                if self.player.is_some() { 0.25 } else { 0.5 }
+            } else if self.scene.is_select() && !self.select.legacy && !self.select.classic {
                 // Song select in the main menu's look: darker, so a bright picture doesn't wash
                 // the screen out round the list and the column.
-                _ if self.scene.is_select() && !self.select.legacy && !self.select.classic => {
-                    SELECT_BG_BRIGHTNESS
-                }
-                Scene::Other(ref s) => s.background_dim().unwrap_or(0.35),
+                SELECT_BG_BRIGHTNESS
+            } else {
+                self.scene.background_dim().unwrap_or(0.35)
             };
             self.bg_brightness *= 1.0 - idle::DARKEN * self.idle.amount();
         }
@@ -9734,10 +9699,12 @@ impl State {
             capture = Some(format!("wall-{:.0}.png", self.wall_shots.pop().unwrap()));
         }
         if self.shots.is_some() && self.stats.frames > 5 {
-            let screen = match self.scene {
-                Scene::Other(ref sel) if sel.select_screen() => Some("select"),
-                _ if self.scene.screen_is::<ResultsScreen>() => Some("results"),
-                _ => None,
+            let screen = if self.scene.select_screen() {
+                Some("select")
+            } else if self.scene.screen_is::<ResultsScreen>() {
+                Some("results")
+            } else {
+                None
             };
             if let Some(name) = screen
                 && let Some(pos) = self.pending_screen_shots.iter().position(|&s| s == name)
@@ -9760,13 +9727,13 @@ impl State {
             self.pick_to_edit = false;
         }
         // A song or a replay opened by any road leaves the menu behind.
-        if self.scene.is_play() || self.scene.screen().is_some_and(|s| s.closes_main_menu()) {
+        if self.scene.is_play() || self.scene.closes_main_menu() {
             self.main_menu = None;
         }
         // Back from calibrating: on with the guide.
         if self.guide.after.is_some()
             && self.calibration_run().is_none()
-            && !self.scene.screen().is_some_and(|s| s.calibrating())
+            && !self.scene.calibrating()
         {
             self.guide.page = self.guide.after.take();
         }
@@ -9843,47 +9810,43 @@ impl State {
             phase,
             playing && self.cfg.kiai_effects && self.preview.kiai(),
         );
-        match &mut self.scene {
-            Scene::Other(_) => {
-                let frame = screens::screen::Frame {
-                    now,
-                    preview_target,
-                    lobby_host,
-                    size_label: &size_label,
-                    lobby_download,
-                    visual_offset,
-                    hidden,
-                    on_menu,
-                    dt,
-                };
-                if let Some(s) = self.draw_screen(canvas, &frame) {
-                    next = Some(s);
-                }
-                // The front door's frame may ask for something, done once the frame is drawn.
-                if let Some(h) = self.scene.screen_mut::<EditorHome>() {
-                    home_out = h.out.take();
-                }
-                // So may the play's.
-                if let Some(p) = self.scene.screen_mut::<PlayScreen>() {
-                    let out = std::mem::take(&mut p.out);
-                    if out.capture.is_some() {
-                        capture = out.capture;
-                    }
-                    test_over = out.test_over;
-                    fail_restart = out.fail_restart;
-                }
-                // So may the editor's.
-                if let Some(e) = self.scene.screen_mut::<MapEditor>() {
-                    let out = std::mem::take(&mut e.out);
-                    editor_reload = out.reload;
-                    editor_test = out.test;
-                    editor_folder = out.folder;
-                    editor_renamed = out.renamed;
-                    folder_news = out.folder_news;
-                    editor_new_diff = out.new_diff;
-                    editor_open = out.open;
-                }
+        let frame = screens::screen::Frame {
+            now,
+            preview_target,
+            lobby_host,
+            size_label: &size_label,
+            lobby_download,
+            visual_offset,
+            hidden,
+            on_menu,
+            dt,
+        };
+        if let Some(s) = self.draw_screen(canvas, &frame) {
+            next = Some(s);
+        }
+        // The front door's frame may ask for something, done once the frame is drawn.
+        if let Some(h) = self.scene.screen_mut::<EditorHome>() {
+            home_out = h.out.take();
+        }
+        // So may the play's.
+        if let Some(p) = self.scene.screen_mut::<PlayScreen>() {
+            let out = std::mem::take(&mut p.out);
+            if out.capture.is_some() {
+                capture = out.capture;
             }
+            test_over = out.test_over;
+            fail_restart = out.fail_restart;
+        }
+        // So may the editor's.
+        if let Some(e) = self.scene.screen_mut::<MapEditor>() {
+            let out = std::mem::take(&mut e.out);
+            editor_reload = out.reload;
+            editor_test = out.test;
+            editor_folder = out.folder;
+            editor_renamed = out.renamed;
+            folder_news = out.folder_news;
+            editor_new_diff = out.new_diff;
+            editor_open = out.open;
         }
         // A screen just opened comes up out of black, its background too.
         if let Some(ms) = &mut self.screen_fade {
@@ -10323,9 +10286,7 @@ impl State {
             let i = i.lock().unwrap();
             i.len() < self.library.len() || i.iter().any(Option::is_none)
         });
-        let map_loading = match &self.scene {
-            Scene::Other(s) => s.loading(),
-        };
+        let map_loading = self.scene.loading();
         let live_pp =
             self.scene.plays_song() && self.game().is_some_and(|game| game.live_pp_busy());
         [
@@ -11077,9 +11038,7 @@ impl State {
     /// Song select goes to the maps just added, whatever its filters. During a game they're only
     /// listed: the cursor stays where the player left it.
     fn reveal_maps(&mut self, maps: Vec<PathBuf>) {
-        if !(self.scene.is_play() || self.scene.screen().is_some_and(|s| s.in_match()))
-            && self.mp.is_none()
-        {
+        if !(self.scene.is_play() || self.scene.in_match()) && self.mp.is_none() {
             self.select.reveal(&self.library, maps);
         } else {
             self.select.pin(&self.library, maps);
@@ -11198,8 +11157,7 @@ impl State {
         self.mod_select.is_none()
             && self.settings_ui.dropdown.is_none()
             && !self.mobile_over_preview()
-            && !(self.scene.screen().is_some_and(|s| s.previews_remote())
-                && self.browse.menu.is_some())
+            && !(self.scene.previews_remote() && self.browse.menu.is_some())
             && matches!(self.hit_at(x, y), Some(hit::Hit::Preview))
     }
 
@@ -11224,9 +11182,9 @@ impl State {
     /// Switches between the top bar's tabs (songs, settings, multiplayer) from the screens that
     /// show it.
     fn goto_tab(&mut self, tab: usize) {
-        let settings_from_menu = self.behind_settings().is_some_and(|prev| {
-            prev.is_select() || prev.screen().is_some_and(|s| s.tab().is_some())
-        });
+        let settings_from_menu = self
+            .behind_settings()
+            .is_some_and(|prev| prev.is_select() || prev.tab().is_some());
         match (self.scene.is_select(), tab) {
             (true, 1) => self.open_settings(),
             (true, 2) => {
@@ -11247,21 +11205,13 @@ impl State {
                 self.open_download();
             }
             // Another tab than its own.
-            (_, tab)
-                if self
-                    .scene
-                    .screen()
-                    .and_then(|s| s.tab())
-                    .is_some_and(|own| own != tab) =>
-            {
-                match tab {
-                    0 => self.show_songs(),
-                    1 => self.open_settings(),
-                    2 => self.open_multiplayer(),
-                    3 => self.open_download(),
-                    _ => {}
-                }
-            }
+            (_, tab) if self.scene.tab().is_some_and(|own| own != tab) => match tab {
+                0 => self.show_songs(),
+                1 => self.open_settings(),
+                2 => self.open_multiplayer(),
+                3 => self.open_download(),
+                _ => {}
+            },
             _ => {}
         }
     }

@@ -7,7 +7,7 @@ use crate::*;
 /// The interface editor up.
 pub(crate) struct HudEdit {
     /// Where it was opened from, and goes back to.
-    back: Box<Scene>,
+    back: Scene,
     pub(crate) ed: hud_edit::Editor,
 }
 
@@ -15,20 +15,17 @@ impl State {
     pub(crate) fn open_hud_editor(&mut self) {
         let back = std::mem::replace(&mut self.scene, SongSelect::scene());
         let ed = hud_edit::Editor::new(&self.cfg);
-        self.scene = Scene::Other(Box::new(HudEdit {
-            back: Box::new(back),
-            ed,
-        }));
+        self.scene = Scene::new(HudEdit { back, ed });
     }
 
     pub(crate) fn close_hud_editor(&mut self) {
         let back = self
             .scene
             .screen_mut::<HudEdit>()
-            .map(|h| std::mem::replace(&mut h.back, Box::new(SongSelect::scene())));
+            .map(|h| std::mem::replace(&mut h.back, SongSelect::scene()));
         self.cfg.save();
         self.hud_sample = None;
-        self.scene = back.map_or(SongSelect::scene(), |back| *back);
+        self.scene = back.unwrap_or_else(SongSelect::scene);
     }
 
     pub(crate) fn hud_outcome(&mut self, outcome: hud_edit::Outcome) {
@@ -101,7 +98,7 @@ impl Screen for HudEdit {
             hud_edit::Outcome::Close => {
                 state.cfg.save();
                 state.hud_sample = None;
-                state.scene = *std::mem::replace(&mut self.back, Box::new(SongSelect::scene()));
+                state.scene = std::mem::replace(&mut self.back, SongSelect::scene());
             }
         }
     }

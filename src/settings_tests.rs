@@ -1790,10 +1790,7 @@ fn scroll_speed_changes_between_songs_only() {
     s.scene = screens::play::PlayScreen::scene(0, None);
     s.key(KeyCode::F3, false, None, now, None);
     assert_eq!(s.cfg.scroll_speed, faster);
-    s.behind = Some(Box::new(std::mem::replace(
-        &mut s.scene,
-        SongSelect::scene(),
-    )));
+    s.behind = Some(std::mem::replace(&mut s.scene, SongSelect::scene()));
     s.scene = crate::screens::settings::SettingsScreen::scene();
     s.adjust_setting(settings::Item::ScrollSpeed, -1, None);
     assert_eq!(s.cfg.scroll_speed, faster);

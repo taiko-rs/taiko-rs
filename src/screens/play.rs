@@ -304,12 +304,12 @@ impl PlayScreen {
     }
 
     pub(crate) fn scene_slice(entry: usize, from: Option<f64>, to: Option<f64>) -> Scene {
-        Scene::Other(Box::new(PlayScreen {
+        Scene::new(PlayScreen {
             entry,
             from,
             to,
             out: Out::default(),
-        }))
+        })
     }
 }
 

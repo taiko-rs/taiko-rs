@@ -1370,7 +1370,7 @@ impl State {
             self.last_man_stop(final_round);
         }
         if finishing
-            && self.scene.screen().is_some_and(|screen| screen.in_room())
+            && self.scene.in_room()
             && !self
                 .scene
                 .screen_is::<crate::screens::last_man_results::Finale>()

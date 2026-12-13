@@ -21,13 +21,13 @@ pub(crate) struct MpPlay {
 
 impl MpPlay {
     pub(crate) fn scene(entry: usize, gone: bool, from: Option<f64>, defense: bool) -> Scene {
-        Scene::Other(Box::new(MpPlay {
+        Scene::new(MpPlay {
             quit_armed: None,
             entry,
             gone,
             from,
             defense,
-        }))
+        })
     }
 }
 

@@ -28,7 +28,7 @@ impl State {
             .screen_as::<ResultsScreen>()
             .or_else(|| {
                 self.behind
-                    .as_deref()
+                    .as_ref()
                     .and_then(|s| s.screen_as::<ResultsScreen>())
             })
             .filter(|r| !r.gone)
@@ -64,7 +64,7 @@ impl State {
         }
         if let Some(r) = self.scene.screen_mut::<ResultsScreen>().or_else(|| {
             self.behind
-                .as_deref_mut()
+                .as_mut()
                 .and_then(|s| s.screen_mut::<ResultsScreen>())
         }) {
             match results_path
