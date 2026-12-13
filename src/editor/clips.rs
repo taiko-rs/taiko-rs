@@ -1,15 +1,16 @@
 use super::chart::Taiko;
 use super::state::Editor;
 use crate::tko::clips::{self, Clip, CopyProp, LANE_SHAPES, Motion, Notes, Target, When};
+use crate::tko::effects::{COPY_PARAMS, FIELD_PARAMS, NOTE_PARAMS, Param};
 use crate::tko::gimmick::{FieldProp, NoteProp, PropGroup};
 use crate::tko::track::Ease;
 
 pub fn targets() -> Vec<Target> {
-    let mut out: Vec<Target> = FieldProp::ALL.iter().map(|p| Target::Field(*p)).collect();
+    let mut out: Vec<Target> = FIELD_PARAMS.iter().map(|s| Target::Field(s.prop)).collect();
     out.insert(4, Target::Shake);
     out.extend((0..LANE_SHAPES.len()).map(Target::Lane));
-    out.extend(NoteProp::ALL.iter().map(|p| Target::Notes(None, *p)));
-    out.extend(CopyProp::ALL.iter().map(|p| Target::Copy(0, *p)));
+    out.extend(NOTE_PARAMS.iter().map(|s| Target::Notes(None, s.prop)));
+    out.extend(COPY_PARAMS.iter().map(|s| Target::Copy(0, s.prop)));
     out
 }
 
@@ -23,10 +24,10 @@ pub fn listed(t: Target) -> Target {
 
 pub fn target_columns() -> Vec<(&'static str, u32, Vec<Target>)> {
     let field = |g: PropGroup| -> Vec<Target> {
-        FieldProp::ALL
+        FIELD_PARAMS
             .iter()
-            .filter(|p| p.group() == g)
-            .map(|p| Target::Field(*p))
+            .filter(|s| s.group == g)
+            .map(|s| Target::Field(s.prop))
             .collect()
     };
     let mut moves = field(PropGroup::Move);
@@ -51,15 +52,18 @@ pub fn target_columns() -> Vec<(&'static str, u32, Vec<Target>)> {
         (
             tr!("Notes"),
             target_colour(Target::Notes(None, NoteProp::Dx)),
-            NoteProp::ALL
+            NOTE_PARAMS
                 .iter()
-                .map(|p| Target::Notes(None, *p))
+                .map(|s| Target::Notes(None, s.prop))
                 .collect(),
         ),
         (
             tr!("Copies"),
             target_colour(Target::Copy(0, CopyProp::Show)),
-            CopyProp::ALL.iter().map(|p| Target::Copy(0, *p)).collect(),
+            COPY_PARAMS
+                .iter()
+                .map(|s| Target::Copy(0, s.prop))
+                .collect(),
         ),
     ]
 }
@@ -153,6 +157,15 @@ pub fn target_label(t: Target) -> String {
     }
 }
 
+pub fn target_param(t: Target) -> Option<&'static Param> {
+    match t {
+        Target::Field(p) => Some(&FIELD_PARAMS[p.index()].param),
+        Target::Notes(_, p) => Some(&NOTE_PARAMS[p.index()].param),
+        Target::Copy(_, p) => Some(&COPY_PARAMS[p.index()].param),
+        Target::Shake | Target::Layer | Target::Lane(_) => None,
+    }
+}
+
 pub fn target_about(t: Target) -> &'static str {
     match t {
         Target::Layer => tr!(
@@ -164,12 +177,12 @@ pub fn target_about(t: Target) -> &'static str {
         Target::Shake => {
             tr!("Jolts the whole playfield in random directions. The amount is how far.")
         }
-        Target::Field(p) => p.about(),
+        Target::Field(p) => FIELD_PARAMS[p.index()].about,
         Target::Notes(_, NoteProp::Opacity) => {
             tr!("Takes this much away from how solid the notes are: -0.7 leaves them faint.")
         }
-        Target::Notes(_, p) => p.about(),
-        Target::Copy(_, p) => p.about(),
+        Target::Notes(_, p) => NOTE_PARAMS[p.index()].about,
+        Target::Copy(_, p) => COPY_PARAMS[p.index()].about,
     }
 }
 
@@ -180,7 +193,7 @@ pub fn target_colour(t: Target) -> u32 {
         Target::Lane(_) => 0xFFD34D,
         Target::Notes(..) => 0x5FD49A,
         Target::Copy(..) => 0x4DE0E0,
-        Target::Field(p) => match p.group() {
+        Target::Field(p) => match FIELD_PARAMS[p.index()].group {
             PropGroup::Move => 0x5BA8FF,
             PropGroup::Look => 0xFF6FB0,
             PropGroup::Clones => 0xB36BFF,
@@ -189,12 +202,13 @@ pub fn target_colour(t: Target) -> u32 {
 }
 
 pub fn amount_step(t: Target) -> f64 {
-    let span = match t {
-        Target::Field(p) => p.range().1 - p.range().0,
-        Target::Notes(_, p) => p.range().1 - p.range().0,
-        Target::Copy(_, p) => p.range().1 - p.range().0,
-        Target::Shake | Target::Layer => 400.0,
-        Target::Lane(_) => 1.0,
+    let span = match target_param(t) {
+        Some(p) => p.max - p.min,
+        None => match t {
+            Target::Shake | Target::Layer => 400.0,
+            Target::Lane(_) => 1.0,
+            _ => unreachable!(),
+        },
     };
     10f64.powf((span / 100.0).log10().floor()).clamp(0.01, 10.0)
 }
@@ -1903,5 +1917,42 @@ mod tests {
         assert_eq!(e.clip_moments(&notes, &reds).len(), inside);
         let _ = e.add_clips(vec![c]);
         assert!(describe(&e.clips()[0]).contains("every 2 beats"));
+    }
+
+    #[test]
+    fn clip_targets_and_params_align_with_effect_registry() {
+        let all = targets();
+        let cols: Vec<Target> = target_columns()
+            .into_iter()
+            .flat_map(|(_, _, items)| items)
+            .collect();
+
+        for spec in &FIELD_PARAMS {
+            let t = Target::Field(spec.prop);
+            assert!(all.contains(&t));
+            assert!(cols.contains(&t));
+            assert_eq!(target_param(t), Some(&spec.param));
+            assert_eq!(target_about(t), spec.about);
+            assert!(!target_label(t).is_empty());
+            assert!(amount_step(t) > 0.0);
+        }
+        for spec in &NOTE_PARAMS {
+            let t = Target::Notes(None, spec.prop);
+            assert!(all.contains(&t));
+            assert!(cols.contains(&t));
+            assert_eq!(target_param(t), Some(&spec.param));
+            assert!(!target_about(t).is_empty());
+            assert!(!target_label(t).is_empty());
+            assert!(amount_step(t) > 0.0);
+        }
+        for spec in &COPY_PARAMS {
+            let t = Target::Copy(0, spec.prop);
+            assert!(all.contains(&t));
+            assert!(cols.contains(&t));
+            assert_eq!(target_param(t), Some(&spec.param));
+            assert_eq!(target_about(t), spec.about);
+            assert!(!target_label(t).is_empty());
+            assert!(amount_step(t) > 0.0);
+        }
     }
 }

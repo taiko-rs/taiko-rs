@@ -2,7 +2,8 @@ use super::{Btn, Drag, Keys, Mode, View, fmt_time, inside};
 use crate::editor::keyframes::Subject;
 use crate::hit::Canvas;
 use crate::render::{accent, rgba};
-use crate::tko::gimmick::{FieldProp, NoteProp, PropGroup};
+use crate::tko::effects::{FIELD_PARAMS, NOTE_PARAMS};
+use crate::tko::gimmick::PropGroup;
 use crate::tko::track::{Ease, Key};
 
 const KEY: u32 = 0xFCB806;
@@ -68,11 +69,11 @@ impl View {
         if self.scroll_mode() {
             Subject::Scroll
         } else if self.k_field {
-            Subject::Field(FieldProp::ALL[self.k_prop.min(FieldProp::ALL.len() - 1)])
+            Subject::Field(FIELD_PARAMS[self.k_prop.min(FIELD_PARAMS.len() - 1)].prop)
         } else {
             Subject::Group(
                 self.k_group,
-                NoteProp::ALL[self.k_prop.min(NoteProp::ALL.len() - 1)],
+                NOTE_PARAMS[self.k_prop.min(NOTE_PARAMS.len() - 1)].prop,
             )
         }
     }
@@ -173,17 +174,17 @@ impl View {
         }
         let names: Vec<(&str, usize, &str)> = if self.k_field {
             let tab = PropGroup::ALL[self.k_tab.min(PropGroup::ALL.len() - 1)];
-            FieldProp::ALL
+            FIELD_PARAMS
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| p.group() == tab)
-                .map(|(i, p)| (p.name(), i, p.about()))
+                .filter(|(_, s)| s.group == tab)
+                .map(|(i, s)| (s.param.name, i, s.about))
                 .collect()
         } else {
-            NoteProp::ALL
+            NOTE_PARAMS
                 .iter()
                 .enumerate()
-                .map(|(i, p)| (p.name(), i, p.about()))
+                .map(|(i, s)| (s.param.name, i, s.about))
                 .collect()
         };
         let props: Vec<(String, Btn, bool)> = names
@@ -516,9 +517,9 @@ impl View {
             }
             KAct::Tab(i) => {
                 self.k_tab = i.min(PropGroup::ALL.len() - 1);
-                if let Some(at) = FieldProp::ALL
+                if let Some(at) = FIELD_PARAMS
                     .iter()
-                    .position(|p| p.group() == PropGroup::ALL[self.k_tab])
+                    .position(|s| s.group == PropGroup::ALL[self.k_tab])
                 {
                     self.k_prop = at;
                 }

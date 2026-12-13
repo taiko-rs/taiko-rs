@@ -1,43 +1,40 @@
+use super::effects::{MAX_EFFECT_PARAMS, Stage, effects_for_stage};
+use super::gimmick::FieldProp;
 use super::runtime::{FieldFx, hash01};
 use crate::render::Canvas;
 use crate::render::{Shape, VIRTUAL_HEIGHT, rgba, rotate_shapes};
 
-pub const MAX_ECHO: usize = 8;
-pub const MAX_KALEIDO: usize = 8;
+pub const MAX_ECHO: usize = FieldProp::Echo.param().max as usize;
+pub const MAX_KALEIDO: usize = FieldProp::Kaleido.param().max as usize;
 pub const MAX_BANDS: usize = 12;
 const GLITCH_STEP_MS: f64 = 70.0;
 const MAX_EXTRA_SHAPES: usize = 20_000;
 // Negative `Shape::params[2]` enables additive blending in the renderer.
 const ADDITIVE: f32 = -1.0e6;
 
+#[inline]
+fn clamp_prop(prop: FieldProp, v: f32) -> f32 {
+    let p = prop.param();
+    v.clamp(p.min as f32, p.max as f32)
+}
+
 pub fn has_local(fx: &FieldFx) -> bool {
-    fx.stretch_x != 1.0
-        || fx.stretch_y != 1.0
-        || fx.echo >= 0.05
-        || fx.kaleido >= 1.5
-        || fx.chroma >= 0.5
+    fx.has_stage(Stage::Local)
 }
 
 pub fn has_screen(fx: &FieldFx) -> bool {
-    fx.glitch >= 0.01
-        || fx.wash >= 0.01
-        || fx.vignette >= 0.01
-        || fx.flash >= 0.01
-        || fx.fade >= 0.01
-        || fx.lane_fade >= 0.01
-        || fx.blackout >= 0.01
-        || cut_into(fx) >= 2
+    fx.has_stage(Stage::Screen)
 }
 
-fn cut_into(fx: &FieldFx) -> usize {
-    if !fx.slices.is_finite() || (fx.slice_x == 0.0 && fx.slice_y == 0.0) {
+fn cut_into(slices: f32, slice_x: f32, slice_y: f32) -> usize {
+    if !slices.is_finite() || (slice_x == 0.0 && slice_y == 0.0) {
         return 0;
     }
-    (fx.slices.round().max(0.0) as usize).min(super::gimmick::MAX_SLICES)
+    (slices.round().max(0.0) as usize).min(super::gimmick::MAX_SLICES)
 }
 
-fn slice<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx) {
-    let n = cut_into(fx);
+fn slice<H>(c: &mut Canvas<H>, start: usize, slices: f32, slice_y: f32, slice_x: f32) {
+    let n = cut_into(slices, slice_x, slice_y);
     let end = c.shapes.len();
     if n < 2 || start >= end || (end - start) * n > MAX_EXTRA_SHAPES {
         return;
@@ -48,9 +45,9 @@ fn slice<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx) {
     fade(&mut c.shapes[start..end], 0.0);
     for k in 0..n {
         let x0 = k as f32 * strip;
-        let dy = if k % 2 == 0 { fx.slice_y } else { -fx.slice_y };
+        let dy = if k % 2 == 0 { slice_y } else { -slice_y };
         let side = ((k as f32 + 0.5) / n as f32) * 2.0 - 1.0;
-        let dx = fx.slice_x * side;
+        let dx = slice_x * side;
         let part: Vec<Shape> = whole
             .iter()
             .filter(|s| {
@@ -147,17 +144,38 @@ pub fn copies<H>(
     insert_at(c, start, lanes);
 }
 
+fn apply_backdrop_effect<H>(c: &mut Canvas<H>, id: &str, vals: &[f32]) -> bool {
+    match id {
+        "backdrop" => {
+            let a = clamp_prop(FieldProp::Backdrop, vals[0]);
+            if a >= 0.01 {
+                c.rect(
+                    -200.0,
+                    -200.0,
+                    c.width + 400.0,
+                    VIRTUAL_HEIGHT + 400.0,
+                    [0.0, 0.0, 0.0, a],
+                );
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Draws the black backdrop behind the playfield; call before drawing the playfield.
 pub fn backdrop<H>(c: &mut Canvas<H>, fx: &FieldFx) {
-    let a = fx.backdrop.clamp(0.0, 1.0);
-    if a >= 0.01 {
-        c.rect(
-            -200.0,
-            -200.0,
-            c.width + 400.0,
-            VIRTUAL_HEIGHT + 400.0,
-            [0.0, 0.0, 0.0, a],
-        );
+    if !fx.has_stage(Stage::Backdrop) {
+        return;
+    }
+    let mut vals = [0.0f32; MAX_EFFECT_PARAMS];
+    for spec in effects_for_stage(Stage::Backdrop) {
+        if !spec.is_active(fx) {
+            continue;
+        }
+        let n = fx.effect_values(spec, &mut vals);
+        let handled = apply_backdrop_effect(c, spec.id, &vals[..n]);
+        debug_assert!(handled, "unhandled backdrop effect {}", spec.id);
     }
 }
 
@@ -211,86 +229,163 @@ fn insert_at<H>(c: &mut Canvas<H>, at: usize, shapes: Vec<Shape>) {
     }
 }
 
+struct LocalContext {
+    start: usize,
+    pivot: [f32; 2],
+    size: [f32; 2],
+    body: Option<(Vec<Shape>, usize)>,
+    behind: Vec<Shape>,
+    budget: usize,
+}
+
+impl LocalContext {
+    fn ensure_body<H>(&mut self, c: &Canvas<H>) {
+        if self.body.is_some() {
+            return;
+        }
+        let w = c.width;
+        let body: Vec<Shape> = c.shapes[self.start..]
+            .iter()
+            .filter(|s| !is_panel(s, w, self.size))
+            .copied()
+            .collect();
+        let at = self.start
+            + c.shapes[self.start..]
+                .iter()
+                .take_while(|s| is_panel(s, w, self.size))
+                .count();
+        self.body = Some((body, at));
+    }
+}
+
+fn apply_local_effect<H>(
+    c: &mut Canvas<H>,
+    ctx: &mut LocalContext,
+    id: &str,
+    vals: &[f32],
+) -> bool {
+    match id {
+        "stretch" => {
+            let (sx, sy) = (vals[0], vals[1]);
+            if sx != 1.0 || sy != 1.0 {
+                c.stretch_since(ctx.start, ctx.pivot, sx, sy);
+            }
+            ctx.size = [ctx.size[0] * sx, ctx.size[1] * sy];
+            true
+        }
+        "echo" => {
+            ctx.ensure_body(c);
+            let Some((body, _)) = &ctx.body else {
+                return true;
+            };
+            if body.is_empty() {
+                return true;
+            }
+            let echo = clamp_prop(FieldProp::Echo, vals[0]);
+            let (echo_x, echo_y, echo_rot) = (vals[1], vals[2], vals[3]);
+            let echo_zoom = clamp_prop(FieldProp::EchoZoom, vals[4]);
+            let echo_fade = clamp_prop(FieldProp::EchoFade, vals[5]);
+            let count = echo.ceil() as usize;
+            for i in (1..=count).rev() {
+                if body.len() > ctx.budget {
+                    break;
+                }
+                let step = i as f32;
+                let mut part = body.clone();
+                rotate_shapes(
+                    &mut part,
+                    ctx.pivot,
+                    (echo_rot * step).to_radians(),
+                    echo_zoom.powf(step),
+                    [ctx.pivot[0] + echo_x * step, ctx.pivot[1] + echo_y * step],
+                );
+                let mut alpha = echo_fade.powf(step);
+                if i == count {
+                    alpha *= echo - (count - 1) as f32;
+                }
+                fade(&mut part, alpha);
+                ctx.budget -= part.len();
+                ctx.behind.extend(part);
+            }
+            true
+        }
+        "kaleido" => {
+            ctx.ensure_body(c);
+            let Some((body, _)) = &ctx.body else {
+                return true;
+            };
+            if body.is_empty() {
+                return true;
+            }
+            let kaleido = clamp_prop(FieldProp::Kaleido, vals[0]).round() as usize;
+            let mid = [c.width / 2.0, VIRTUAL_HEIGHT / 2.0];
+            for k in 1..kaleido {
+                if body.len() > ctx.budget {
+                    break;
+                }
+                let mut part = body.clone();
+                rotate_shapes(
+                    &mut part,
+                    mid,
+                    std::f32::consts::TAU * k as f32 / kaleido as f32,
+                    1.0,
+                    mid,
+                );
+                fade(&mut part, 0.85);
+                ctx.budget -= part.len();
+                ctx.behind.extend(part);
+            }
+            true
+        }
+        "chroma" => {
+            ctx.ensure_body(c);
+            let Some((body, _)) = &ctx.body else {
+                return true;
+            };
+            if body.is_empty() {
+                return true;
+            }
+            let chroma = clamp_prop(FieldProp::Chroma, vals[0]);
+            if chroma >= 0.5 && body.len() * 2 <= ctx.budget {
+                for (sign, rgb) in [(-1.0, [1.0, 0.12, 0.12]), (1.0, [0.1, 0.55, 1.0])] {
+                    let mut part = body.clone();
+                    for s in &mut part {
+                        s.center[0] += sign * chroma;
+                    }
+                    light(&mut part, rgb, 0.6);
+                    c.shapes.extend(part);
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Applies pre-rotation/zoom effects to shapes drawn since `start` around `pivot`.
 pub fn local<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx, pivot: [f32; 2], size: [f32; 2]) {
     if start >= c.shapes.len() || !has_local(fx) {
         return;
     }
-    let w = c.width;
-    if fx.stretch_x != 1.0 || fx.stretch_y != 1.0 {
-        c.stretch_since(start, pivot, fx.stretch_x, fx.stretch_y);
-    }
-    let size = [size[0] * fx.stretch_x, size[1] * fx.stretch_y];
-    let echo = fx.echo.clamp(0.0, MAX_ECHO as f32);
-    let kaleido = fx.kaleido.clamp(0.0, MAX_KALEIDO as f32).round() as usize;
-    let chroma = fx.chroma.clamp(0.0, 80.0);
-    if echo < 0.05 && kaleido < 2 && chroma < 0.5 {
-        return;
-    }
-    let body: Vec<Shape> = c.shapes[start..]
-        .iter()
-        .filter(|s| !is_panel(s, w, size))
-        .copied()
-        .collect();
-    if body.is_empty() {
-        return;
-    }
-    let mut budget = MAX_EXTRA_SHAPES;
-    let at = start
-        + c.shapes[start..]
-            .iter()
-            .take_while(|s| is_panel(s, w, size))
-            .count();
-    let mut behind: Vec<Shape> = Vec::new();
-    let count = echo.ceil() as usize;
-    for i in (1..=count).rev() {
-        if body.len() > budget {
-            break;
+    let mut ctx = LocalContext {
+        start,
+        pivot,
+        size,
+        body: None,
+        behind: Vec::new(),
+        budget: MAX_EXTRA_SHAPES,
+    };
+    let mut vals = [0.0f32; MAX_EFFECT_PARAMS];
+    for spec in effects_for_stage(Stage::Local) {
+        if !spec.is_active(fx) {
+            continue;
         }
-        let step = i as f32;
-        let mut part = body.clone();
-        rotate_shapes(
-            &mut part,
-            pivot,
-            (fx.echo_rot * step).to_radians(),
-            fx.echo_zoom.clamp(0.5, 1.5).powf(step),
-            [pivot[0] + fx.echo_x * step, pivot[1] + fx.echo_y * step],
-        );
-        let mut alpha = fx.echo_fade.clamp(0.0, 1.0).powf(step);
-        if i == count {
-            alpha *= echo - (count - 1) as f32;
-        }
-        fade(&mut part, alpha);
-        budget -= part.len();
-        behind.extend(part);
+        let n = fx.effect_values(spec, &mut vals);
+        let handled = apply_local_effect(c, &mut ctx, spec.id, &vals[..n]);
+        debug_assert!(handled, "unhandled local effect {}", spec.id);
     }
-    for k in 1..kaleido {
-        if body.len() > budget {
-            break;
-        }
-        let mut part = body.clone();
-        let mid = [w / 2.0, VIRTUAL_HEIGHT / 2.0];
-        rotate_shapes(
-            &mut part,
-            mid,
-            std::f32::consts::TAU * k as f32 / kaleido as f32,
-            1.0,
-            mid,
-        );
-        fade(&mut part, 0.85);
-        budget -= part.len();
-        behind.extend(part);
-    }
-    insert_at(c, at, behind);
-    if chroma >= 0.5 && body.len() * 2 <= budget {
-        for (sign, rgb) in [(-1.0, [1.0, 0.12, 0.12]), (1.0, [0.1, 0.55, 1.0])] {
-            let mut part = body.clone();
-            for s in &mut part {
-                s.center[0] += sign * chroma;
-            }
-            light(&mut part, rgb, 0.6);
-            c.shapes.extend(part);
-        }
+    if let Some((_, at)) = ctx.body {
+        insert_at(c, at, ctx.behind);
     }
 }
 
@@ -308,107 +403,151 @@ pub fn hue_rgb(hue: f32) -> [f32; 3] {
     }
 }
 
+fn apply_screen_effect<H>(
+    c: &mut Canvas<H>,
+    start: usize,
+    size: [f32; 2],
+    seed: u64,
+    t: f64,
+    id: &str,
+    vals: &[f32],
+) -> bool {
+    let w = c.width;
+    let h = VIRTUAL_HEIGHT;
+    match id {
+        "fade" => {
+            let fade_all = 1.0 - clamp_prop(FieldProp::Fade, vals[0]);
+            let fade_lane = 1.0 - clamp_prop(FieldProp::LaneFade, vals[1]);
+            if (fade_all < 0.99 || fade_lane < 0.99) && start < c.shapes.len() {
+                for s in &mut c.shapes[start..] {
+                    let a = if is_panel(s, w, size) {
+                        fade_all * fade_lane
+                    } else {
+                        fade_all
+                    };
+                    s.fill[3] *= a;
+                    s.border[3] *= a;
+                }
+            }
+            true
+        }
+        "slices" => {
+            slice(c, start, vals[0], vals[1], vals[2]);
+            true
+        }
+        "glitch" => {
+            let glitch = clamp_prop(FieldProp::Glitch, vals[0]);
+            if glitch >= 0.01 && start < c.shapes.len() {
+                let bands = 4 + (glitch * 8.0).round() as usize;
+                let bands = bands.min(MAX_BANDS);
+                let row = h / bands as f32;
+                let slot = (t / GLITCH_STEP_MS).floor() as i64 as u64;
+                let end = c.shapes.len();
+                let mut budget = MAX_EXTRA_SHAPES;
+                for k in 0..bands {
+                    if hash01(seed, k as u64 * 7 + 1, slot) >= f64::from(glitch) * 0.7 {
+                        continue;
+                    }
+                    let (y0, y1) = (k as f32 * row, (k + 1) as f32 * row);
+                    let shift = (hash01(seed, k as u64 * 7 + 2, slot) as f32 - 0.5)
+                        * 2.0
+                        * (8.0 + 70.0 * glitch);
+                    let part: Vec<Shape> = c.shapes[start..end]
+                        .iter()
+                        .filter(|s| {
+                            let r = s.half[0].hypot(s.half[1]);
+                            !is_panel(s, w, size) && s.center[1] + r > y0 && s.center[1] - r < y1
+                        })
+                        .map(|s| Shape {
+                            center: [s.center[0] + shift, s.center[1]],
+                            ..*s
+                        })
+                        .collect();
+                    if part.is_empty() || part.len() > budget {
+                        continue;
+                    }
+                    budget -= part.len();
+                    let first = c.shapes.len();
+                    c.shapes.extend(part);
+                    c.clip_since(first, 0.0, y0, w, row);
+                }
+            }
+            true
+        }
+        "wash" => {
+            let wash = clamp_prop(FieldProp::Wash, vals[0]);
+            if wash >= 0.01 {
+                let [r, g, b] = hue_rgb(vals[1]);
+                c.rect(0.0, 0.0, w, h, [r, g, b, wash * 0.55]);
+            }
+            true
+        }
+        "vignette" => {
+            let vignette = clamp_prop(FieldProp::Vignette, vals[0]);
+            if vignette >= 0.01 {
+                let far = (w / 2.0).hypot(h / 2.0) * 1.05;
+                let near = far * (0.3 + 0.5 * (1.0 - vignette));
+                let rings = 12;
+                let step = (far - near) / rings as f32;
+                for i in 0..rings {
+                    let u = (i + 1) as f32 / rings as f32;
+                    let outer = near + step * (i + 1) as f32;
+                    let width = if i + 1 == rings {
+                        step + 200.0
+                    } else {
+                        step + 1.0
+                    };
+                    c.ring(
+                        w / 2.0,
+                        h / 2.0,
+                        outer + if i + 1 == rings { 200.0 } else { 0.0 },
+                        rgba(0x000000, vignette * 0.95 * u * u),
+                        width,
+                    );
+                }
+            }
+            true
+        }
+        "blackout" => {
+            let blackout = clamp_prop(FieldProp::Blackout, vals[0]);
+            if blackout >= 0.01 {
+                c.rect(
+                    -200.0,
+                    -200.0,
+                    w + 400.0,
+                    h + 400.0,
+                    [0.0, 0.0, 0.0, blackout],
+                );
+            }
+            true
+        }
+        "flash" => {
+            let flash = clamp_prop(FieldProp::Flash, vals[0]);
+            if flash >= 0.01 {
+                c.rect(0.0, 0.0, w, h, [1.0, 1.0, 1.0, flash * 0.9]);
+                if let Some(s) = c.shapes.last_mut() {
+                    s.params[2] = ADDITIVE;
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Applies post-transform screen-space effects to shapes drawn since `start`.
 pub fn screen<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx, t: f64, size: [f32; 2]) {
     if !has_screen(fx) {
         return;
     }
-    let w = c.width;
-    let h = VIRTUAL_HEIGHT;
-    let fade_all = 1.0 - fx.fade.clamp(0.0, 1.0);
-    let fade_lane = 1.0 - fx.lane_fade.clamp(0.0, 1.0);
-    if (fade_all < 0.99 || fade_lane < 0.99) && start < c.shapes.len() {
-        for s in &mut c.shapes[start..] {
-            let a = if is_panel(s, w, size) {
-                fade_all * fade_lane
-            } else {
-                fade_all
-            };
-            s.fill[3] *= a;
-            s.border[3] *= a;
+    let mut vals = [0.0f32; MAX_EFFECT_PARAMS];
+    for spec in effects_for_stage(Stage::Screen) {
+        if !spec.is_active(fx) {
+            continue;
         }
-    }
-    slice(c, start, fx);
-    let glitch = fx.glitch.clamp(0.0, 1.0);
-    if glitch >= 0.01 && start < c.shapes.len() {
-        let bands = 4 + (glitch * 8.0).round() as usize;
-        let bands = bands.min(MAX_BANDS);
-        let row = h / bands as f32;
-        let slot = (t / GLITCH_STEP_MS).floor() as i64 as u64;
-        let end = c.shapes.len();
-        let mut budget = MAX_EXTRA_SHAPES;
-        for k in 0..bands {
-            if hash01(fx.seed, k as u64 * 7 + 1, slot) >= f64::from(glitch) * 0.7 {
-                continue;
-            }
-            let (y0, y1) = (k as f32 * row, (k + 1) as f32 * row);
-            let shift = (hash01(fx.seed, k as u64 * 7 + 2, slot) as f32 - 0.5)
-                * 2.0
-                * (8.0 + 70.0 * glitch);
-            let part: Vec<Shape> = c.shapes[start..end]
-                .iter()
-                .filter(|s| {
-                    let r = s.half[0].hypot(s.half[1]);
-                    !is_panel(s, w, size) && s.center[1] + r > y0 && s.center[1] - r < y1
-                })
-                .map(|s| Shape {
-                    center: [s.center[0] + shift, s.center[1]],
-                    ..*s
-                })
-                .collect();
-            if part.is_empty() || part.len() > budget {
-                continue;
-            }
-            budget -= part.len();
-            let first = c.shapes.len();
-            c.shapes.extend(part);
-            c.clip_since(first, 0.0, y0, w, row);
-        }
-    }
-    let wash = fx.wash.clamp(0.0, 1.0);
-    if wash >= 0.01 {
-        let [r, g, b] = hue_rgb(fx.wash_hue);
-        c.rect(0.0, 0.0, w, h, [r, g, b, wash * 0.55]);
-    }
-    let vignette = fx.vignette.clamp(0.0, 1.0);
-    if vignette >= 0.01 {
-        let far = (w / 2.0).hypot(h / 2.0) * 1.05;
-        let near = far * (0.3 + 0.5 * (1.0 - vignette));
-        let rings = 12;
-        let step = (far - near) / rings as f32;
-        for i in 0..rings {
-            let u = (i + 1) as f32 / rings as f32;
-            let outer = near + step * (i + 1) as f32;
-            let width = if i + 1 == rings {
-                step + 200.0
-            } else {
-                step + 1.0
-            };
-            c.ring(
-                w / 2.0,
-                h / 2.0,
-                outer + if i + 1 == rings { 200.0 } else { 0.0 },
-                rgba(0x000000, vignette * 0.95 * u * u),
-                width,
-            );
-        }
-    }
-    let blackout = fx.blackout.clamp(0.0, 1.0);
-    if blackout >= 0.01 {
-        c.rect(
-            -200.0,
-            -200.0,
-            w + 400.0,
-            h + 400.0,
-            [0.0, 0.0, 0.0, blackout],
-        );
-    }
-    let flash = fx.flash.clamp(0.0, 1.0);
-    if flash >= 0.01 {
-        c.rect(0.0, 0.0, w, h, [1.0, 1.0, 1.0, flash * 0.9]);
-        if let Some(s) = c.shapes.last_mut() {
-            s.params[2] = ADDITIVE;
-        }
+        let n = fx.effect_values(spec, &mut vals);
+        let handled = apply_screen_effect(c, start, size, fx.seed, t, spec.id, &vals[..n]);
+        debug_assert!(handled, "unhandled screen effect {}", spec.id);
     }
 }
 
@@ -877,5 +1016,61 @@ mod tests {
         let extra = vec![d.shapes[1]; 4];
         insert_at(&mut d, 3, extra);
         assert_eq!(d.opaque, Some(2), "a mark before the insert stays");
+    }
+
+    #[test]
+    fn every_registry_effect_is_handled_in_its_stage() {
+        use super::super::effects::EFFECTS;
+
+        for spec in EFFECTS {
+            let mut fx = FieldFx {
+                seed: 9,
+                ..FieldFx::default()
+            };
+            for &prop in spec.params {
+                let p = prop.param();
+                let active_val = if (p.max - p.default).abs() > 1e-6 {
+                    p.max
+                } else {
+                    p.min
+                };
+                fx.set(prop, active_val);
+            }
+            assert!(
+                spec.is_active(&fx),
+                "effect {} should be active with extreme params",
+                spec.id
+            );
+            assert!(fx.has_stage(spec.stage));
+
+            let mut vals = [0.0f32; MAX_EFFECT_PARAMS];
+            let n = fx.effect_values(spec, &mut vals);
+            let mut c = field(4);
+            let handled = match spec.stage {
+                Stage::Backdrop => apply_backdrop_effect(&mut c, spec.id, &vals[..n]),
+                Stage::Local => {
+                    assert!(has_local(&fx));
+                    let mut ctx = LocalContext {
+                        start: 0,
+                        pivot: PIVOT,
+                        size: AS_DRAWN,
+                        body: None,
+                        behind: Vec::new(),
+                        budget: MAX_EXTRA_SHAPES,
+                    };
+                    apply_local_effect(&mut c, &mut ctx, spec.id, &vals[..n])
+                }
+                Stage::Screen => {
+                    assert!(has_screen(&fx));
+                    apply_screen_effect(&mut c, 0, AS_DRAWN, fx.seed, 5000.0, spec.id, &vals[..n])
+                }
+                Stage::Transform => panic!("unexpected transform effect {}", spec.id),
+            };
+            assert!(
+                handled,
+                "effect {} in stage {:?} is not handled by screen renderer",
+                spec.id, spec.stage
+            );
+        }
     }
 }
