@@ -11,5 +11,6 @@ pub(super) const DEF: ModDef = ModDef {
     shuffle_cost: Some(-2),
     conflicts: &[HalfTime, Daycore, DoubleTime, Nightcore, WindUp, WindDown],
     lobby_wide: true,
+    rate_override: Some((0.75, false)),
     ..ModDef::DEFAULT
 };

@@ -165,17 +165,7 @@ pub fn morph_rail(from: RailShape, to: RailShape, u: f32, w: f32) -> (Option<Rai
 impl RailShape {
     #[inline]
     pub fn of(mods: Mods) -> Option<RailShape> {
-        [
-            (Mod::Zigzag, RailShape::Zigzag),
-            (Mod::UTurn, RailShape::UTurn),
-            (Mod::Spiral, RailShape::Spiral),
-            (Mod::Loop, RailShape::Loop),
-            (Mod::Elbow, RailShape::Elbow),
-            (Mod::Maze, RailShape::Maze),
-        ]
-        .into_iter()
-        .find(|&(m, _)| mods.has(m))
-        .map(|(_, shape)| shape)
+        crate::mods::ModPipeline::rail_shape_for(mods)
     }
 
     /// Curvature in radians per unit (CCW) at distance `s`.

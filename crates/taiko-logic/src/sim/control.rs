@@ -4,7 +4,7 @@ use super::{Game, Judge, Mash, Scoring, Song, Sound, TimelineLog};
 use crate::autoplay;
 use crate::beatmap;
 use crate::difficulty::Graph;
-use crate::mods::Mods;
+use crate::mods::{ModPipeline, Mods};
 use crate::pp;
 use crate::scores::Timeline;
 
@@ -62,6 +62,7 @@ impl Game {
 
     pub fn set_mods(&mut self, mods: Mods) {
         self.mods = mods;
+        self.pipeline = ModPipeline::build(mods);
     }
 
     pub fn set_sfx_log(&mut self, log: Option<Vec<(f64, Sound, f32)>>) {

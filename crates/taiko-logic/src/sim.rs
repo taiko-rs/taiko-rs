@@ -6,7 +6,7 @@ use crate::beatmap::{self, Beatmap, Kind, Special};
 use crate::calibrate;
 use crate::clock::GameClock;
 use crate::defense::{Defense, DefenseAct, DefenseItem, TOWER_BARS, TeamState};
-use crate::mods::{Mod, Mods, Speed};
+use crate::mods::{Mod, ModPipeline, Mods, Speed};
 use crate::multiverse::{self, Universe};
 use crate::scores::{CLOCK_SAMPLE_MS, Timeline};
 use crate::shapeshift;
@@ -565,6 +565,7 @@ pub struct Game {
     speed: Speed,
     defense: Option<DefenseRun>,
     mods: Mods,
+    pipeline: ModPipeline,
     score_mult: f64,
     hp: f64,
     hp_hit: f64,
@@ -654,26 +655,12 @@ pub struct Scroll {
 
 impl Scroll {
     pub(crate) fn factor(&self, time: f64) -> f64 {
-        let mut k = self.live;
-        if self.mods.has(Mod::Wave) {
-            k *= 1.0 + 0.35 * (std::f64::consts::TAU * time / 4000.0).sin();
-        }
-        if self.mods.has(Mod::SvChaos) {
-            k *= 0.7 + 0.6 * hash01(time);
-        }
-        k
+        self.live * ModPipeline::scroll_factor_for(self.mods, time)
     }
 
     #[inline]
     pub fn min_factor(&self) -> f64 {
-        let mut k = self.live.min(1.0);
-        if self.mods.has(Mod::Wave) {
-            k *= 0.65;
-        }
-        if self.mods.has(Mod::SvChaos) {
-            k *= 0.7;
-        }
-        k
+        self.live.min(1.0) * ModPipeline::scroll_min_factor_for(self.mods)
     }
 
     #[inline]
@@ -710,15 +697,7 @@ impl Scroll {
         // Fade warp out near the drum so notes still arrive on time.
         let near = (ahead * v / self.lane).clamp(0.0, 1.0);
         let u = (ahead - self.warp * near) * v / self.lane;
-        let u = if !(0.0..=1.0).contains(&u) {
-            u
-        } else if self.mods.has(Mod::Accel) {
-            1.6 * u - 0.6 * u * u
-        } else if self.mods.has(Mod::Brake) {
-            0.4 * u + 0.6 * u * u
-        } else {
-            u
-        };
+        let u = ModPipeline::scroll_curve_for(self.mods, u);
         HIT_X + (u * self.lane) as f32
     }
 }
@@ -742,8 +721,9 @@ pub const SPEED_MODS: [Mod; 14] = [
 
 /// Returns `(map_ms, speed_multiplier)` for each don/kat under `mods`.
 pub fn note_speed_factors(map: &Beatmap, mods: Mods) -> Vec<(f64, f64)> {
+    let pipeline = ModPipeline::build(mods);
     let mut baked = map.clone();
-    setup::bake_speeds(&mut baked, mods);
+    setup::bake_speeds(&mut baked, &pipeline);
     let scroll = Scroll {
         t: 0.0,
         speed: 1.0,
@@ -988,10 +968,11 @@ impl Game {
             Some(g) if g.motion.map_clock => 0.0,
             _ => beatmap::OSU_TIMING_MS,
         };
+        let pipeline = ModPipeline::build(mods);
         if let Some(g) = map.gimmick.clone() {
             g.motion.apply(&mut map, shift);
         }
-        apply_to_map(&mut map, mods, seed, half);
+        apply_to_map(&mut map, &pipeline, seed, half);
         let tko = map.gimmick.clone().map(|g| {
             let beats: Vec<crate::tko::runtime::BeatSection> = map
                 .control_points
@@ -1079,7 +1060,7 @@ impl Game {
             })
             .count();
         let hits = hit_count.max(1) as f64;
-        let hp_drain = mods.hp(map.meta.hp);
+        let hp_drain = pipeline.hp(map.meta.hp);
         let hp_hit = 1.0 / (3.0 * hits * beatmap::difficulty_range(hp_drain, 0.5, 0.75, 0.98));
         let hp_miss = beatmap::difficulty_range(hp_drain, 0.0018, 0.0075, 0.0120);
         let active_hp_great = beatmap::difficulty_range(hp_drain, 0.025, 0.015, 0.008);
@@ -1093,7 +1074,7 @@ impl Game {
             was_kiai = cp.kiai;
         }
         let flows = flows(&map);
-        let scares = if mods.has(Mod::Overtime) {
+        let scares = if pipeline.has_overtime() {
             let span = (end_time - first_note - 12_000.0).max(0.0);
             let n = (1 + (span / 75_000.0) as usize).min(4);
             let mut at: Vec<f64> = (0..n)
@@ -1105,7 +1086,7 @@ impl Game {
             Vec::new()
         };
         let shapeshift = shapeshift::Config::default();
-        let shape_order = shape_order(&map, mods, shapeshift);
+        let shape_order = shape_order(&map, &pipeline, shapeshift);
         let mut game = Game {
             seed,
             half,
@@ -1173,12 +1154,9 @@ impl Game {
             rate,
             speed,
             mods,
-            score_mult: mods.multiplier(),
-            hp: if mods.has(Mod::ActiveHealth) {
-                1.0
-            } else {
-                0.0
-            },
+            pipeline,
+            score_mult: pipeline.score_multiplier(),
+            hp: pipeline.initial_hp(),
             hp_hit,
             hp_miss,
             active_hp_great,
@@ -1214,7 +1192,7 @@ impl Game {
 
     pub fn with_settings(mut self, s: &Settings) -> Game {
         self.shapeshift = s.shapeshift;
-        self.shape_order = shape_order(&self.map, self.mods, s.shapeshift);
+        self.shape_order = shape_order(&self.map, &self.pipeline, s.shapeshift);
         self.tact = s.tact;
         self.od_override = s.od_override;
         self.log = s.log;
@@ -1232,7 +1210,7 @@ impl Game {
         }
         if let Some(s) = shapeshift {
             self.shapeshift = s;
-            self.shape_order = shape_order(&self.map, self.mods, s);
+            self.shape_order = shape_order(&self.map, &self.pipeline, s);
         }
     }
 
@@ -1484,9 +1462,7 @@ impl Game {
 
     pub fn failed(&self) -> bool {
         self.failed.is_some()
-            || (!self.mods.has(Mod::NoFail)
-                && !self.mods.has(Mod::Autoplay)
-                && !self.mods.has(Mod::ActiveHealth)
+            || (self.pipeline.fails_below_half_hp()
                 && !self.hp_exempt
                 && !(self.scoring.lazer() && !self.hp_objects)
                 && self.hp < 0.5)
@@ -1624,7 +1600,7 @@ impl Game {
                 return;
             }
             self.fail(time);
-        } else if !self.hp_exempt && !self.mods.has(Mod::Autoplay) {
+        } else if !self.hp_exempt && !self.pipeline.autoplay() {
             self.fail(time);
         }
     }
@@ -2134,7 +2110,7 @@ impl Game {
 
     /// Jumps replay or autoplay to map ms `t`, re-simulating from start if seeking backwards.
     pub fn seek(&mut self, t: f64, audio: Option<&dyn Audio>, offset: f64) {
-        if self.replay.is_none() && self.mods.has(Mod::Autoplay) {
+        if self.replay.is_none() && self.pipeline.autoplay() {
             self.seek_autoplay(t, audio, offset);
             return;
         }
@@ -2190,11 +2166,7 @@ impl Game {
         self.recent_errors.clear();
         self.strong = None;
         self.combo_break = None;
-        self.hp = if self.mods.has(Mod::ActiveHealth) {
-            1.0
-        } else {
-            0.0
-        };
+        self.hp = self.pipeline.initial_hp();
         self.failed = None;
         self.misses.clear();
         self.cracks.clear();
@@ -2350,7 +2322,7 @@ impl Game {
                         st.judged_at = end;
                         self.explode(end);
                     } else if self.scoring.lazer() && self.failed.is_none() {
-                        if self.mods.has(Mod::ActiveHealth) {
+                        if self.pipeline.active_health() {
                             self.change_active_health(
                                 -LAZER_SWELL_MISS_HP * self.active_drain(),
                                 end,
@@ -2365,11 +2337,7 @@ impl Game {
     }
 
     pub(crate) fn apply(&mut self, i: usize, judge: Judge, t: f64, error: Option<f64>) {
-        let judge = if judge == Judge::Ok && self.mods.has(Mod::GreatOrNothing) {
-            Judge::Miss
-        } else {
-            judge
-        };
+        let judge = self.pipeline.transform_judge(judge);
         self.extra_taps = 0;
         let st = &mut self.state[i];
         st.judged = Some(judge);
@@ -2391,7 +2359,7 @@ impl Game {
             Judge::Miss => {}
         }
         if self.failed.is_none() {
-            if self.mods.has(Mod::ActiveHealth) {
+            if self.pipeline.active_health() {
                 let great = self.active_hp_great
                     * self
                         .event_health
@@ -2418,15 +2386,13 @@ impl Game {
                 .clamp(0.0, 1.0);
             }
         }
-        if (judge == Judge::Miss && self.mods.has(Mod::SuddenDeath))
-            || (judge != Judge::Great && self.mods.has(Mod::Perfect))
-        {
+        if self.pipeline.fails_on_judge(judge) {
             self.fail(t);
         }
         if judge != Judge::Miss && self.map.notes[i].big {
             self.quake_at = t;
         }
-        if self.mods.has(Mod::Crumble) {
+        if self.pipeline.has_crumble() {
             self.crumble(i, judge, t);
         }
         let s = &mut self.stats;
@@ -2445,7 +2411,7 @@ impl Game {
                 if self.misses.len() > 32 {
                     self.misses.pop_front();
                 }
-                if self.mods.has(Mod::Cracked) {
+                if self.pipeline.has_cracked() {
                     self.cracks.push((t, s.great + s.ok));
                     if self.cracks.len() > 8 {
                         self.cracks.remove(0);
@@ -2542,7 +2508,7 @@ impl Game {
             return;
         }
         // Alternate disallows same-hand consecutive hits within 2 s except during rolls/swells.
-        let alternate = self.mods.has(Mod::Alternate);
+        let alternate = self.pipeline.alternate();
         let left = key < 2;
         let free_run = alternate
             && (self.find_active(t, Kind::Roll).is_some()
@@ -2574,7 +2540,7 @@ impl Game {
 
     /// Judges a press at map ms `t` and returns its sound.
     pub fn press_at(&mut self, key: usize, t: f64, audio: Option<&dyn Audio>) -> Sound {
-        let kat = if self.mods.has(Mod::Relax) {
+        let kat = if self.pipeline.relax() {
             self.relax_colour(t, key == 0 || key == 3)
         } else {
             key == 0 || key == 3
@@ -2933,12 +2899,12 @@ impl Game {
         self.stats.bombs += 1;
         self.stats.combo = 0;
         self.combo_break = Some(t);
-        if self.mods.has(Mod::ActiveHealth) {
+        if self.pipeline.active_health() {
             self.change_active_health(-self.active_drain(), t);
         } else {
             self.hp = (self.hp - self.hp_miss).clamp(0.0, 1.0);
         }
-        if self.mods.has(Mod::SuddenDeath) || self.mods.has(Mod::Perfect) {
+        if self.pipeline.fails_on_bomb() {
             self.fail(t);
         }
     }

@@ -1,4 +1,4 @@
-use super::ModDef;
+use super::{MapHook, ModDef};
 
 pub(super) const DEF: ModDef = ModDef {
     acronym: "HA",
@@ -6,5 +6,6 @@ pub(super) const DEF: ModDef = ModDef {
     description: "Streams lose their finest notes, on the beat. For learning hard maps.",
     multiplier: 0.5,
     shuffle_cost: Some(-3),
+    map_hooks: MapHook::HALF,
     ..ModDef::DEFAULT
 };

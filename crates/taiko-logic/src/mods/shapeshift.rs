@@ -3,7 +3,7 @@ use super::{
         Crossfire, Echo, Elbow, Loop, Mania, Maze, Multiverse, Shapeshift, Spin, Spiral, UTurn,
         Zigzag,
     },
-    ModDef,
+    ModDef, ModRule,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -17,5 +17,6 @@ pub(super) const DEF: ModDef = ModDef {
         Echo,
     ],
     setup_tab: Some(2),
+    rules: ModRule::SHAPESHIFT,
     ..ModDef::DEFAULT
 };
