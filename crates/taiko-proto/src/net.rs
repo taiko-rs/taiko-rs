@@ -1,9 +1,3 @@
-//! Multiplayer networking: a host-authoritative room over TCP, one JSON message per line.
-//!
-//! Gameplay never crosses the network — everyone plays the same map locally with their own audio
-//! clock — so this only carries lobby state, a synchronised start time and live scores. The host
-//! runs the room on a background thread and joins it through localhost like any other player.
-
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -16,18 +10,11 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL: u32 = 7;
 pub const DEFAULT_PORT: u16 = 7777;
-/// Countdown between everyone having loaded and the song starting.
 const START_LEAD_MS: f64 = 3000.0;
-/// Players who haven't loaded the map by then are left out of the match.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
-/// The longest difficulty name a room passes on (in characters).
 const MAX_DIFFICULTY_NAME: usize = 80;
-/// Live score broadcasts during a match.
 const MATCH_BROADCAST: Duration = Duration::from_millis(100);
-/// Longest accepted message; anything bigger drops the connection.
 const MAX_LINE: u64 = 256 * 1024;
-/// Mapguessr: how long a round lasts, how long its answer shows before the next, and guesses
-/// per round.
 pub const GUESS_ROUND: Duration = Duration::from_secs(45);
 const GUESS_REVEAL: Duration = if cfg!(test) {
     Duration::from_millis(200)
@@ -35,13 +22,11 @@ const GUESS_REVEAL: Duration = if cfg!(test) {
     Duration::from_secs(6)
 };
 pub const GUESS_TRIES: u8 = 3;
-/// Mapguessr: map list entries per `Library` message (well under `MAX_LINE`), and the most kept.
+/// Entries per `Library` message (fits within `MAX_LINE`).
 pub const LIBRARY_CHUNK: usize = 4000;
 const MAX_LIBRARY: usize = 200_000;
-/// Who mapguessr's notices in the lobby chat are from (not a name anyone can have).
 pub const GUESSR_NAME: &str = "[mapguessr]";
 
-/// Reads one newline-terminated message, refusing oversized ones. `Ok(None)` at end of stream.
 fn read_message(reader: &mut impl BufRead, buf: &mut String) -> std::io::Result<Option<()>> {
     buf.clear();
     let n = std::io::Read::take(&mut *reader, MAX_LINE).read_line(buf)?;
@@ -54,7 +39,6 @@ fn read_message(reader: &mut impl BufRead, buf: &mut String) -> std::io::Result<
     Ok(Some(()))
 }
 
-/// Identifies a difficulty across machines (taiko-logic).
 pub use taiko_logic::beatmap::map_hash;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -222,11 +206,8 @@ impl DefenseOption {
     }
 }
 
-/// Defense's rules, the team's items and its acts are the game's (taiko-logic); their words are
-/// the client's.
 pub use taiko_logic::defense::*;
 
-/// Defense's items in words: what the shop and the banners call them, and what they do.
 pub trait ItemText {
     fn name(self) -> &'static str;
     fn about(self) -> &'static str;
@@ -243,7 +224,6 @@ impl ItemText for DefenseItem {
         }
     }
 
-    /// What it does, for the banner when someone buys it.
     fn about(self) -> &'static str {
         match self {
             DefenseItem::Slow => tr!(
@@ -275,15 +255,12 @@ impl ItemText for DefenseItem {
     }
 }
 
-/// Defense, in the room: the team's state and what it has paid for so far.
 struct TeamRun {
     rules: Defense,
     state: TeamState,
     spent: u32,
     misses: u32,
-    /// Map time the tower standing now stops shooting at: no other one until then.
     tower_until: f64,
-    /// Tag-ins each player has used this map.
     tag_ins: std::collections::HashMap<u32, u32>,
 }
 
@@ -303,7 +280,6 @@ impl TeamRun {
         }
     }
 
-    /// Player `id` takes a turn over, if they have a tag-in left this map: whether they did.
     fn tag_in(&mut self, id: u32) -> bool {
         let used = self.tag_ins.entry(id).or_default();
         if *used >= self.rules.tag_ins {
@@ -313,8 +289,6 @@ impl TeamRun {
         true
     }
 
-    /// Catches up with the team's GREATs (gold) and misses (notes through: the shield takes
-    /// them first, then they cost lives). A player who quit keeps what they had.
     fn update<'a>(&mut self, team: impl Iterator<Item = &'a PlayerInfo>) {
         let (mut greats, mut misses) = (0u32, 0u32);
         for p in team {
@@ -336,8 +310,6 @@ impl TeamRun {
         self.state.gold = greats.saturating_sub(self.spent);
     }
 
-    /// Pays for `item`, bought at map time `at` (a tower shooting until `until`), if the team can
-    /// (alive, the gold, a life to win back, no other tower up): whether it did.
     fn buy(&mut self, item: DefenseItem, at: f64, until: f64) -> bool {
         let price = item.price(&self.state);
         let tower = matches!(item, DefenseItem::DonTower | DefenseItem::KatTower);
@@ -381,7 +353,6 @@ pub struct RoomSettings {
     pub slots: u32,
 }
 
-/// The players a lobby can take: `RoomSettings::SLOTS` lists the choices.
 fn sixteen() -> u32 {
     16
 }
@@ -462,10 +433,8 @@ pub struct Live {
     pub accuracy: f64,
     pub miss: u32,
     pub progress: f64,
-    /// GREATs so far (Defense pays the team a gold for each).
     #[serde(default)]
     pub great: u32,
-    /// OKs so far.
     #[serde(default)]
     pub ok: u32,
 }
@@ -812,7 +781,6 @@ pub fn censor(text: &str) -> String {
         word.clear();
     };
     for c in text.chars() {
-        // Digits and a few symbols stand in for letters ("п1зда", "f*ck", "@ss").
         if c.is_alphanumeric() || matches!(c, '@' | '$' | '*') {
             word.push(c);
         } else {
@@ -824,13 +792,11 @@ pub fn censor(text: &str) -> String {
     out
 }
 
-/// Whether one word (letters, digits and stand-ins) is a swear word.
 fn swear_word(word: &str) -> bool {
     if word.chars().count() < 3 {
         return false;
     }
     let lower = word.to_lowercase().replace('ё', "е");
-    // As Cyrillic: Latin look-alikes and digits turned into the letters they stand for.
     let cyr: String = lower
         .chars()
         .filter_map(|c| {
@@ -856,7 +822,6 @@ fn swear_word(word: &str) -> bool {
             })
         })
         .collect();
-    // As Latin: digits and symbols turned into letters.
     let lat: String = lower
         .chars()
         .filter_map(|c| {
@@ -879,7 +844,6 @@ fn swear_word(word: &str) -> bool {
             .any(|w| english_swear(w))
 }
 
-/// Runs of three or more of one letter cut to one ("бляяя" -> "бля"); pairs stay ("shiite").
 fn squeeze(w: &str) -> String {
     let chars: Vec<char> = w.chars().collect();
     let mut out = String::new();
@@ -894,17 +858,13 @@ fn squeeze(w: &str) -> String {
 }
 
 fn russian_swear(w: &str) -> bool {
-    // Roots that are swearing wherever they turn up.
     const ANYWHERE: [&str; 7] = ["пизд", "пидор", "мудак", "мудил", "залуп", "гандон", "шлюх"];
     if ANYWHERE.iter().any(|r| w.contains(r)) {
         return true;
     }
-    // At the start only: "скипидар", "спидран", "лапидарный" stay.
     if ["пидар", "пидр"].iter().any(|r| w.starts_with(r)) {
         return true;
     }
-    // хуй, хуе, хуя, хуи anywhere but in "страхуй"; хую only at the start ("тихую", "плохую",
-    // "психую").
     if ["хуй", "хуе", "хуя", "хуи"]
         .iter()
         .any(|r| w.match_indices(r).any(|(i, _)| !w[..i].ends_with("стра")))
@@ -912,14 +872,11 @@ fn russian_swear(w: &str) -> bool {
     {
         return true;
     }
-    // бля, блядь, блять: at the start of a word only ("корабля", "рубля"), not "бляха", "бляшка",
-    // "блямба".
     if w.strip_prefix("бля")
         .is_some_and(|rest| !rest.starts_with(['х', 'ш', 'м']))
     {
         return true;
     }
-    // сука and сучка in their forms, not "сукно" or "сучок" (a knot).
     const FORMS: [&str; 16] = [
         "сука",
         "суки",
@@ -941,8 +898,6 @@ fn russian_swear(w: &str) -> bool {
     if FORMS.contains(&w) {
         return true;
     }
-    // еб-: after a prefix ("заебал", "уебок", "долбоеб"), never inside a word ("хлеб", "небо",
-    // "себе").
     const PREFIXES: [&str; 22] = [
         "",
         "за",
@@ -989,7 +944,6 @@ fn english_swear(w: &str) -> bool {
             .any(|r| w.starts_with(r))
 }
 
-/// Keeps what the built-in font can draw and caps the length.
 fn clean_name(name: &str) -> String {
     let n: String = name
         .chars()
@@ -997,16 +951,12 @@ fn clean_name(name: &str) -> String {
         .take(20)
         .collect();
     let n = n.trim().to_string();
-    // Mapguessr's notices are from a name nobody else gets.
     if n.is_empty() || n.eq_ignore_ascii_case(GUESSR_NAME) {
         "player".into()
     } else {
         n
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Host side
 
 /// A running room. Dropping it closes the room and disconnects everyone.
 pub struct Server {
@@ -1023,12 +973,9 @@ impl Drop for Server {
 }
 
 enum Event {
-    /// A connection: its id, where to send to it, and a name that overrides its Hello's (the
-    /// account name in a room on the online server).
     Joined(u32, Sender<ServerMsg>, Option<String>),
     Msg(u32, ClientMsg),
     Left(u32),
-    /// An admin takes the player called this out of the room.
     Kick(String),
 }
 
@@ -1101,7 +1048,6 @@ pub fn host(port: u16, mapguessr: bool) -> Result<Server, String> {
     Ok(Server { stop, token, port })
 }
 
-/// Proves who opened a room. RandomState is seeded from the OS per process: unguessable for this.
 fn new_token() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
@@ -1114,12 +1060,10 @@ fn new_token() -> u64 {
     h.finish()
 }
 
-/// A number below `n` (which isn't 0), at random.
 fn random_below(n: usize) -> usize {
     (new_token() % n as u64) as usize
 }
 
-/// What a lobby list shows about a room.
 #[derive(Clone, Debug, Default)]
 pub struct Summary {
     pub players: u32,
@@ -1127,10 +1071,8 @@ pub struct Summary {
     pub map: Option<String>,
     pub in_match: bool,
     pub mapguessr: bool,
-    /// It needs a password, and how many players it takes.
     pub locked: bool,
     pub slots: u32,
-    /// Its map is played as Defense (co-op).
     pub defense: bool,
 }
 
@@ -1151,10 +1093,8 @@ impl Drop for Room {
     }
 }
 
-/// What's told the results of a match.
 pub type MatchHook = Box<dyn Fn(&[PlayerInfo]) + Send + Sync>;
 
-/// Told the results of every match a room here finishes (the online server keeps count).
 static MATCH_OVER: std::sync::OnceLock<MatchHook> = std::sync::OnceLock::new();
 
 pub fn on_match(hook: MatchHook) {
@@ -1217,14 +1157,12 @@ fn spawn_connection<K: Send + 'static>(
         return;
     };
     let (tx, rx) = mpsc::channel::<ServerMsg>();
-    // Out of threads: this connection is turned away, not whoever is starting it.
     let writing = thread::Builder::new().spawn(move || {
         for msg in rx {
             if send_line(&mut writer, &msg).is_err() {
                 break;
             }
         }
-        // The room dropped this player (left, kicked or room closed): end the reader too.
         let _ = writer.shutdown(Shutdown::Both);
     });
     if writing.is_err() {
@@ -1249,7 +1187,6 @@ fn spawn_connection<K: Send + 'static>(
 
 struct Player {
     info: PlayerInfo,
-    /// Overrides the name in Hello (see `Event::Joined`).
     forced_name: Option<String>,
     tx: Sender<ServerMsg>,
     hello: bool,
@@ -1258,28 +1195,20 @@ struct Player {
     spectating: bool,
 }
 
-/// A mapguessr game in progress.
 struct GuessGame {
     rounds: u32,
     round: u32,
-    /// Who plays it (everyone not spectating when it started).
     players: Vec<u32>,
-    /// Songs already asked about.
     used: std::collections::HashSet<u64>,
-    /// This round's map and its song key.
     answer: (u64, u64),
     ends: Instant,
-    /// Showing the answer until then (or about to start the first round).
     reveal_until: Option<Instant>,
-    /// Who got this round, with the points.
     got: Vec<(u32, u32)>,
     last: bool,
 }
 
-/// Each player's map list: map hash -> song key, and whether all of it has arrived.
 type Libraries = std::collections::HashMap<u32, (std::collections::HashMap<u64, u64>, bool)>;
 
-/// The maps (hash, song key) in every list of `ids`, leaving out songs in `used`.
 fn common_maps(
     ids: &[u32],
     libraries: &Libraries,
@@ -1298,12 +1227,10 @@ fn common_maps(
         .filter(|(h, song)| !used.contains(*song) && lists[1..].iter().all(|l| l.contains_key(*h)))
         .map(|(&h, &song)| (h, song))
         .collect();
-    // The same order every time, so a pick doesn't depend on how the lists were stored.
     out.sort_unstable();
     out
 }
 
-/// A lobby chat line from mapguessr itself (not kept in the chat history).
 fn notice(players: &[Player], text: String) {
     for p in players.iter().filter(|p| p.hello) {
         let _ = p.tx.send(ServerMsg::Chat {
@@ -1320,7 +1247,6 @@ enum Phase {
     Playing,
 }
 
-/// Players who've joined the lobby (said hello), not counting `id`.
 fn others_in(players: &[Player], id: u32) -> u32 {
     players
         .iter()
@@ -1328,8 +1254,6 @@ fn others_in(players: &[Player], id: u32) -> u32 {
         .count() as u32
 }
 
-/// `summary`: kept up to date for the online server's lobby list. `mapguessr`: the room plays
-/// mapguessr (see `GuessGame`) instead of matches.
 fn room_loop(
     rx: Receiver<Event>,
     stop: Arc<AtomicBool>,
@@ -1339,7 +1263,6 @@ fn room_loop(
     settings: RoomSettings,
 ) {
     let mut settings = settings.clean();
-    // Names the host took out of the lobby (lowercase): they can't come back.
     let mut kicked: std::collections::HashSet<String> = std::collections::HashSet::new();
     let epoch = Instant::now();
     let now_ms = || epoch.elapsed().as_secs_f64() * 1000.0;
@@ -1349,25 +1272,17 @@ fn room_loop(
     let mut dirty = false;
     let mut last_broadcast = Instant::now();
     let mut host_id: Option<u32> = None;
-    // Whoever opened the room (its machine runs the server); the host role can move around.
     let mut owner_id: Option<u32> = None;
-    // The match in progress, for spectators: its map, start (server ms) and every player's
-    // presses so far (with their mash setting).
     let mut match_map: Option<MapInfo> = None;
     let mut start_at: Option<f64> = None;
     let mut match_inputs: std::collections::HashMap<u32, (Vec<(f64, u8)>, bool)> =
         std::collections::HashMap::new();
     let mut match_skips: std::collections::HashSet<u32> = std::collections::HashSet::new();
-    // Whether the intro skip went out to the players this match (once every player asked).
     let mut skip_sent = false;
-    // Defense: the team's lives and gold in the match (kept after it for the results).
     let mut team: Option<TeamRun> = None;
-    // Recent lobby chat (name, line) for whoever joins, and each player's last lines (flood limit).
     let mut chat: std::collections::VecDeque<(String, String)> = std::collections::VecDeque::new();
     let mut chat_times: std::collections::HashMap<u32, std::collections::VecDeque<Instant>> =
         std::collections::HashMap::new();
-    // Mapguessr: everyone's map list, the game in progress, and how many maps all the players
-    // have (None while a list is missing), worked out again when `common_dirty`.
     let mut libraries: Libraries = std::collections::HashMap::new();
     let mut guess: Option<GuessGame> = None;
     let mut common: Option<u32> = None;
@@ -1375,7 +1290,6 @@ fn room_loop(
 
     while !stop.load(Ordering::Relaxed) {
         let event = match rx.recv_timeout(Duration::from_millis(50)) {
-            // A kick is the player leaving, after a word to them (their link closes with it).
             Ok(Event::Kick(name)) => match players.iter().find(|p| {
                 p.info.name.eq_ignore_ascii_case(&name)
                     || p.forced_name
@@ -1428,7 +1342,6 @@ fn room_loop(
                 chat_times.remove(&id);
                 libraries.remove(&id);
                 common_dirty = true;
-                // A handed-over host leaving gives it back to the room's owner (or anyone left).
                 if host_id == Some(id) {
                     host_id = owner_id
                         .filter(|o| players.iter().any(|p| p.info.id == *o))
@@ -1442,7 +1355,6 @@ fn room_loop(
             }
             Ok(Event::Msg(id, msg)) => {
                 let is_host = host_id == Some(id);
-                // Map transfers are relayed between the host and one player, lobby only.
                 let msg = match msg {
                     ClientMsg::RequestMap => {
                         if let (Some(h), true, true) =
@@ -1524,7 +1436,6 @@ fn room_loop(
                         let playing = phase == Phase::Playing
                             && players.iter().any(|p| p.info.id == id && p.in_match);
                         if let (true, Some(t)) = (playing, &mut team) {
-                            // Their latest numbers first, so the gold is up to date.
                             t.update(players.iter().filter(|p| p.in_match).map(|p| &p.info));
                             let paid = match act {
                                 DefenseAct::Buy { item, at, until } => {
@@ -1581,7 +1492,6 @@ fn room_loop(
                         continue;
                     }
                     ClientMsg::Chat(text) => {
-                        // A room's chat is public: starred out for everyone.
                         let text = censor(&clean_chat(&text));
                         let Some(name) = players
                             .iter()
@@ -1590,7 +1500,6 @@ fn room_loop(
                         else {
                             continue;
                         };
-                        // At most 5 lines per 3 s each.
                         let times = chat_times.entry(id).or_default();
                         times.retain(|t| t.elapsed() < Duration::from_secs(3));
                         if text.is_empty() || times.len() >= 5 {
@@ -1628,7 +1537,6 @@ fn room_loop(
                                 at,
                                 players: roster,
                             });
-                            // Everything played so far, so a late spectator catches up.
                             for (&from, (inputs, anti_mash)) in &match_inputs {
                                 let _ = p.tx.send(ServerMsg::Inputs {
                                     from,
@@ -1689,7 +1597,6 @@ fn room_loop(
                             for p in players.iter_mut().filter(|p| ids.contains(&p.info.id)) {
                                 p.info.points = 0;
                             }
-                            // The first round starts right away (see below).
                             let now = Instant::now();
                             guess = Some(GuessGame {
                                 rounds: rounds.clamp(1, 50),
@@ -1720,7 +1627,6 @@ fn room_loop(
                             continue;
                         };
                         if song == g.answer.1 {
-                            // 100 for getting it, up to 100 more for getting it fast.
                             let left = g
                                 .ends
                                 .saturating_duration_since(Instant::now())
@@ -1753,8 +1659,6 @@ fn room_loop(
                         host_token,
                         password,
                     } => {
-                        // Only the client holding the room's token becomes host, however fast
-                        // anyone else connects.
                         if host_token == Some(token) && host_id.is_none() {
                             host_id = Some(id);
                             owner_id = Some(id);
@@ -1768,7 +1672,6 @@ fn room_loop(
                             continue;
                         }
                         p.info.name = p.forced_name.clone().unwrap_or_else(|| clean_name(&name));
-                        // Everyone but the host: not taken out before, the password, a free slot.
                         let (lower, joined_as_host) = (p.info.name.to_lowercase(), p.info.host);
                         if !joined_as_host {
                             let why = if kicked.contains(&lower) {
@@ -1825,7 +1728,6 @@ fn room_loop(
                         });
                     }
                     ClientMsg::SelectMap(m) if is_host && phase == Phase::Lobby && !mapguessr => {
-                        // Same map at a new rate: everyone still has it, they just re-ready.
                         let same_map = map.as_ref().is_some_and(|old| old.hash == m.hash);
                         let freestyle = m.freestyle;
                         map = Some(m);
@@ -1931,7 +1833,6 @@ fn room_loop(
             Err(RecvTimeoutError::Disconnected) => break,
         }
 
-        // Everyone loaded (or the wait timed out): schedule the start.
         if let Phase::Loading { deadline } = phase {
             let waiting = players.iter().any(|p| p.in_match && p.loaded.is_none());
             if !waiting || Instant::now() >= deadline {
@@ -1958,7 +1859,6 @@ fn room_loop(
                 } else {
                     Phase::Lobby
                 };
-                // Spectators watch from the start.
                 if let (true, Some(m)) = (started, &map) {
                     let roster: Vec<(u32, String)> = players
                         .iter()
@@ -1985,7 +1885,6 @@ fn room_loop(
         {
             t.update(players.iter().filter(|p| p.in_match).map(|p| &p.info));
         }
-        // Every player still playing asked to skip the intro: skip it for all of them at once.
         if phase == Phase::Playing && !skip_sent && !match_skips.is_empty() {
             let mut playing = players
                 .iter()
@@ -1998,7 +1897,6 @@ fn room_loop(
                 }
             }
         }
-        // Everyone still in the match has finished (or left): publish results, back to the lobby.
         if phase == Phase::Playing
             && players
                 .iter()
@@ -2024,8 +1922,6 @@ fn room_loop(
             dirty = true;
         }
 
-        // Mapguessr: once the answer has shown, start the next round (or end the game); show the
-        // answer once everyone has it or is out of guesses, or the time is up.
         if let Some(g) = &mut guess {
             g.players
                 .retain(|id| players.iter().any(|p| p.info.id == *id));
@@ -2048,7 +1944,6 @@ fn room_loop(
                         g.reveal_until = None;
                         g.got.clear();
                         g.ends = now + GUESS_ROUND;
-                        // Somewhere between a tenth and two thirds of the way through.
                         let from = 0.1 + random_below(1000) as f64 / 1000.0 * 0.55;
                         let msg = ServerMsg::GuessRound {
                             round: g.round,
@@ -2148,30 +2043,20 @@ fn room_loop(
             last_broadcast = Instant::now();
         }
     }
-    // Dropping `players` closes every writer, which shuts the sockets.
 }
-
-// ---------------------------------------------------------------------------------------------
-// Client side
 
 pub struct Client {
     tx: Sender<ClientMsg>,
-    /// Big transfers (a map set's parts): they go out only while nothing else waits to.
     bulk: SyncSender<(u64, ClientMsg)>,
-    /// Bumped when the lobby map we pick changes: what's still queued for the old one is dropped.
     generation: Arc<AtomicU64>,
-    /// Messages tagged with when they arrived, so ping round trips don't include poll delay.
     rx: Receiver<(Instant, ServerMsg)>,
     stream: TcpStream,
     epoch: Instant,
     best_rtt: f64,
-    /// server_ms - client_ms, from the lowest-latency ping seen.
     offset: f64,
     pub rtt_ms: f64,
     pub id: Option<u32>,
-    /// Messages for `poll`.
     ready: std::collections::VecDeque<ServerMsg>,
-    /// Waiting for the first clock sync: a message with a server time, and what came after it.
     held: Vec<ServerMsg>,
 }
 
@@ -2181,7 +2066,6 @@ impl Drop for Client {
     }
 }
 
-/// Accepts `host`, `host:port`, `[v6]:port`; the port defaults to 7777.
 fn resolve(addr: &str) -> Result<std::net::SocketAddr, String> {
     let addr = addr.trim();
     let with_port = if addr.parse::<std::net::SocketAddr>().is_ok() {
@@ -2203,18 +2087,12 @@ fn resolve(addr: &str) -> Result<std::net::SocketAddr, String> {
         .ok_or_else(|| tr!("can't resolve {addr}", "{addr}が見つかりません", "не удаётся найти {addr}"; [] [addr]))
 }
 
-/// Parts of a big transfer queued ahead of the socket. Few, so a message sent meanwhile isn't
-/// stuck behind many of them.
 const BULK_QUEUE: usize = 2;
-/// How long the writer waits for a message before looking at the big transfers again.
 const BULK_POLL: Duration = Duration::from_millis(10);
-/// Bytes the socket may hold that the network hasn't taken yet. Without a limit the system
-/// queues megabytes of a map set there on a slow upload, and a message written after them waits
-/// for all of it.
+// Cap kernel unsent bytes so bulk map transfers don't queue megabytes ahead of live messages.
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
 const UNSENT_LIMIT: i32 = 64 * 1024;
 
-/// Sends a big transfer's messages (see [`Client::bulk_sender`]).
 #[derive(Clone)]
 pub struct BulkSender {
     tx: SyncSender<(u64, ClientMsg)>,
@@ -2233,9 +2111,6 @@ impl BulkSender {
     }
 }
 
-/// The connection's writer: everything sent goes out in order, a big transfer's parts only
-/// while nothing else is waiting. Picking a map other than the last one picked drops the parts
-/// still queued (they were for the old map).
 fn write_loop(
     writer: &mut TcpStream,
     out: &Receiver<ClientMsg>,
@@ -2243,7 +2118,6 @@ fn write_loop(
     generation: &AtomicU64,
 ) {
     let mut picked: Option<u64> = None;
-    // Another handle on the socket, to ask how much it holds.
     let probe = writer.try_clone().ok();
     let mut write = |msg: &ClientMsg| {
         if let ClientMsg::SelectMap(m) = msg {
@@ -2284,16 +2158,13 @@ fn write_loop(
     }
 }
 
-/// macOS holds a blocking send back by the socket's whole buffer, not by TCP_NOTSENT_LOWAT
-/// (that only tells when it's writable): there a big transfer's next part waits until the
-/// socket holds at most this much (sent and not acknowledged yet, or not sent).
+// macOS paces blocking sends by the whole socket buffer rather than TCP_NOTSENT_LOWAT.
 const BULK_BACKLOG: usize = 512 * 1024;
 
-/// What the socket holds that the other end hasn't acknowledged, where only asking tells.
 #[cfg(target_vendor = "apple")]
 fn backlog(stream: &TcpStream) -> usize {
     use std::os::fd::AsRawFd;
-    /// <sys/socket.h>'s SO_NWRITE.
+    // <sys/socket.h>'s SO_NWRITE.
     const SO_NWRITE: libc::c_int = 0x1024;
     let mut value: libc::c_int = 0;
     let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
@@ -2310,20 +2181,17 @@ fn backlog(stream: &TcpStream) -> usize {
     if ok { value.max(0) as usize } else { 0 }
 }
 
-/// Elsewhere the system keeps it small by itself (see [`limit_unsent`]).
 #[cfg(not(target_vendor = "apple"))]
 fn backlog(_stream: &TcpStream) -> usize {
     0
 }
 
-/// The socket option for it: libc names it on Linux and Android only.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 const NOTSENT_LOWAT: libc::c_int = libc::TCP_NOTSENT_LOWAT;
-/// macOS's, from <netinet/tcp.h>.
+// macOS <netinet/tcp.h>
 #[cfg(target_vendor = "apple")]
 const NOTSENT_LOWAT: libc::c_int = 0x201;
 
-/// Keeps what the socket holds unsent small (see [`UNSENT_LIMIT`]), where the system can.
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
 fn limit_unsent(stream: &TcpStream) {
     use std::os::fd::AsRawFd;
@@ -2340,7 +2208,6 @@ fn limit_unsent(stream: &TcpStream) {
     }
 }
 
-/// Windows sizes its send buffer to what the connection carries in flight by itself.
 #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
 fn limit_unsent(_stream: &TcpStream) {}
 
@@ -2409,7 +2276,6 @@ impl Client {
                 ),
             ));
         });
-        // Ping quickly at first to sync clocks, then once a second to track drift.
         let pinger = tx.clone();
         thread::spawn(move || {
             for i in 0u32.. {
@@ -2456,7 +2322,6 @@ impl Client {
         }
     }
 
-    /// Drains incoming messages, handling clock sync internally.
     pub fn poll(&mut self) -> Vec<ServerMsg> {
         while let Ok((arrived, msg)) = self.rx.try_recv() {
             self.take_in(arrived, msg);
@@ -2468,10 +2333,7 @@ impl Client {
         self.best_rtt.is_finite()
     }
 
-    /// One incoming message, queued for `poll`; what the clock sync keeps for itself never comes
-    /// out. Before the first sync a server time can't be placed on our clock (a late spectator
-    /// would watch from the wrong point), so such a message waits for it, and in order, so does
-    /// what came after it.
+    // Hold timed messages (and any subsequent ones to preserve order) until the first clock sync.
     fn take_in(&mut self, arrived: Instant, msg: ServerMsg) {
         let msg = match self.clock_sync(arrived, msg) {
             Some(msg) => msg,
@@ -2595,7 +2457,6 @@ mod tests {
         assert_eq!(censor("xуй 6ляяя п1зда"), "*** ***** *****");
         assert_eq!(censor("what the fuuuck, sh1t"), "what the ******, ****");
         assert_eq!(censor("f*ck you"), "**** you");
-        // Ordinary words with a swear inside stay.
         for ok in [
             "корабля",
             "рубля",
@@ -2620,7 +2481,6 @@ mod tests {
             assert_eq!(censor(ok), ok);
         }
         assert_eq!(censor(""), "");
-        // `TAIKO_CENSOR_WORDS=<file>`: print the words of a word list (one a line) it stars out.
         if let Some(f) = std::env::var_os("TAIKO_CENSOR_WORDS") {
             for w in std::fs::read_to_string(f).unwrap().lines() {
                 if censor(w) != w {
@@ -2641,8 +2501,6 @@ mod tests {
         assert_eq!(resolve("[::1]:9001").unwrap().port(), 9001);
     }
 
-    /// The next message like `pred`, skipping the ones before it. What came after it stays
-    /// queued: two messages can arrive together, and the next wait may want the second.
     fn wait_for<F: Fn(&ServerMsg) -> bool>(c: &mut Client, pred: F) -> ServerMsg {
         let until = Instant::now() + Duration::from_secs(5);
         loop {
@@ -2695,7 +2553,6 @@ mod tests {
         let port = server.port;
         let mut v4 = Client::connect(&format!("127.0.0.1:{port}"), "v4", None).unwrap();
         wait_for(&mut v4, |m| matches!(m, ServerMsg::Welcome { .. }));
-        // IPv6 loopback may be disabled on some machines; only check it when it exists.
         if std::net::TcpListener::bind("[::1]:0").is_ok() {
             let mut v6 = Client::connect(&format!("[::1]:{port}"), "v6", None).unwrap();
             wait_for(&mut v6, |m| matches!(m, ServerMsg::Welcome { .. }));
@@ -2711,7 +2568,6 @@ mod tests {
         let _ = raw.write_all(&junk);
         raw.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut buf = [0u8; 16];
-        // The host closes the socket: read returns 0 (EOF) or an error, rather than hanging.
         let res = std::io::Read::read(&mut raw, &mut buf);
         assert!(
             matches!(res, Ok(0) | Err(_)),
@@ -2727,7 +2583,6 @@ mod tests {
         wait_for(&mut a, |m| matches!(m, ServerMsg::Welcome { .. }));
         let mut b = Client::connect(&addr, "bob", None).unwrap();
         wait_for(&mut b, |m| matches!(m, ServerMsg::Welcome { .. }));
-        // Maps 2 and 3 (songs 20 and 30) are the ones both have; bob's list comes in two parts.
         a.send(ClientMsg::Library {
             maps: vec![(1, 10), (2, 20), (3, 30)],
             done: true,
@@ -2750,7 +2605,6 @@ mod tests {
                 }
             )
         });
-        // Only the host starts it.
         b.send(ClientMsg::StartGuessr { rounds: 5 });
         thread::sleep(Duration::from_millis(100));
         a.send(ClientMsg::StartGuessr { rounds: 5 });
@@ -2768,7 +2622,6 @@ mod tests {
             matches!(wait_for(&mut b, |m| matches!(m, ServerMsg::GuessRound { .. })), ServerMsg::GuessRound { hash: h, .. } if h == hash)
         );
         let song = hash * 10;
-        // Alice gets it (any difficulty of the song: another hash, same song key); bob runs out.
         a.send(ClientMsg::Guess { hash: 99, song });
         for left in (0..GUESS_TRIES).rev() {
             b.send(ClientMsg::Guess { hash: 1, song: 10 });
@@ -2790,7 +2643,6 @@ mod tests {
             got.len() == 1 && got[0].1 > 100 && got[0].1 <= 200,
             "{got:?}"
         );
-        // The other map's song next, and then it's over: there's no third map everyone has.
         let ServerMsg::GuessRound {
             round: 2,
             hash: second,
@@ -2891,7 +2743,6 @@ mod tests {
             mods: Vec::new(),
             difficulty: None,
         };
-        // 10 lives: a life is dear (a heal 200, a shield 150).
         let mut t = TeamRun::new(Defense {
             lives: 10,
             bars: 8,
@@ -2915,7 +2766,6 @@ mod tests {
         );
         assert!(!t.buy(DefenseItem::Heal, 0.0, 0.0), "full again");
         assert!(!t.buy(DefenseItem::Shield, 0.0, 0.0), "100 gold of 150");
-        // A hundred more greats: it can.
         t.update([player(350, 0), player(50, 1)].iter());
         assert!(t.buy(DefenseItem::Shield, 0.0, 0.0));
         assert_eq!((t.state.gold, t.state.shield, t.state.shields), (50, 3, 1));
@@ -2924,11 +2774,9 @@ mod tests {
             240,
             "every shield costs more"
         );
-        // Four more through: the shield takes three, one costs a life.
         t.update([player(350, 3), player(50, 2)].iter());
         assert_eq!((t.state.shield, t.state.lives), (0, 9));
         assert!(!t.buy(DefenseItem::DonTower, 0.0, 1000.0), "50 gold of 120");
-        // More greats pay for towers of both kinds, one at a time and dearer each time.
         t.update([player(2000, 3), player(50, 2)].iter());
         assert_eq!(DefenseItem::DonTower.price(&t.state), 120);
         assert!(t.buy(DefenseItem::DonTower, 0.0, 1000.0));
@@ -2940,7 +2788,6 @@ mod tests {
         assert!(t.buy(DefenseItem::KatTower, 1000.0, 2000.0));
         assert_eq!((t.state.towers, t.state.tower_buys), (2, 2));
         assert_eq!(DefenseItem::DonTower.price(&t.state), 270);
-        // With more lives to start with, lives are cheap.
         let lots = TeamState {
             max: 50,
             ..TeamState::default()
@@ -2963,7 +2810,6 @@ mod tests {
             ),
             (20, 15)
         );
-        // Wiped out: nothing more to buy.
         t.update([player(2000, 30), player(30, 2)].iter());
         assert_eq!(t.state.lives, 0);
         assert!(!t.buy(DefenseItem::Slow, 0.0, 0.0));
@@ -2971,7 +2817,6 @@ mod tests {
 
     #[test]
     fn defense_rules_step_round_and_old_lobby_maps_still_parse() {
-        // 1: 25 lives on to 50, 100, 10 and round; 2: 8 bars on to 16, 32, 4.
         let steps = |o: DefenseOption, f: fn(&Defense) -> u32| -> Vec<u32> {
             std::iter::successors(Some(Defense::DEFAULT), |&d| Some(o.step(d)))
                 .skip(1)
@@ -2981,10 +2826,8 @@ mod tests {
         };
         assert_eq!(steps(DefenseOption::Lives, |d| d.lives), [50, 100, 10, 25]);
         assert_eq!(steps(DefenseOption::Bars, |d| d.bars), [16, 32, 4, 8]);
-        // Rules from before the newer options get their defaults.
         let d: Defense = serde_json::from_str(r#"{"lives":10,"bars":4}"#).unwrap();
         assert_eq!((d.tag_ins, d.shop, d.maze), (2, true, true));
-        // Each option in the settings panel steps round its values.
         let tag_ins: Vec<u32> =
             std::iter::successors(Some(d), |&d| Some(DefenseOption::TagIns.step(d)))
                 .skip(1)
@@ -2998,7 +2841,6 @@ mod tests {
             DefenseOption::TagIns.value(&Defense { tag_ins: 0, ..d }),
             "off"
         );
-        // A room on an older build leaves it out; it's an ordinary match then.
         let old = r#"{"hash":1,"artist":"a","title":"t","version":"v","rate":1.0}"#;
         assert_eq!(serde_json::from_str::<MapInfo>(old).unwrap().defense, None);
         let mut m: MapInfo = serde_json::from_str(old).unwrap();
@@ -3047,7 +2889,6 @@ mod tests {
         wait_for(&mut b, |m| {
             matches!(m, ServerMsg::Room { map: Some(_), .. })
         });
-        // Not freestyle: the host's difficulty for everyone.
         b.send(ClientMsg::Difficulty(Some("Hard".into())));
         b.send(ClientMsg::HasMap(true));
         let room = wait_for(
@@ -3063,7 +2904,6 @@ mod tests {
         );
         b.send(ClientMsg::Difficulty(Some("Hard".into())));
         wait_for(&mut b, |m| bobs(m).as_deref() == Some("Hard"));
-        // The same map at another rate keeps it; freestyle off, or another map, drops it.
         let mut faster = map(1, true);
         faster.rate = 1.2;
         a.send(ClientMsg::SelectMap(faster));
@@ -3094,7 +2934,6 @@ mod tests {
         let server = host(0, false).unwrap();
         let port = server.port;
         let addr = format!("127.0.0.1:{port}");
-        // An intruder racing in first must not become host.
         let mut b = Client::connect(&addr, "bob", None).unwrap();
         wait_for(&mut b, |m| matches!(m, ServerMsg::Welcome { .. }));
         let mut a = Client::connect(&addr, "alice", Some(server.token)).unwrap();
@@ -3118,7 +2957,6 @@ mod tests {
             freestyle: false,
         }));
         thread::sleep(Duration::from_millis(100));
-        // Any state change makes the room broadcast again, so we can inspect it.
         a.send(ClientMsg::HasMap(false));
         let ServerMsg::Room { players, map, .. } = wait_for(
             &mut a,
@@ -3178,7 +3016,6 @@ mod tests {
             unreachable!()
         };
         assert_eq!(at_a, at_b);
-        // Both clocks map the start to (nearly) the same local instant.
         let (ia, ib) = (a.local_instant(at_a), b.local_instant(at_b));
         let diff = if ia > ib { ia - ib } else { ib - ia };
         assert!(
@@ -3256,7 +3093,6 @@ mod tests {
         for c in [&mut a, &mut b] {
             wait_for(c, |m| matches!(m, ServerMsg::Start { .. }));
         }
-        // No gold yet: the tower is turned down. Then 120 GREATs pay for it (the first tower costs 120).
         a.send(ClientMsg::Defense(DefenseAct::Buy {
             item: DefenseItem::DonTower,
             at: 1000.0,
@@ -3273,7 +3109,6 @@ mod tests {
             at: 2000.0,
             until: 6000.0,
         }));
-        // (Another connection: after a moment, so the room surely takes it second.)
         thread::sleep(Duration::from_millis(100));
         b.send(ClientMsg::Defense(DefenseAct::TagIn { at: 2100.0 }));
         for c in [&mut a, &mut b] {
@@ -3393,7 +3228,6 @@ mod tests {
         for c in [&mut a, &mut b] {
             wait_for(c, |m| matches!(m, ServerMsg::Start { .. }));
         }
-        // Alice asks: both hear it's 1 of 2, and nobody skips yet.
         a.send(ClientMsg::Skipped);
         for c in [&mut a, &mut b] {
             let vote = wait_for(c, |m| {
@@ -3404,7 +3238,6 @@ mod tests {
                 "{vote:?}"
             );
         }
-        // Asking twice changes nothing; Bob asking skips it for both.
         a.send(ClientMsg::Skipped);
         thread::sleep(Duration::from_millis(100));
         b.send(ClientMsg::Skipped);
@@ -3459,14 +3292,12 @@ mod tests {
             rejected("bob", Some("hunter3")).as_deref(),
             Some("wrong password")
         );
-        // The right one (spaces trimmed off it) gets in, and fills the lobby.
         let mut b = Client::connect_with(&addr, "bob", None, Some("hunter2".into())).unwrap();
         wait_for(&mut b, |m| matches!(m, ServerMsg::Welcome { .. }));
         assert_eq!(
             rejected("carol", Some("hunter2")).as_deref(),
             Some("the lobby is full")
         );
-        // The host takes Bob out: he's told, and can't come back.
         let bob = b.id.or_else(|| {
             let ServerMsg::Room { players, .. } = wait_for(
                 &mut a,
@@ -3486,7 +3317,6 @@ mod tests {
             rejected("bob", Some("hunter2")).as_deref(),
             Some("the host took you out of this lobby")
         );
-        // A player can't kick, and the slot Bob left is free again.
         let mut c = Client::connect_with(&addr, "carol", None, Some("hunter2".into())).unwrap();
         wait_for(&mut c, |m| matches!(m, ServerMsg::Welcome { .. }));
     }

@@ -1,8 +1,3 @@
-//! A TJA course as its leaderboard knows it (`BoardChart`): everything judging, scoring and the
-//! mods read from the chart, and nothing else (no title, audio or file text). A TJA score is sent
-//! with it, so the server can check it against the board's hash and play the replay back on it,
-//! with no file to keep.
-
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -10,43 +5,33 @@ use super::{ChartHash, CourseKind, SLIDER_MULTIPLIER};
 use crate::beatmap::{Barline, Beatmap, ControlPoint, Kind, Meta, Note, Special, WindowSource};
 use crate::branch::{Branching, Measure};
 
-/// What `BoardChart::hash` hashes first: a new normalization gets a new tag, so old and new
-/// hashes never mix. v1 covered the notes only, so a chart with gogo time added would have
-/// scored more on the same board.
+// Version tag prefixed before hashing so schema changes never collide.
 const HASH_TAG: &[u8] = b"taiko.rs tja chart v2\n";
-/// The most notes, barlines or timing points a chart sent with a score may have: the longest
-/// charts have a few thousand notes.
+/// Maximum notes, barlines, or timing points allowed per submitted chart.
 pub const MAX_ITEMS: usize = 50_000;
-/// The furthest from the song's start a time may be, in ms (a little over a day).
 const MAX_TIME_MS: f64 = 1e8;
-/// The most pops a balloon may ask for.
 const MAX_HITS: u32 = 100_000;
 
-/// A course's chart for its leaderboard. Times in map ms, speeds in osu!px per ms, as in
-/// `Beatmap`; the tuples go over the wire as JSON arrays.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BoardChart {
-    /// The course (`CourseKind` as its number): its hit windows.
+    /// `CourseKind` discriminant (`0..=4`).
     pub course: u8,
-    /// (time, end time, kind: 0 don 1 kat 2 roll 3 balloon, big, velocity, tick spacing, pops).
+    /// `(time_ms, end_ms, kind, big, velocity, tick_spacing_ms, hits)` (`kind`: 0 don, 1 kat, 2 roll, 3 balloon).
     pub notes: Vec<(f64, f64, u8, bool, f64, f64, u32)>,
-    /// (time, velocity).
+    /// `(time_ms, velocity)`.
     pub barlines: Vec<(f64, f64)>,
-    /// (time, beat origin, beat length, scroll, gogo).
+    /// `(time_ms, beat_origin_ms, beat_length_ms, scroll, gogo)`.
     pub points: Vec<(f64, f64, f64, f64, bool)>,
     pub first_velocity: f64,
-    /// A branching chart's branches (`crate::branch`): `notes` has every branch's. Absent
-    /// for the rest, whose hash it leaves as it was.
+    /// Absent on non-branching charts to preserve hash stability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branches: Option<Branching>,
-    /// OpenTaiko's notes (`Special`), as (note index, `special_id`), in note order. Absent for
-    /// a chart with none, whose hash it leaves as it was.
+    /// `(note_index, special_id)` in note order; absent when empty to preserve hash stability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub specials: Option<Vec<(u32, u8)>>,
 }
 
 impl BoardChart {
-    /// The board chart of course `kind` read into `map`.
     pub fn of(kind: CourseKind, map: &Beatmap) -> BoardChart {
         BoardChart {
             course: kind.id(),
@@ -89,7 +74,6 @@ impl BoardChart {
         }
     }
 
-    /// The course it is, if its number is one.
     pub fn kind(&self) -> Option<CourseKind> {
         [
             CourseKind::Easy,
@@ -102,9 +86,7 @@ impl BoardChart {
         .find(|k| k.id() == self.course)
     }
 
-    /// The hash its board is known by (leaderboards, local scores): the same for the same chart
-    /// however its file was written, and different as soon as anything played changes. Times to
-    /// 1/100 ms and speeds to 1e-6, so float noise can't split a board.
+    /// SHA-256 of gameplay fields with times quantized to 0.01 ms and speeds to `1e-6`.
     pub fn hash(&self) -> ChartHash {
         let q = |v: f64, scale: f64| ((v * scale).round() as i64).to_le_bytes();
         let mut h = Sha256::new();
@@ -172,8 +154,7 @@ impl BoardChart {
         ChartHash(h.finalize().into())
     }
 
-    /// The chart to play, with the course's arcade windows; an error for one no TJA file gives
-    /// (what a server checks before it plays a replay on a chart it was sent).
+    /// Validates ranges/ordering and builds a playable `Beatmap`, or returns an error.
     pub fn beatmap(&self) -> Result<Beatmap, String> {
         let kind = self.kind().ok_or("not a course")?;
         if self.notes.is_empty() || self.points.is_empty() {
@@ -284,7 +265,6 @@ impl BoardChart {
     }
 }
 
-/// `Special`s by their number in `BoardChart::specials` (0 is none).
 const SPECIALS: [Special; 5] = [
     Special::None,
     Special::Kadon,
@@ -293,8 +273,7 @@ const SPECIALS: [Special; 5] = [
     Special::Fuse,
 ];
 
-/// A special note's number in `BoardChart::specials` and the hash: fixed, whatever the enum's
-/// order.
+// Wire/hash discriminants; keep fixed regardless of enum declaration order.
 fn special_id(s: Special) -> u8 {
     match s {
         Special::None => 0,
@@ -305,7 +284,6 @@ fn special_id(s: Special) -> u8 {
     }
 }
 
-/// A condition's number in the hash: fixed, whatever the enum's order.
 fn measure_id(m: Measure) -> u8 {
     match m {
         Measure::Keep => 0,
@@ -320,14 +298,11 @@ fn measure_id(m: Measure) -> u8 {
     }
 }
 
-/// Whether `times` never go back.
 fn sorted(mut times: impl Iterator<Item = f64>) -> bool {
     let mut last = f64::NEG_INFINITY;
     times.all(|t| std::mem::replace(&mut last, t) <= t)
 }
 
-/// What every TJA course plays with: osu!'s defaults for what a TJA file doesn't say, and the
-/// course's arcade windows.
 pub(super) fn meta(kind: CourseKind) -> Meta {
     Meta {
         version: kind.name().to_string(),

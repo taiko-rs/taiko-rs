@@ -1,5 +1,3 @@
-//! The Autoplay mod (AT).
-
 use super::{
     Mod::{ActiveHealth, Alternate, NoFail, Perfect, Relax, SuddenDeath},
     ModDef,

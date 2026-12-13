@@ -1,5 +1,3 @@
-//! The Wind Down mod (WD).
-
 use super::{
     Mod::{Daycore, DoubleTime, HalfTime, Nightcore, WindDown, WindUp},
     ModDef,

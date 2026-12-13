@@ -1,31 +1,18 @@
-//! Collaborative mapping: the wire format of a live editing session (the spec is the web
-//! backend's `docs/collab-mapping.md`). A session edits one map set; each difficulty is a
-//! document, and every edit is an op in the shape of the editor's undo steps, with chart data
-//! as the lines the `.osu` file holds, so the server can check rights without a chart model.
-//!
-//! Nothing here is ever sent to a server that didn't list [`FEATURE`] in its
-//! `Reply::Account::features`: older servers don't know these messages.
-
 use serde::{Deserialize, Serialize};
 
-/// What a server that runs mapping sessions lists in `Reply::Account::features`.
 pub const FEATURE: &str = "mapping/1";
 
 /// Ids a join creates are `(epoch << EPOCH_SHIFT) | n`; snapshot ids are below `1 << EPOCH_SHIFT`.
 pub const EPOCH_SHIFT: u32 = 40;
 
-/// The first id a join with `epoch` gives out.
 pub fn first_id(epoch: u32) -> u64 {
     (u64::from(epoch) << EPOCH_SHIFT) | 1
 }
 
-/// Whether a server's features include mapping sessions.
 pub fn supported(features: &[String]) -> bool {
     features.iter().any(|f| f == FEATURE)
 }
 
-/// A hit object: its `.osu` line (`x,y,time,type,hitsound,...`), and for a `.tko` fake note
-/// its flag and motion group.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Obj {
     pub id: u64,
@@ -36,14 +23,12 @@ pub struct Obj {
     pub group: Option<u16>,
 }
 
-/// A timing point: its `.osu` line (`time,beatLength,meter,set,index,volume,uninherited,fx`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Line {
     pub id: u64,
     pub line: String,
 }
 
-/// One edit, as the editor's `history::Command`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum MapOp {
     InsertObjects(Vec<Obj>),
@@ -58,7 +43,6 @@ pub enum MapOp {
         before: Vec<Line>,
         after: Vec<Line>,
     },
-    /// The `.tko` gimmick as JSON, before and after.
     Gimmick {
         before: String,
         after: String,
@@ -72,7 +56,6 @@ pub enum MapOp {
     Composite(Vec<MapOp>),
 }
 
-/// The keys an op may set: song setup's and editor bookmarks.
 pub const KEYS: [(&str, &str); 12] = [
     ("Editor", "Bookmarks"),
     ("Metadata", "Artist"),
@@ -93,25 +76,20 @@ pub const KEYS: [(&str, &str); 12] = [
 /// host). The custom map upload reads it per difficulty.
 pub const CREDITS_KEY: &str = "TaikoRsMappers";
 
-/// `KEYS`' own `&'static str`s for a section and key, if an op may set them.
 pub fn known_key(section: &str, key: &str) -> Option<(&'static str, &'static str)> {
     KEYS.iter()
         .find(|(s, k)| *s == section && *k == key)
         .copied()
 }
 
-/// A hit object line's time (field 3).
 pub fn object_time(line: &str) -> Option<f64> {
     line.split(',').nth(2)?.trim().parse().ok()
 }
 
-/// A timing line's time (field 1).
 pub fn timing_time(line: &str) -> Option<f64> {
     line.split(',').next()?.trim().parse().ok()
 }
 
-/// Whether a timing line is a red line: its uninherited flag, or before the flag existed a
-/// positive beat length.
 pub fn timing_is_red(line: &str) -> bool {
     let f: Vec<&str> = line.split(',').map(str::trim).collect();
     match f.get(6).and_then(|v| v.parse::<f64>().ok()) {
@@ -124,7 +102,6 @@ pub fn timing_is_red(line: &str) -> bool {
 }
 
 impl MapOp {
-    /// Every hit object it inserts, removes or edits, before and after.
     pub fn objects(&self) -> Vec<&Obj> {
         let mut out = Vec::new();
         self.walk(&mut |op| match op {
@@ -138,7 +115,6 @@ impl MapOp {
         out
     }
 
-    /// Every timing line it inserts, removes or edits, before and after.
     pub fn timing(&self) -> Vec<&Line> {
         let mut out = Vec::new();
         self.walk(&mut |op| match op {
@@ -152,7 +128,6 @@ impl MapOp {
         out
     }
 
-    /// Every op in it (itself, or the parts of a composite, at any depth).
     pub fn walk<'a>(&'a self, f: &mut impl FnMut(&'a MapOp)) {
         match self {
             MapOp::Composite(l) => l.iter().for_each(|op| op.walk(f)),
@@ -174,20 +149,15 @@ impl MapOp {
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// Several mappers share difficulties, by parts.
     Collab,
-    /// Guests own whole difficulties.
     Guest,
-    /// Modders read, comment and chat.
     Review,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Host,
-    /// Edits what they are given: parts of difficulties, or whole ones as a guest.
     Mapper,
-    /// Comments and chats.
     Modder,
     Viewer,
 }
@@ -208,16 +178,13 @@ impl Part {
     }
 }
 
-/// A difficulty of the set in the session.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Document {
     pub diff: u32,
-    /// Its difficulty name (`Version`).
     pub name: String,
-    /// A guest difficulty's owner.
     #[serde(default)]
     pub owner: Option<u32>,
-    /// Parts of a collab difficulty; none: the whole difficulty is its owner's (or the host's).
+    /// Empty when the whole difficulty belongs to `owner` (or the host).
     #[serde(default)]
     pub parts: Vec<Part>,
     /// Locked: only the host edits it. Accepted: the host took the guest's work as final.
@@ -248,7 +215,6 @@ pub struct Comment {
     pub resolved: bool,
 }
 
-/// Everything about a session but its charts.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct SessionState {
     pub session: u64,
@@ -259,8 +225,6 @@ pub struct SessionState {
     pub documents: Vec<Document>,
     #[serde(default)]
     pub comments: Vec<Comment>,
-    /// The set's folder name and files other than its charts, as the host opened it: a
-    /// joining game fetches the ones it doesn't have.
     #[serde(default)]
     pub folder: String,
     #[serde(default)]
@@ -309,7 +273,6 @@ pub fn refusal(state: &SessionState, who: u32, diff: Option<u32>, op: &MapOp) ->
             MapOp::SetKey { .. } if !doc.parts.is_empty() => {
                 refused = Some("only the host changes this in a collab difficulty".to_string());
             }
-            // A collab difficulty's gimmick is everyone's who maps a part of it.
             MapOp::Gimmick { .. }
                 if !doc.parts.is_empty() && !doc.parts.iter().any(|p| p.assignee == Some(who)) =>
             {
@@ -353,7 +316,6 @@ pub fn refusal(state: &SessionState, who: u32, diff: Option<u32>, op: &MapOp) ->
     None
 }
 
-/// A file of the set other than its charts (audio, background, video, storyboard images).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct AssetRef {
     pub name: String,
@@ -361,28 +323,23 @@ pub struct AssetRef {
     pub size: u64,
 }
 
-/// The set a host opens a session for.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct SetDescriptor {
     pub title: String,
-    /// Its folder's name (the set is found by it again on resuming).
     pub folder: String,
-    /// The difficulties' names.
     pub diffs: Vec<String>,
     pub assets: Vec<AssetRef>,
 }
 
-/// What only the host does in a session.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum HostCmd {
-    /// Invites a friend by name.
     Invite(String),
     Kick(u32),
     Role {
         who: u32,
         role: Role,
     },
-    /// Gives a difficulty to a guest, or takes it back (`None`).
+    /// `None` takes the difficulty back from its guest owner.
     AssignDiff {
         diff: u32,
         owner: Option<u32>,
@@ -420,19 +377,17 @@ pub struct SnapshotData {
     pub docs: Vec<DocSnapshot>,
 }
 
-/// An op as the server orders it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Sequenced {
     pub seq: u64,
     pub author: u32,
     pub epoch: u32,
     pub client_seq: u64,
-    /// The difficulty; `None` for the set's shared red lines (applied to every difficulty).
+    /// `None` for the set's shared red lines (applied to every difficulty).
     pub diff: Option<u32>,
     pub op: MapOp,
 }
 
-/// Game -> server on a mapping stream.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum MapUp {
     Op {
@@ -440,8 +395,7 @@ pub enum MapUp {
         diff: Option<u32>,
         op: MapOp,
     },
-    /// The confirmed state at `seq` (asked by `MapDown::SnapshotWanted`, or the first one),
-    /// the JSON of `SnapshotData` in parts (`snapshot_lines`).
+    /// `SnapshotData` JSON in parts (`snapshot_lines`).
     Snapshot {
         seq: u64,
         part: u32,
@@ -455,7 +409,6 @@ pub enum MapUp {
         selection: Vec<u64>,
     },
     Chat(String),
-    /// A review comment pinned to a time of a difficulty, and resolving one.
     Comment {
         diff: u32,
         time: f64,
@@ -465,21 +418,17 @@ pub enum MapUp {
         comment: u64,
         resolved: bool,
     },
-    /// Takes a comment down: its author, or the host. A server that doesn't know this line
-    /// passes over it, as it does every line it can't read.
     DeleteComment {
         comment: u64,
     },
     Host(HostCmd),
-    /// Host: a piece of an asset the server needs (base64 `data`, at most `ASSET_PIECE` bytes
-    /// before encoding).
+    /// Base64 `data`, at most `ASSET_PIECE` bytes before encoding.
     Asset {
         sha256: String,
         offset: u64,
         total: u64,
         data: String,
     },
-    /// Asks for an asset from `offset` on (`MapDown::AssetPart`).
     GetAsset {
         sha256: String,
         offset: u64,
@@ -487,7 +436,6 @@ pub enum MapUp {
     Ping,
 }
 
-/// Server -> game on a mapping stream.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum MapDown {
     State(SessionState),
@@ -523,7 +471,6 @@ pub enum MapDown {
         resolved: bool,
         by: u32,
     },
-    /// A comment taken down.
     CommentDeleted {
         comment: u64,
     },
@@ -543,7 +490,6 @@ pub enum MapDown {
 pub const ASSET_PIECE: usize = 512 * 1024;
 pub const SNAPSHOT_PART: usize = 256 * 1024;
 
-/// A snapshot as the lines that carry it.
 pub fn snapshot_lines(seq: u64, data: &SnapshotData) -> Vec<MapUp> {
     let json = serde_json::to_string(data).unwrap_or_default();
     let mut parts: Vec<String> = Vec::new();
@@ -569,7 +515,6 @@ pub fn snapshot_lines(seq: u64, data: &SnapshotData) -> Vec<MapUp> {
         .collect()
 }
 
-/// Puts a snapshot back together from its parts as they come.
 #[derive(Default)]
 pub struct SnapshotPieces {
     seq: u64,
@@ -599,10 +544,8 @@ impl SnapshotPieces {
     }
 }
 
-/// What a mapping connection reports to the game.
 #[derive(Debug)]
 pub enum LinkEvent {
-    /// In the session (`Reply::Mapping`).
     Joined {
         session: u64,
         epoch: u32,
@@ -619,8 +562,7 @@ pub enum LinkEvent {
     Lost(String),
 }
 
-/// The game's connection to a mapping session: one request, then the mapping stream, read and
-/// written on threads of its own. Dropping it disconnects.
+/// Dropping it disconnects.
 pub struct Link {
     tx: std::sync::mpsc::Sender<MapUp>,
     rx: std::sync::mpsc::Receiver<LinkEvent>,
@@ -628,7 +570,6 @@ pub struct Link {
 }
 
 impl Link {
-    /// Connects with `request` (`OpenMapping`, `JoinMapping` or `ResumeMapping`).
     pub fn start(server: String, request: crate::online::Request) -> Link {
         use std::sync::atomic::Ordering;
         use std::sync::mpsc;
@@ -681,7 +622,6 @@ impl Link {
                 std::thread::spawn(move || {
                     let mut reader = reader;
                     while let Ok(line) = crate::online::read_line(&mut reader) {
-                        // A line this build doesn't know is passed over.
                         if let Ok(d) = serde_json::from_str::<MapDown>(&line)
                             && events.send(LinkEvent::Down(Box::new(d))).is_err()
                         {
@@ -816,7 +756,6 @@ mod tests {
             refusal(&s, 2, Some(0), &at_end).as_deref(),
             Some("that's in the host's part")
         );
-        // Moving a note out of the part is refused too: its time after counts.
         let out = MapOp::EditObjects {
             before: vec![note(500.0)],
             after: vec![note(1500.0)],
@@ -921,7 +860,6 @@ mod tests {
         let lines = snapshot_lines(7, &data);
         assert_eq!(lines.len(), 3, "two bytes a letter: just over two parts");
         let mut pieces = SnapshotPieces::default();
-        // A part of an older snapshot is dropped by a newer one starting.
         assert!(pieces.add(6, 0, 2, "{".into()).is_none());
         let mut whole = None;
         for l in lines.into_iter().rev() {
@@ -952,8 +890,6 @@ mod tests {
 
     #[test]
     fn every_snapshot_line_fits_a_protocol_line_however_much_it_escapes() {
-        // A .tko's gimmick is JSON inside the chart text: its quotes are escaped once in the
-        // snapshot and again in the line that carries a part.
         let gimmick = r#"{"t":1,"v":"\\"}"#.repeat(60_000);
         let data = SnapshotData {
             docs: vec![DocSnapshot {

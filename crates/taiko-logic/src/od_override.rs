@@ -1,14 +1,10 @@
-//! OD Override's setup: the OD a play uses, whatever the map says. It replaces the OD EZ, HR and
-//! Precise would give; the speed still shifts it, as the windows are timed in the song.
-
 pub const MIN: f64 = 0.0;
 pub const MAX: f64 = 20.0;
 pub const DEFAULT: f64 = 10.0;
-/// What Left and Right change it by, and with Shift.
 pub const STEP: f64 = 0.5;
 pub const FINE_STEP: f64 = 0.1;
 
-/// Within the range, in tenths (so steps don't drift); `DEFAULT` for what isn't a number.
+/// Within `MIN..=MAX` in tenths; `DEFAULT` if non-finite.
 pub fn clamped(od: f64) -> f64 {
     if od.is_finite() {
         (od.clamp(MIN, MAX) * 10.0).round() / 10.0
@@ -17,7 +13,6 @@ pub fn clamped(od: f64) -> f64 {
     }
 }
 
-/// From config.txt.
 pub fn parse(s: &str) -> f64 {
     s.trim().parse().map_or(DEFAULT, clamped)
 }

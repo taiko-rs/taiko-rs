@@ -1,24 +1,3 @@
-//! The song select search, with osu!'s filters: `stars>5 status=r length<2:30 creator=someone`.
-//! A word with a known key and an operator (`=` `:` `!=` `<` `<=` `>` `>=`) filters on it;
-//! anything else is text every map's name (or mapper) has to contain. Values can be quoted.
-//!
-//! - `star` `stars` `sr`, `od` `hp`, `bpm`: numbers. `=` matches to the precision typed, so
-//!   `sr=5` is 4.5 to 5.5 and `sr=5.2` is 5.15 to 5.25; `<` `>` compare exactly.
-//! - `length` `len`: seconds, or with units (`90s`, `1m30s`, `500ms`) or as `2:30`.
-//! - `played`: days since last played (maps never played don't match); `unplayed` on its own.
-//! - `status`: `r`anked `a`pproved `q`ualified `l`oved `p`ending `w`ip `g`raveyard `n`ot
-//!   submitted `u`nknown (a prefix of the word will do). osu!.db can't tell pending from
-//!   graveyard, so either matches both there. `status>=r` is ranked or better, as in osu!.
-//!   `status=epic` (or `status!=epic`) goes by the taiko.rs EPIC mark instead, which a map has
-//!   on top of its status.
-//! - `creator` `mapper` `author`, `artist`, `title`, `diff` `version`, `tag` `tags`, `source`:
-//!   text the field contains.
-//! - `id` `beatmapid` `bid`, `set` `setid` `beatmapset`: the osu! beatmap or set ID (exact, or
-//!   compared with `<` `>`). A bare number word also finds the map or set of that ID.
-//!
-//! A plain word is looked for in the name, the mapper, the osu! tags and the source.
-
-/// osu!.db's status codes (plus graveyard, which the mirrors know and osu!.db doesn't).
 pub const UNKNOWN: u8 = 0;
 pub const NOT_SUBMITTED: u8 = 1;
 pub const PENDING: u8 = 2;
@@ -27,13 +6,10 @@ pub const RANKED: u8 = 4;
 pub const APPROVED: u8 = 5;
 pub const QUALIFIED: u8 = 6;
 pub const LOVED: u8 = 7;
-/// Made in the editor and sent to taiko.rs: public, no pp; and once approved there, with pp.
 pub const CUSTOM: u8 = 8;
 pub const CUSTOM_APPROVED: u8 = 9;
-/// A TJA chart's course: played on this computer only.
 pub const TJA: u8 = 10;
 
-/// The status code for the mirrors' status name.
 pub fn status_code(name: &str) -> Option<u8> {
     Some(match name {
         "ranked" => RANKED,
@@ -64,9 +40,7 @@ enum Num {
     Bpm,
     Length,
     Played,
-    /// The osu! beatmap ID; maps without one never match.
     BeatmapId,
-    /// The osu! beatmap set ID.
     SetId,
 }
 
@@ -82,7 +56,6 @@ enum Field {
 
 #[derive(Clone, PartialEq, Debug)]
 enum Cond {
-    /// `value` within `tolerance` counts as equal.
     Num {
         key: Num,
         op: Op,
@@ -94,34 +67,28 @@ enum Cond {
         negated: bool,
         value: String,
     },
-    /// The codes the typed status stands for.
     Status {
         op: Op,
         codes: Vec<u8>,
     },
-    /// Marked EPIC on taiko.rs (or not, when negated).
     Epic {
         negated: bool,
     },
     Unplayed,
-    /// In the collection named so (any case), or in none (`collection=none`): the client knows
-    /// its collections and applies these itself (`Query::collections`).
     Collection {
         negated: bool,
         name: InCollection,
     },
 }
 
-/// What a `collection=` filter asks for.
+/// Target of a `collection=` filter (`Named` is lowercased).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum InCollection {
-    /// In the collection of this name (lowercased).
     Named(String),
-    /// In no collection.
     None,
 }
 
-/// What a map is, for the filters. None where it isn't known (yet).
+/// Filter metadata for a map (`None` where not yet known).
 #[derive(Default, Clone, Copy)]
 pub struct Facts {
     pub stars: Option<f64>,
@@ -130,18 +97,15 @@ pub struct Facts {
     /// Days since last played.
     pub played_days: Option<f64>,
     pub status: u8,
-    /// Marked EPIC on taiko.rs.
     pub epic: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Query {
-    /// Lowercased.
     words: Vec<String>,
     conds: Vec<Cond>,
 }
 
-/// The query's words, quotes keeping spaces in (`artist="the quick"`).
 fn tokens(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -163,7 +127,6 @@ fn tokens(s: &str) -> Vec<String> {
     out
 }
 
-/// `key`, the operator and the value of `key<op>value`.
 fn split(token: &str) -> Option<(&str, Op, &str)> {
     let at = token.find(['=', ':', '!', '<', '>'])?;
     let (key, rest) = token.split_at(at);
@@ -180,14 +143,12 @@ fn split(token: &str) -> Option<(&str, Op, &str)> {
     Some((key, op, &rest[len..]))
 }
 
-/// A number and the half-step of its last digit (`5.2` -> (5.2, 0.05)).
 fn number(s: &str) -> Option<(f64, f64)> {
     let v: f64 = s.parse().ok().filter(|v: &f64| v.is_finite())?;
     let decimals = s.split_once('.').map(|(_, d)| d.len()).unwrap_or(0) as i32;
     Some((v, 0.5 * 10f64.powi(-decimals)))
 }
 
-/// A length in seconds: `90`, `90s`, `1m30s`, `500ms`, `1h`, `2:30`; and its precision.
 fn length(s: &str) -> Option<(f64, f64)> {
     if let Some((m, sec)) = s.split_once(':') {
         let (m, sec) = (m.parse::<f64>().ok()?, sec.parse::<f64>().ok()?);
@@ -197,7 +158,6 @@ fn length(s: &str) -> Option<(f64, f64)> {
         let (v, tol) = number(ms)?;
         return Some((v / 1000.0, tol / 1000.0));
     }
-    // Digits then a unit, any number of times; a bare number is seconds.
     let (mut total, mut tol) = (0.0, 0.5);
     let mut digits = String::new();
     for ch in s.chars() {
@@ -223,7 +183,6 @@ fn length(s: &str) -> Option<(f64, f64)> {
     Some((total, tol))
 }
 
-/// The codes a typed status (a prefix of its name) stands for.
 fn statuses(s: &str) -> Option<Vec<u8>> {
     let names: [(&str, &[u8]); 12] = [
         ("ranked", &[RANKED]),
@@ -250,13 +209,10 @@ fn statuses(s: &str) -> Option<Vec<u8>> {
         .map(|(_, codes)| codes.to_vec())
 }
 
-/// Whether a typed status means the EPIC mark: a prefix of the word, none of osu!'s statuses
-/// starting with an e.
 fn is_epic_word(s: &str) -> bool {
     !s.is_empty() && "epic".starts_with(&s.to_lowercase())
 }
 
-/// An osu! ID: whole digits only.
 fn id(s: &str) -> Option<(f64, f64)> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -318,7 +274,6 @@ fn cond(key: &str, op: Op, value: &str) -> Option<Cond> {
     }
 }
 
-/// `=` and `!=` go by the precision typed; the others by the number itself.
 fn compare(op: Op, have: f64, value: f64, tolerance: f64) -> bool {
     let equal = (have - value).abs() < tolerance;
     match op {
@@ -331,15 +286,12 @@ fn compare(op: Op, have: f64, value: f64, tolerance: f64) -> bool {
     }
 }
 
-/// Normalized once when an entry is read; metadata reloads replace the entry and its keys.
 #[derive(Clone, Debug)]
 pub struct Text {
     label: String,
     creator: String,
     pub artist: String,
     pub title: String,
-    /// The artist and title in their own script, found as well as the romanised ones: only for
-    /// a map that has them (most don't), so the search over a big library reads no more.
     unicode: Option<Box<[String; 2]>>,
     version: String,
     tags: String,
@@ -508,7 +460,6 @@ impl Query {
                             if c == GRAVEYARD {
                                 PENDING as f64
                             } else if c >= CUSTOM {
-                                // Not on osu!'s ladder: with the maps that aren't submitted.
                                 NOT_SUBMITTED as f64
                             } else {
                                 c as f64
@@ -545,7 +496,6 @@ mod tests {
         ] {
             assert_eq!(Query::parse(typed).needs_facts(), needs, "{typed:?}");
         }
-        // Words alone match the same with no facts at all.
         let meta = Meta {
             artist: "Camellia".into(),
             title: "Ghost".into(),
@@ -616,7 +566,6 @@ mod tests {
             ]
         );
         assert!(q.matches(&meta(), "Camellia - Ghost [Inner Oni]", &facts()));
-        // Without a name it's just a word.
         let q = Query::parse("collection=");
         assert_eq!(q.collections().count(), 0);
         assert!(!q.is_empty());
@@ -656,7 +605,6 @@ mod tests {
         for q in ["status=l", "status=g", "status>r"] {
             assert!(!hit(q), "{q}");
         }
-        // osu!.db's pending could be either.
         let pending = Facts {
             status: PENDING,
             ..facts()
@@ -685,9 +633,7 @@ mod tests {
         assert!(!Query::parse("epic status=r").asks_epic());
         assert!(!hit("status=epic"));
         assert!(hit("status!=epic"));
-        // Only `=` and `!=` mean anything for a mark: the rest is a word to look for.
         assert!(!hit("status>epic"));
-        // A plain word still finds a name with it in.
         let label = "Camellia - Epic Ghost [Inner Oni]";
         assert!(Query::parse("epic").matches(&meta(), label, &facts()));
     }
@@ -715,7 +661,6 @@ mod tests {
         ] {
             assert!(!hit(q), "{q}");
         }
-        // Unknown keys and odd values are just text.
         assert_eq!(Query::parse("ar=9").words, ["ar=9"]);
         assert_eq!(Query::parse("sr>abc").words, ["sr>abc"]);
         assert!(Query::parse("").is_empty());
@@ -752,7 +697,6 @@ mod tests {
         for q in ["anime", "tag=anime", "source=vocaloid", "tag!=touhou"] {
             assert!(!hit_tagged(q), "{q}");
         }
-        // A map without tags doesn't match them, and nothing breaks.
         assert!(!hit("vocaloid") && !hit("source=touhou"));
     }
 
@@ -771,11 +715,9 @@ mod tests {
         ] {
             assert!(hit_tagged(q), "{q}");
         }
-        // Exact: 12 is not 123, and a set ID isn't a map ID.
         for q in ["12", "1234", "id=456", "set=123", "id>123", "id=abc"] {
             assert!(!hit_tagged(q), "{q}");
         }
-        // No ID known: no match, and the number is still text.
         assert!(!hit("123") && !hit("id=1"));
         let titled = Meta {
             title: "Route 66".into(),
@@ -792,7 +734,6 @@ mod tests {
         assert!(Query::parse("7").matches(&m, "A - T [V]", &facts()));
     }
 
-    /// A map is found by its names in their own script as well as by the romanised ones.
     #[test]
     fn names_in_their_own_script_are_found_too() {
         let m = Meta {
@@ -839,7 +780,6 @@ mod tests {
             assert!(Query::parse(q).asks_played(), "{q}");
             assert!(!Query::parse(q).asks_status(), "{q}");
         }
-        // Words that only contain the keys, and the EPIC mark, ask neither.
         for q in ["statusquo", "replayed", "status=epic", "sr>5"] {
             let p = Query::parse(q);
             assert!(!p.asks_status() && !p.asks_played(), "{q}");

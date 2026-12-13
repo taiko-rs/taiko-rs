@@ -1,5 +1,3 @@
-//! The Swap mod (SW).
-
 use super::{Mod::Random, ModDef};
 
 pub(super) const DEF: ModDef = ModDef {

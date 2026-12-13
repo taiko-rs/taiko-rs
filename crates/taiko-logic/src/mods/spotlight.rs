@@ -1,5 +1,3 @@
-//! The Spotlight mod (SP).
-
 use super::{
     Mod::{Flashlight, Multiverse, Radar},
     ModDef,

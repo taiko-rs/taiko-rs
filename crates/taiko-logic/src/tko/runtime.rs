@@ -1,9 +1,3 @@
-//! A gimmick at play time: what the playfield and each note are doing at a moment.
-//!
-//! Functions of map time, the file and the play's own events (what was hit or missed, and when),
-//! so a replay looks the same every time. Nothing here is read by judging: the game only tells
-//! the runtime what happened.
-
 use super::path::PathTable;
 use super::scroll::ScrollTable;
 use std::sync::Arc;
@@ -14,7 +8,6 @@ use super::clips::{self, CopyProp, MAX_COPIES, Notes, Target as ClipTarget, When
 use super::gimmick::{FieldProp, Gimmick, NoteProp};
 use super::graph::{Kind, MAX_STEPS, MAX_TRIGGERS_PER_NODE, Node, Port, Target};
 
-/// What a copy of the playfield is doing (see `clips::CopyProp`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CopyFx {
     pub show: f32,
@@ -39,7 +32,6 @@ impl Default for CopyFx {
     }
 }
 
-/// What the whole playfield is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldFx {
     pub x: f32,
@@ -50,11 +42,11 @@ pub struct FieldFx {
     pub scroll: f64,
     pub stretch_x: f32,
     pub stretch_y: f32,
-    /// 0 as it is, 1 turned over (left to right).
+    /// `0.0` normal, `1.0` mirrored left-to-right.
     pub flip: f32,
-    /// A lane shape the lane is bent into (`clips::LANE_SHAPES` index, plus one; 0 none), and how
-    /// far (0 straight, 1 the whole shape).
+    /// 1-based index into `clips::LANE_SHAPES` (`0` = straight).
     pub lane_shape: u8,
+    /// Blend in `0..=1` toward `lane_shape`.
     pub lane_bend: f32,
     pub flash: f32,
     pub vignette: f32,
@@ -63,14 +55,11 @@ pub struct FieldFx {
     pub wash_hue: f32,
     pub glitch: f32,
     pub chroma: f32,
-    /// How see-through the playfield is, and the lane alone (0 solid, 1 gone).
+    /// `0.0` solid, `1.0` invisible.
     pub fade: f32,
     pub lane_fade: f32,
-    /// Black over the screen, and behind the playfield (0 none, 1 black).
     pub blackout: f32,
     pub backdrop: f32,
-    /// Trail copies: how many (the fraction is the last one's strength), and what each step back
-    /// does.
     pub echo: f32,
     pub echo_x: f32,
     pub echo_y: f32,
@@ -78,16 +67,13 @@ pub struct FieldFx {
     pub echo_zoom: f32,
     pub echo_fade: f32,
     pub kaleido: f32,
-    /// The picture cut into upright pieces (below 2: whole), pushed up and down (every other one
-    /// the other way) and apart.
+    /// Upright slice count (`< 2.0` keeps playfield whole).
     pub slices: f32,
     pub slice_y: f32,
     pub slice_x: f32,
-    /// How far along the lane the hit target sits.
+    /// Hit target offset along the lane in virtual units.
     pub drum: f32,
-    /// Copies of the playfield behind it.
     pub copies: [CopyFx; MAX_COPIES],
-    /// The graph's seed, for the glitch's randomness.
     pub seed: u64,
 }
 
@@ -131,7 +117,6 @@ impl Default for FieldFx {
     }
 }
 
-/// What one note is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NoteFx {
     pub dx: f32,
@@ -139,22 +124,21 @@ pub struct NoteFx {
     pub scale: f32,
     pub opacity: f32,
     pub hidden: bool,
-    /// Degrees about the drum.
+    /// Degrees around the drum.
     pub swirl: f32,
     pub stretch_x: f32,
     pub stretch_y: f32,
-    /// How far towards `tint_hue` (degrees) the colour goes.
+    /// Blend in `0..=1` toward `tint_hue` (degrees).
     pub tint: f32,
     pub tint_hue: f32,
-    /// On its group's approach path: where (from the drum) and how far off the lane onto it.
+    /// `[dx, dy, weight]` offset from the drum and `0..=1` blend onto the approach path.
     pub path: Option<[f32; 3]>,
-    /// A lie its group tells (see `ShowAs`): drawn as a kat (true) or a don, and as a finisher
-    /// or not, where it lies about that.
+    /// Visual-only overrides when the group masks note color or size (`ShowAs`).
     pub lie_kat: Option<bool>,
     pub lie_big: Option<bool>,
-    /// How far the truth shows through the lie: 0 all lie, 1 all truth.
+    /// Reveal progress in `0..=1` (`0` = masked, `1` = truth).
     pub truth: f32,
-    /// Drawn over every effect, which effects on all the notes leave be (`Gimmick::above`).
+    /// Rendered over effects and exempt from all-notes clips.
     pub above: bool,
 }
 
@@ -181,32 +165,26 @@ impl Default for NoteFx {
 }
 
 impl NoteFx {
-    /// Tells a lie about its colour or size that still shows.
     #[inline]
     pub fn lies(&self) -> bool {
         (self.lie_kat.is_some() || self.lie_big.is_some()) && self.truth < 1.0
     }
 }
 
-/// What kind of note a note is, as the graph's events tell them apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoteClass {
     Don,
     Kat,
-    /// A drumroll or a swell.
     Long,
 }
 
-/// A note of the map, as the runtime knows it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NoteInfo {
     pub time: f64,
     pub class: NoteClass,
-    /// A finisher.
     pub big: bool,
 }
 
-/// Whether a note passes a node's `type` filter: 0 any, 1 don, 2 kat, 3 finisher, 4 roll or swell.
 fn is_type(n: &NoteInfo, ty: u8) -> bool {
     match ty {
         1 => n.class == NoteClass::Don,
@@ -217,8 +195,7 @@ fn is_type(n: &NoteInfo, ty: u8) -> bool {
     }
 }
 
-/// A stretch of the map with one beat grid and one kiai state, on the game's clock (what a
-/// `beatmap::ControlPoint` says).
+/// Timing section in game-clock ms.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BeatSection {
     pub start: f64,
@@ -234,26 +211,21 @@ pub enum Verdict {
     Miss,
 }
 
-/// What the player did, as the graph's play events see it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlayEvent {
-    /// Chart time of the judgement.
+    /// Chart time in ms.
     pub time: f64,
-    /// Index of the note, in the map's order.
+    /// Note index in chart order.
     pub note: usize,
     pub verdict: Verdict,
-    /// Combo after it.
     pub combo: u32,
-    /// Accuracy so far, 0..1.
+    /// Running accuracy in `0..=1`.
     pub accuracy: f64,
 }
 
-/// More than this many judgements aren't kept (a map has far fewer notes).
 const MAX_EVENTS: usize = 100_000;
 const MAX_DEPTH: usize = 512;
-/// With no beat grid a beat is this long.
 const FALLBACK_BEAT_MS: f64 = 500.0;
-/// How long a shake holds one random offset.
 const SHAKE_STEP_MS: f64 = 33.0;
 
 fn mix(mut z: u64) -> u64 {
@@ -263,14 +235,13 @@ fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// A number in 0..1 from a seed and two keys: the graph's only source of randomness.
+/// Deterministic PRNG value in `0..1` from seed and two keys.
 #[inline]
 pub fn hash01(seed: u64, a: u64, b: u64) -> f64 {
     let h = mix(seed ^ mix(a ^ mix(b.wrapping_add(0x51))));
     (h >> 11) as f64 / (1u64 << 53) as f64
 }
 
-/// What one evaluation spends and remembers.
 struct Eval {
     memo: Option<Vec<f64>>,
     steps: usize,
@@ -278,7 +249,6 @@ struct Eval {
 }
 
 impl Eval {
-    /// For one moment, many reads: each node is worked out once.
     fn frame(nodes: usize) -> Eval {
         Eval {
             memo: Some(vec![f64::NAN; nodes]),
@@ -287,7 +257,6 @@ impl Eval {
         }
     }
 
-    /// For a read at some other moment.
     fn bare() -> Eval {
         Eval {
             memo: None,
@@ -297,8 +266,6 @@ impl Eval {
     }
 }
 
-/// Nodes with their inputs before them; nodes in a loop (a file that wasn't sanitized) are left
-/// out.
 fn topological(nodes: &[Node], index: &HashMap<u32, usize>) -> Vec<usize> {
     let mut pending: Vec<usize> = nodes
         .iter()
@@ -332,59 +299,35 @@ fn topological(nodes: &[Node], index: &HashMap<u32, usize>) -> Vec<usize> {
     order
 }
 
-/// A gimmick bound to the notes of one play.
 #[derive(Clone, Debug)]
 pub struct Runtime {
     gimmick: Arc<Gimmick>,
-    /// Per note (in the map's order): the group it is in, plus one; 0 for none.
     group_of: Vec<u16>,
-    /// The same for the fake notes, in the gimmick's order.
     fake_group_of: Vec<u16>,
-    /// Per note: drawn over every effect (`Gimmick::above`).
     above_of: Vec<bool>,
-    /// The same for the fake notes.
     fake_above: Vec<bool>,
-    /// How far the game's clock is ahead of the chart's (the game shifts every time of a loaded
-    /// map; a gimmick's times are the chart's).
     shift: f64,
     sections: Vec<BeatSection>,
-    /// Where beat events stop: a little past the last note.
     end: f64,
-    /// Node index by id.
     index: HashMap<u32, usize>,
-    /// Nodes with inputs before the nodes they feed.
     order: Vec<usize>,
-    /// Per node: depends on what the player does.
     dynamic: Vec<bool>,
-    /// Per node: the moments of a trigger node (empty for the rest), ascending, chart time.
     lists: Vec<Vec<f64>>,
-    /// The map's notes in order, on the chart's clock.
     notes: Vec<NoteInfo>,
     events: Vec<PlayEvent>,
     dirty: bool,
-    /// What the graph adds to each playfield property, and to each group's, at the last
-    /// `prepare`.
     field_delta: [f64; FieldProp::ALL.len()],
-    /// What the clips give each copy of the playfield.
     copy_delta: [[f64; CopyProp::ALL.len()]; MAX_COPIES],
     group_delta: Vec<[f64; NoteProp::ALL.len()]>,
-    /// Per clip: its moments (empty for a span), ascending, chart time.
     clip_lists: Vec<Vec<f64>>,
-    /// What clips on all notes add to every note, at the last `prepare`.
     all_notes_delta: [f64; NoteProp::ALL.len()],
-    /// The lane shape clips bend the lane into at the last `prepare` (shape plus one, how far).
     lane: (u8, f64),
-    /// Per group: its approach path laid out, if it has one.
-    /// The shared scroll, summed up; None when the map has none.
     scroll: Option<Arc<ScrollTable>>,
-    /// Per note: how it is drawn moving (`Gimmick::motion`), when the gimmick says.
     motion_of: Vec<Option<super::gimmick::NoteMotion>>,
-    /// Some of them wait to start moving.
     holds: bool,
     paths: Vec<Option<PathTable>>,
 }
 
-/// How far a note's time may be from the one a group holds (the chart's whole milliseconds).
 const SAME_NOTE_MS: f64 = 0.5;
 
 fn field_slot(p: FieldProp) -> usize {
@@ -400,8 +343,7 @@ fn note_slot(p: NoteProp) -> usize {
 }
 
 impl Runtime {
-    /// `note_times`: the map's notes, in order, on the game's clock, which is `shift` ms ahead of
-    /// the chart's. Without beat sections the graph's beat and kiai events never fire.
+    /// `note_times` are on the game clock, `shift` ms ahead of chart times.
     #[cfg(any(test, feature = "testing"))]
     #[inline]
     pub fn new(
@@ -421,7 +363,7 @@ impl Runtime {
         )
     }
 
-    /// `beats`: the map's timing, on the game's clock.
+    /// `notes` and `beats` are on the game clock, `shift` ms ahead of chart times.
     pub fn with_beats(
         gimmick: Arc<Gimmick>,
         notes: impl Iterator<Item = NoteInfo>,
@@ -449,7 +391,6 @@ impl Runtime {
                 .map_or(0, |i| i as u16 + 1)
         };
         let group_of = times.iter().map(|&t| group_at(t)).collect();
-        // A fake given a group by place flies with it (0: with none); else by its time.
         let fake_group_of = gimmick
             .fakes
             .iter()
@@ -541,14 +482,11 @@ impl Runtime {
         &self.gimmick
     }
 
-    // ---- the beat grid ----
-
     fn section_at(&self, t: f64) -> Option<&BeatSection> {
         let at = self.sections.partition_point(|s| s.start <= t);
         self.sections.get(at.checked_sub(1)?)
     }
 
-    /// Beats since the grid's origin (or since 0, with no grid).
     fn beats_at(&self, t: f64) -> f64 {
         match self.section_at(t) {
             Some(s) => (t - s.origin) / s.length,
@@ -556,10 +494,6 @@ impl Runtime {
         }
     }
 
-    // ---- moments ----
-
-    /// Works the moments of every trigger node out again: all of them, or only those that depend
-    /// on what the player did.
     fn rebuild(&mut self, only_dynamic: bool) {
         let n = self.gimmick.clips.len();
         self.clip_lists.resize(n, Vec::new());
@@ -596,8 +530,6 @@ impl Runtime {
         ty == 0 || self.notes.get(e.note).is_some_and(|n| is_type(n, ty))
     }
 
-    /// The chart time of mark `k` (1 is the first); `fallback` for 0 (the map's start or end),
-    /// None for a mark that isn't there.
     fn mark_time(&self, k: f64, fallback: f64) -> Option<f64> {
         match k as usize {
             0 => Some(fallback),
@@ -605,7 +537,6 @@ impl Runtime {
         }
     }
 
-    /// The moments of the trigger node at `idx`, from its kind and what feeds it.
     fn build(&self, idx: usize) -> Vec<f64> {
         let n = &self.gimmick.graph.nodes[idx];
         let mut out: Vec<f64> = match n.kind {
@@ -724,12 +655,11 @@ impl Runtime {
         out
     }
 
-    /// Every `every`th beat (starting at beat `offset`) of the map's timing.
     fn beat_moments(&self, every: i64, offset: i64) -> Vec<f64> {
         let mut out = Vec::new();
         let mut i = 0;
         while i < self.sections.len() {
-            // A run of sections sharing a beat grid: a green line doesn't restart the beats.
+            // Merge contiguous sections sharing origin/length so green lines don't reset beat phase.
             let s = self.sections[i];
             let mut j = i + 1;
             while j < self.sections.len()
@@ -755,7 +685,6 @@ impl Runtime {
         out
     }
 
-    /// The length of a beat at chart time `t`.
     fn beat_len(&self, t: f64) -> f64 {
         self.section_at(t).map_or(FALLBACK_BEAT_MS, |s| s.length)
     }
@@ -769,7 +698,6 @@ impl Runtime {
         }
     }
 
-    /// The moments clip `i` acts at, inside it.
     fn clip_moments(&self, i: usize) -> Vec<f64> {
         let c = &self.gimmick.clips[i];
         let inside = |t: &f64| *t >= c.start && *t < c.end;
@@ -813,7 +741,6 @@ impl Runtime {
         out
     }
 
-    /// Adds what the clips give at chart time `t`.
     fn add_clips(
         &self,
         t: f64,
@@ -825,7 +752,6 @@ impl Runtime {
     ) {
         let seed = self.gimmick.graph.seed;
         for (i, c) in self.gimmick.clips.iter().enumerate() {
-            // Long past its end nothing is left of it (a kick settles, a swing comes back).
             if t < c.start
                 || (!c.keep && t > c.end + 8.0 * c.length.max(1.0) * self.beat_len(c.end))
             {
@@ -846,7 +772,6 @@ impl Runtime {
                         v * (hash01(seed, id * 2 + 1, slot) * 2.0 - 1.0);
                 }
                 Some(ClipTarget::Notes(None, p)) => all[note_slot(p)] += v,
-                // The strongest lane shape at a time is the one drawn.
                 Some(ClipTarget::Lane(k)) => {
                     let v = v.clamp(0.0, 1.0);
                     if v > lane.1 {
@@ -863,13 +788,12 @@ impl Runtime {
                         row[copy_slot(p)] += v;
                     }
                 }
-                // Drawn by `layers`.
                 Some(ClipTarget::Layer) | None => {}
             }
         }
     }
 
-    /// The layer clips on screen at `t`, in the order they're drawn (by start), with how each is.
+    /// Active layer clips at game time `t` in draw order.
     #[inline]
     pub fn layers(&self, t: f64) -> Vec<(&crate::tko::clips::Layer, crate::tko::clips::LayerAt)> {
         self.gimmick
@@ -920,10 +844,7 @@ impl Runtime {
         out
     }
 
-    // ---- play events ----
-
-    /// The player judged note `note` at game time `time`; `combo` and `accuracy` are as they
-    /// stand after it.
+    /// Records a judgement at game time `time`; `accuracy` in `0..=1`.
     pub fn event(&mut self, time: f64, note: usize, verdict: Verdict, combo: u32, accuracy: f64) {
         if self.events.len() >= MAX_EVENTS
             || !(self.dynamic.iter().any(|&d| d)
@@ -952,14 +873,11 @@ impl Runtime {
         }
     }
 
-    // ---- values ----
-
     fn last_event(&self, t: f64) -> Option<&PlayEvent> {
         let at = self.events.partition_point(|e| e.time <= t);
         self.events.get(at.checked_sub(1)?)
     }
 
-    /// The last moment of `list` at or before `t`, and how many there are up to it.
     fn last_in(list: &[f64], t: f64) -> (Option<f64>, usize) {
         let at = list.partition_point(|&m| m <= t);
         (at.checked_sub(1).map(|i| list[i]), at)
@@ -975,7 +893,6 @@ impl Runtime {
         Some(self.value(j, t, ev))
     }
 
-    /// The number node `idx` gives at chart time `t`.
     fn value(&self, idx: usize, t: f64, ev: &mut Eval) -> f64 {
         if ev.steps >= MAX_STEPS || ev.depth >= MAX_DEPTH {
             return 0.0;
@@ -1113,10 +1030,7 @@ impl Runtime {
         v
     }
 
-    // ---- frames ----
-
-    /// Works out what the graph adds at game time `t`. Call it once a frame before `field` and
-    /// `note`.
+    /// Evaluates graph and clip deltas for game time `t`; call once per frame before `field` and `note`.
     pub fn prepare(&mut self, t: f64) {
         if self.dirty {
             self.dirty = false;
@@ -1137,7 +1051,7 @@ impl Runtime {
                 let list = self.in_list(n, 0);
                 let (last, count) = Self::last_in(list, t);
                 let since = last.map(|m| t - m);
-                // The scale input, read at the moment a trigger happened (1 when unwired).
+                // Sample scale input at the trigger timestamp (defaults to 1 when unwired).
                 let scale = |m: f64| self.input_value(n, 1, m, &mut Eval::bare()).unwrap_or(1.0);
                 let amount = match n.kind {
                     Kind::Drive => self.input_value(n, 0, t, &mut ev).unwrap_or(0.0) * n.param(0),
@@ -1148,8 +1062,6 @@ impl Runtime {
                         _ => 0.0,
                     },
                     Kind::Tween => {
-                        // After k moments it sits at the value (k odd) or at nothing, the value
-                        // being worth what the scale was at the kth moment.
                         let to = |k: usize| {
                             if k % 2 == 1 {
                                 n.param(0) * scale(list[k - 1])
@@ -1216,8 +1128,7 @@ impl Runtime {
         self.lane = lane;
     }
 
-    /// How long ago (ms) the trigger node `id` last fired, at game time `t`; for showing which
-    /// nodes are alive.
+    /// Ms elapsed since trigger node `id` last fired at game time `t`, or `None`.
     pub fn fired_ago(&self, id: u32, t: f64) -> Option<f64> {
         let list = self.lists.get(*self.index.get(&id)?)?;
         Self::last_in(list, t - self.shift)
@@ -1225,13 +1136,12 @@ impl Runtime {
             .map(|m| t - self.shift - m)
     }
 
-    /// `field_with`, not toned down.
     #[inline]
     pub fn field(&self, t: f64) -> FieldFx {
         self.field_with(t, false)
     }
 
-    /// `field`, toned down if `calm` (see `FieldProp::calm`).
+    /// Playfield state at game time `t`, scaled by `FieldProp::calm` when `calm` is true.
     pub fn field_with(&self, t: f64, calm: bool) -> FieldFx {
         let t = t - self.shift;
         let v = |p: FieldProp| {
@@ -1303,7 +1213,7 @@ impl Runtime {
         }
     }
 
-    /// The group of note `i`, if any.
+    /// 0-based group index for note `i`, or `None`.
     pub fn group_of(&self, i: usize) -> Option<usize> {
         match self.group_of.get(i) {
             Some(&g) if g > 0 => Some(g as usize - 1),
@@ -1311,26 +1221,21 @@ impl Runtime {
         }
     }
 
-    /// Where note `i`, `s` along a lane `lane` long, sits on its group's path at game time `t`:
-    /// from the drum, and how far it is off the lane onto the path. None off any path.
+    /// `[dx, dy, weight]` from drum at game time `t` for note `i` at `s` along `lane`, or `None`.
     #[inline]
     pub fn note_path(&self, i: usize, t: f64, s: f32, lane: f32) -> Option<[f32; 3]> {
-        // A TJA note coming in some other way than along the lane: straight from it, as far as
-        // it is along the lane.
         if let Some([dx, dy]) = self.motion_of.get(i).copied().flatten().and_then(|m| m.dir) {
             return Some([s * dx as f32, s * dy as f32, 1.0]);
         }
         self.path_of(self.group_of(i)?, t, s, lane)
     }
 
-    /// The way note `i` comes in, when not along the lane (a TJA chart's complex `#SCROLL` or
-    /// `#DIRECTION`): a unit vector from the drum, right and down.
+    /// Off-lane unit direction `[dx, dy]` from drum, if any.
     #[inline]
     pub fn note_dir(&self, i: usize) -> Option<[f64; 2]> {
         self.motion_of.get(i).copied().flatten()?.dir
     }
 
-    /// Note `i` scrolls by its own time, not with the shared scroll (see `NoteMotion::timed`).
     #[inline]
     pub fn note_timed(&self, i: usize) -> bool {
         self.motion_of
@@ -1340,14 +1245,12 @@ impl Runtime {
             .is_some_and(|m| m.timed)
     }
 
-    /// The barline at map time `time` scrolls by its own time (see `Motion::timed_barlines`).
     #[inline]
     pub fn barline_timed(&self, time: f64) -> bool {
         self.gimmick.motion.barline_timed(time - self.shift)
     }
 
-    /// The way the barline at map time `time` comes in, when not along the lane (a TJA chart's
-    /// complex `#SCROLL` or `#DIRECTION`): a unit vector from the drum, right and down.
+    /// Off-lane unit direction `[dx, dy]` from drum, if any.
     #[inline]
     pub fn barline_dir(&self, time: f64) -> Option<[f64; 2]> {
         self.gimmick.motion.barline_dir(time - self.shift)
@@ -1360,7 +1263,6 @@ impl Runtime {
             return None;
         }
         if path.straight {
-            // Right of the drum by as much as it is along the lane: the lane unbent.
             return Some([s, 0.0, w]);
         }
         let table = self.paths.get(gi)?.as_ref()?;
@@ -1368,20 +1270,17 @@ impl Runtime {
         Some([x, y, w])
     }
 
-    /// How far the shared scroll has carried the song by game time `t` (ms at speed 1); None
-    /// when the map has no shared scroll, and notes scroll by time.
+    /// Cumulative shared-scroll distance at game time `t` (ms at speed 1), or `None`.
     pub fn scroll_x(&self, t: f64) -> Option<f64> {
         Some(self.scroll.as_ref()?.x(t - self.shift))
     }
 
-    /// The shared scroll and how far the game's clock is ahead of the chart's, to place notes
-    /// with while the runtime is busy elsewhere.
+    /// Returns `(scroll_table, clock_shift_ms)` if a shared scroll is active.
     #[inline]
     pub fn shared_scroll(&self) -> Option<(Arc<ScrollTable>, f64)> {
         Some((self.scroll.clone()?, self.shift))
     }
 
-    /// The paths drawn for the player at game time `t`, with how far notes are on each.
     #[inline]
     pub fn shown_paths(&self, t: f64) -> impl Iterator<Item = (&PathTable, f32)> {
         let t = t - self.shift;
@@ -1396,8 +1295,7 @@ impl Runtime {
             })
     }
 
-    /// What note `i` is doing at game time `t`; nothing for a note in no group while no clip
-    /// moves all the notes.
+    /// Note state at game time `t`, or `None` if ungrouped without all-notes clips, lies, or `above`.
     #[inline]
     pub fn note(&self, i: usize, t: f64) -> Option<NoteFx> {
         let n = self.notes.get(i)?;
@@ -1418,7 +1316,6 @@ impl Runtime {
         fx
     }
 
-    /// Note `i` isn't drawn yet at game time `t`, by its motion (`#SUDDEN`).
     fn unshown(&self, i: usize, t: f64) -> bool {
         let (Some(Some(m)), Some(n)) = (self.motion_of.get(i), self.notes.get(i)) else {
             return false;
@@ -1426,26 +1323,22 @@ impl Runtime {
         (m.hide_long && n.class == NoteClass::Long) || t - self.shift < n.time - m.show
     }
 
-    /// Some notes wait to start moving (`#SUDDEN`), on the lane long before they would have
-    /// scrolled onto it.
     #[inline]
     pub fn holds_notes(&self) -> bool {
         self.holds
     }
 
-    /// How far the hit target has moved at game time `t`, right and down (`#JPOSSCROLL`).
+    /// Hit-target offset `(dx, dy)` in virtual units at game time `t`.
     #[inline]
     pub fn judge(&self, t: f64) -> (f64, f64) {
         self.gimmick.motion.judge_at(t - self.shift)
     }
 
-    /// The line of text shown under the lane at game time `t` (`#LYRIC`).
     pub fn lyric(&self, t: f64) -> Option<&str> {
         self.gimmick.motion.lyric_at(t - self.shift)
     }
 
-    /// The game time note `i` is drawn as of at game time `t`: earlier than `t` while it
-    /// waits to start moving (`#SUDDEN`), where it will be once it does; None while it moves.
+    /// Frozen game time while waiting (`#SUDDEN`), or `None` once moving.
     pub fn note_waits(&self, i: usize, t: f64) -> Option<f64> {
         let (Some(Some(m)), Some(n)) = (self.motion_of.get(i), self.notes.get(i)) else {
             return None;
@@ -1454,7 +1347,6 @@ impl Runtime {
         (n.class != NoteClass::Long && t - self.shift < start).then_some(start + self.shift)
     }
 
-    /// `fx` of a note drawn over every effect (`above`) says so, even when nothing moves it.
     fn lifted(fx: Option<NoteFx>, above: bool) -> Option<NoteFx> {
         if !above {
             return fx;
@@ -1465,7 +1357,7 @@ impl Runtime {
         })
     }
 
-    /// The group fake note `i` (the gimmick's order) is in.
+    /// 0-based group index for fake note `i`, or `None`.
     pub fn fake_group_of(&self, i: usize) -> Option<usize> {
         match *self.fake_group_of.get(i)? {
             0 => None,
@@ -1473,7 +1365,6 @@ impl Runtime {
         }
     }
 
-    /// What fake note `i` is doing at game time `t`, like `note`.
     #[inline]
     pub fn fake(&self, i: usize, t: f64) -> Option<NoteFx> {
         let f = self.gimmick.fakes.get(i)?;
@@ -1483,8 +1374,6 @@ impl Runtime {
         self.with_lie(fx, gi, f.kat, f.big, f.t, t)
     }
 
-    /// `fx` with the lie group `gi` tells about a note (`kat`, `big`) hit at chart time `hit`, at
-    /// game time `t`.
     fn with_lie(
         &self,
         fx: Option<NoteFx>,
@@ -1512,14 +1401,11 @@ impl Runtime {
         Some(fx)
     }
 
-    /// Where fake note `i` sits on its group's path, like `note_path`.
     #[inline]
     pub fn fake_path(&self, i: usize, t: f64, s: f32, lane: f32) -> Option<[f32; 3]> {
         self.path_of(self.fake_group_of(i)?, t, s, lane)
     }
 
-    /// What a note in group `gi` hit at chart time `hit` is doing at game time `t`. Effects on
-    /// all the notes leave one drawn over every effect (`above`) be.
     fn fx_of(&self, gi: Option<usize>, hit: f64, t: f64, above: bool) -> Option<NoteFx> {
         let all = !above && self.all_notes_delta.iter().any(|&d| d != 0.0);
         let all_delta = |p: NoteProp| {
@@ -1534,7 +1420,6 @@ impl Runtime {
         }
         let g = gi.map(|gi| &self.gimmick.groups[gi]);
         let t = t - self.shift;
-        // Beats until this note's own hit, for its before-the-hit keys.
         let near = g
             .filter(|g| !g.before.is_empty())
             .map(|_| (hit - t) / self.beat_len(hit));
@@ -1601,7 +1486,6 @@ mod tests {
         });
         g.key_note(0, NoteProp::Opacity, key(1000.0, 1.0));
         g.key_note(0, NoteProp::Opacity, key(2000.0, 0.0));
-        // Before its first key a track holds its first value, so a switch needs a key at 0.
         g.key_note(
             0,
             NoteProp::Hidden,
@@ -1720,11 +1604,8 @@ mod tests {
         }
     }
 
-    // ---- the graph ----
-
     use crate::tko::graph::{Graph, Target};
 
-    /// Adds a node with parameters, a target and what feeds it.
     fn add(g: &mut Graph, kind: Kind, p: &[f64], target: Option<Target>, from: &[u32]) -> u32 {
         let id = g.add(kind, 0.0, 0.0).unwrap();
         let n = g.node_mut(id).unwrap();
@@ -1759,7 +1640,6 @@ mod tests {
             gm.graph.seed = 7;
         }
         gm.sanitize();
-        // A don, a big kat and a roll.
         let notes = [
             (1000.0, NoteClass::Don, false),
             (2000.0, NoteClass::Kat, true),
@@ -1812,20 +1692,16 @@ mod tests {
             (5000.0, NoteClass::Don, false),
         ]
         .map(|(time, class, big)| NoteInfo { time, class, big });
-        // A 500 ms beat.
         let rt = Runtime::with_beats(Arc::new(gm), notes.into_iter(), 0.0, &GRID);
         let don = rt.note(0, 0.0).unwrap();
         assert_eq!((don.lie_kat, don.lie_big), (Some(true), Some(true)));
         assert!(don.lies() && don.truth == 0.0);
-        // A beat before its hit the truth is all there.
         assert_eq!(rt.note(0, 500.0).unwrap().truth, 1.0);
         assert!(!rt.note(0, 500.0).unwrap().lies());
         let kat = rt.note(1, 0.0).unwrap();
         assert_eq!((kat.lie_kat, kat.lie_big), (Some(false), None));
-        // A roll tells no lie, and a note outside the group none either.
         assert!(rt.note(2, 0.0).is_none_or(|f| !f.lies()));
         assert!(rt.note(3, 0.0).is_none_or(|f| !f.lies()));
-        // Fakes lie with their group too.
         let fake = rt.fake(0, 0.0).unwrap();
         assert_eq!((fake.lie_kat, fake.lie_big), (Some(false), Some(true)));
     }
@@ -1839,8 +1715,6 @@ mod tests {
             ..Group::default()
         });
         gm.groups.push(Group::default());
-        // Four fakes stacked on the grouped note's millisecond: by time, in the second
-        // group, in none, and in a group that isn't there (so by time).
         for group in [None, Some(2), Some(0), Some(9)] {
             gm.fakes.push(FakeNote {
                 t: 4000.0,
@@ -1858,7 +1732,6 @@ mod tests {
         Some(Target::Field(FieldProp::X))
     }
 
-    /// `with`, the gimmick holding `clips` instead of a graph.
     fn with_clips(clips: Vec<crate::tko::clips::Clip>) -> Runtime {
         let mut gm = Gimmick::default();
         gm.groups.push(Group {
@@ -1891,7 +1764,6 @@ mod tests {
     #[test]
     fn a_clip_kicks_on_every_other_beat_only_inside_it() {
         use crate::tko::clips::When;
-        // The tester's effect: in a stretch (say, the kiai), a kick on every second beat.
         let mut rt = with_clips(vec![zoom_clip(1000.0, 3000.0, When::Beats { every: 2.0 })]);
         assert_eq!(zoom_at(&mut rt, 900.0), 1.0);
         assert_eq!(zoom_at(&mut rt, 1000.0), 1.5);
@@ -1907,7 +1779,6 @@ mod tests {
             1.0,
             "none at the end, which isn't in it"
         );
-        // On top of a keyframe, like the graph.
         let mut c = zoom_clip(0.0, 500.0, When::Span);
         c.amount = 100.0;
         let mut rt = with_clips(vec![c]);
@@ -2218,7 +2089,6 @@ mod tests {
             },
             &GRID,
         );
-        // At a quarter of a beat the sine is 1: (1 * 0.5 + 1) * 0.2 = 0.3.
         assert!((zoom_at(&mut rt, 125.0) - 1.3).abs() < 1e-6);
         assert!((zoom_at(&mut rt, 375.0) - 1.1).abs() < 1e-6);
     }
@@ -2234,10 +2104,8 @@ mod tests {
                 let gt = add(g, Kind::Compare, &[], None, &[sum, prod]);
                 let not = add(g, Kind::Not, &[], None, &[gt]);
                 let clamped = add(g, Kind::Clamp, &[0.0, 5.0], None, &[prod]);
-                // 7 > 12 is 0, not is 1, clamp(12) is 5.
                 let total = add(g, Kind::Add, &[], None, &[not, clamped]);
                 add(g, Kind::Drive, &[0.1], zoom(), &[total]);
-                // A drive with nothing wired adds nothing.
                 add(g, Kind::Drive, &[5.0], zoom(), &[]);
             },
             &GRID,
@@ -2282,13 +2150,9 @@ mod tests {
             },
             &GRID,
         );
-        // Gate closed before 1000: the pulse does not play at beat 1 (500).
         assert_eq!(zoom_at(&mut rt, 550.0), 1.0);
-        // Open from 1000 on: it plays at 1500 (the beat at 1000 is the flip's moment, and the
-        // flip counts at that same moment, so it is open for it too).
         assert_eq!(zoom_at(&mut rt, 1000.0), 2.0);
         assert_eq!(zoom_at(&mut rt, 1550.0), 1.5);
-        // The envelope: 1 at the beat, 0 after 200 ms.
         rt.prepare(1100.0);
         assert!((rt.field(1100.0).x - 0.25).abs() < 1e-5);
         rt.prepare(1300.0);
@@ -2419,7 +2283,6 @@ mod tests {
             10.0,
             "no notes yet: perfect accuracy"
         );
-        // A great on note 0, then a miss on note 1 (not in group 1) and on note 2 (in it).
         rt.event(1000.0, 0, Verdict::Great, 1, 1.0);
         rt.event(2000.0, 1, Verdict::Miss, 0, 0.5);
         rt.event(3000.0, 2, Verdict::Miss, 0, 0.33);
@@ -2436,7 +2299,6 @@ mod tests {
         assert!((rt.field(2050.0).rotation - 5.0).abs() < 1e-5);
         rt.prepare(3050.0);
         assert_eq!(rt.field(3050.0).x, 0.75);
-        // Looking back at an earlier moment still sees what was true then.
         rt.prepare(1050.0);
         assert_eq!(rt.field(1050.0).y, 1.0);
     }
@@ -2523,7 +2385,6 @@ mod tests {
         assert_eq!(rt.note(0, 1000.0).unwrap().dx, 0.0);
     }
 
-    /// The notes `with` builds: a don at 1000, a big kat at 2000, a roll at 3000.
     fn pulses(rt: &mut Runtime, at: &[f64]) -> Vec<f32> {
         at.iter().map(|&t| zoom_at(rt, t) - 1.0).collect()
     }
@@ -2653,7 +2514,6 @@ mod tests {
 
     #[test]
     fn a_scale_input_makes_each_moment_worth_what_the_number_was_then() {
-        // A pulse per note, each kicked by how far through the notes it is: 1/3, 2/3, 1.
         let mut rt = with(
             |g| {
                 let n = add(g, Kind::OnNoteReach, &[0.0, 0.0, 0.0], None, &[]);
@@ -2667,7 +2527,6 @@ mod tests {
         for (k, w) in kicks.iter().zip(want) {
             assert!((k - w).abs() < 1e-5, "{kicks:?}");
         }
-        // Unwired it is plain.
         let mut plain = with(
             |g| {
                 let n = add(g, Kind::OnNoteReach, &[0.0, 0.0, 0.0], None, &[]);
@@ -2690,7 +2549,6 @@ mod tests {
             );
             x_at(&mut rt, t)
         };
-        // 4 beats of 500 ms: a turn is 2000 ms; its quarter 500.
         assert!((at(0.0, 500.0) - 1.0).abs() < 1e-5, "sine peaks");
         assert!(
             (at(1.0, 500.0) - 0.0).abs() < 1e-5 && (at(1.0, 1000.0) - 1.0).abs() < 1e-5,
@@ -2848,14 +2706,12 @@ mod tests {
         let t0 = std::time::Instant::now();
         let mut rt = with(
             |g| {
-                // A beat every ms for a long map, run through a chain of delays.
                 let b = add(g, Kind::OnBeat, &[1.0, 0.0], None, &[]);
                 let mut prev = b;
                 for _ in 0..50 {
                     prev = add(g, Kind::Delay, &[1.0], None, &[prev]);
                 }
                 add(g, Kind::Pulse, &[1.0, 1000.0], zoom(), &[prev]);
-                // A diamond ladder: without the per-frame memo this is 2^1000 reads.
                 let mut v = add(g, Kind::Const, &[1.0], None, &[]);
                 for _ in 0..1000 {
                     v = add(g, Kind::Add, &[], None, &[v, v]);
@@ -2867,7 +2723,6 @@ mod tests {
                     Some(Target::Field(FieldProp::X)),
                     &[v],
                 );
-                // The same ladder behind a gate is read at each trigger without a memo.
                 let flip = add(g, Kind::Toggle, &[], None, &[prev]);
                 let gate = add(g, Kind::Gate, &[], None, &[b, flip]);
                 add(g, Kind::Pulse, &[1.0, 10.0], zoom(), &[gate]);
@@ -2893,7 +2748,6 @@ mod tests {
         let mut gm = Gimmick::default();
         let a = add(&mut gm.graph, Kind::Delay, &[1.0], None, &[]);
         let b = add(&mut gm.graph, Kind::Delay, &[1.0], None, &[a]);
-        // Wired by hand behind the editor's back and never sanitized.
         gm.graph.node_mut(a).unwrap().inputs = vec![Some(b)];
         let mut rt = Runtime::new(Arc::new(gm), [1.0].into_iter(), 0.0);
         rt.prepare(10.0);
@@ -2913,14 +2767,11 @@ mod tests {
             ..Group::default()
         });
         let rt = Runtime::new(Arc::new(gm.clone()), [1000.0, 2000.0].into_iter(), 0.0);
-        // Where it comes in at the end of the lane, on the drum when hit.
         let [x, y, w] = rt.note_path(0, 0.0, 800.0, 800.0).unwrap();
         assert!(x.abs() < 0.5 && (y + 400.0).abs() < 0.5 && w == 1.0);
         let [x, y, _] = rt.note_path(0, 0.0, 0.0, 800.0).unwrap();
         assert!(x.abs() < 0.5 && y.abs() < 0.5);
-        // A note in no group keeps to the lane.
         assert!(rt.note_path(1, 0.0, 400.0, 800.0).is_none());
-        // Weight 0 at that moment: on the lane.
         let p = gm.groups[0].path.as_mut().unwrap();
         p.weight.set(key(0.0, 0.0));
         p.weight.set(key(1000.0, 1.0));
@@ -2938,7 +2789,6 @@ mod tests {
         let mut gm = Gimmick::default();
         gm.groups.push(Group {
             notes: vec![1000.0],
-            // Points left from a path picked before: not drawn, not flown.
             path: Some(NotePath {
                 points: vec![[0.0, -400.0]],
                 straight: true,
@@ -2948,7 +2798,6 @@ mod tests {
             ..Group::default()
         });
         let rt = Runtime::new(Arc::new(gm), [1000.0].into_iter(), 0.0);
-        // As far right of the drum as it is along the lane, however long the bent lane is.
         for (s, lane) in [
             (300.0, 700.0),
             (300.0, 1320.0),
@@ -2967,11 +2816,9 @@ mod tests {
             notes: vec![1000.0, 3000.0],
             ..Group::default()
         };
-        // Faded out until 2 beats before the hit, solid from 1 beat before.
         let fade = g.before.entry("opacity".into()).or_default();
         fade.set(key(2.0, 0.0));
         fade.set(key(1.0, 1.0));
-        // Jumps 60 up half a beat before the hit and is back on it.
         let jump = g.before.entry("dy".into()).or_default();
         jump.set(key(0.5, -60.0));
         jump.set(key(0.0, 0.0));
@@ -2984,13 +2831,10 @@ mod tests {
             big: false,
         });
         let rt = Runtime::with_beats(Arc::new(gm), notes.into_iter(), 0.0, &GRID);
-        // 500 ms beats: at 0 the first note is 2 beats off (faded), the second 6.
         let a = rt.note(0, 0.0).unwrap();
         assert_eq!(a.opacity, 0.0);
-        // Half way between its keys, and on top of the group's own opacity (0.5).
         let a = rt.note(0, 250.0).unwrap();
         assert!((a.opacity - 0.25).abs() < 1e-6, "{}", a.opacity);
-        // Each note by its own hit: the second is still faded when the first is solid.
         assert_eq!(rt.note(0, 600.0).unwrap().opacity, 0.5);
         assert_eq!(rt.note(1, 600.0).unwrap().opacity, 0.0);
         assert_eq!(rt.note(1, 2750.0).unwrap().dy, -60.0);

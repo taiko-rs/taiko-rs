@@ -1,5 +1,3 @@
-//! The Colorless mod (CL).
-
 use super::{
     Mod::{Echo, Multiverse},
     ModDef,

@@ -1,5 +1,3 @@
-//! The Hidden mod (HD).
-
 use super::{
     Mod::{Memory, Radar, Sudden},
     ModDef,

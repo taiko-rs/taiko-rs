@@ -1,10 +1,3 @@
-//! TLS for connections to the online server. Everything else reads a socket on one thread and
-//! writes it on another, which a TLS stream can't do, so each connection is pumped between the
-//! encrypted socket and a plain one on loopback, and what's handed on is that plain socket.
-//!
-//! The certificate is our own: the game carries the CA (assets/server-ca.der, its key is off
-//! the server) and trusts nothing else, so there's nothing to renew and no public CA to trust.
-
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::path::Path;
@@ -16,16 +9,11 @@ use rustls::{
     ClientConfig, ClientConnection, Connection, RootCertStore, ServerConfig, ServerConnection,
 };
 
-/// The port the game's connections take, encrypted (`online::DEFAULT_PORT` is the old plain one).
 pub const PORT: u16 = 7801;
-/// The name on the server's certificate. An address with this host (or written `tls://`) is
-/// encrypted; others (one of your own, on a LAN) stay plain.
 pub const SERVER_HOST: &str = "jashincraft.space";
 
 const CA: &[u8] = include_bytes!("../../../assets/server-ca.der");
-/// How long the handshake may take.
 const HANDSHAKE: Duration = Duration::from_secs(10);
-/// How long a write may stall before the connection counts as gone.
 const WRITE_STALL: Duration = Duration::from_secs(20);
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
@@ -64,7 +52,6 @@ fn connect_with(
 ) -> Result<TcpStream, String> {
     let name = ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
     let mut conn = ClientConnection::new(config, name).map_err(|e| e.to_string())?;
-    // In words a player gets: this is where a bad network shows first.
     handshake(&mut raw, &mut conn).map_err(|e| crate::online::network_error(&e))?;
     pump(raw, conn).map_err(|e| crate::online::network_error(&e))
 }
@@ -81,7 +68,6 @@ fn handshake<D: rustls::SideData>(
     Ok(())
 }
 
-/// What the server answers with: DIR's certificate and key.
 pub fn server_config(cert: &Path, key: &Path) -> Result<Arc<ServerConfig>, String> {
     let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
     server_config_of(read(cert)?, read(key)?)
@@ -99,18 +85,17 @@ fn server_config_of(cert: Vec<u8>, key: Vec<u8>) -> Result<Arc<ServerConfig>, St
     Ok(Arc::new(config))
 }
 
-/// The server's side of `connect`.
 pub fn accept(mut raw: TcpStream, config: Arc<ServerConfig>) -> Result<TcpStream, String> {
     let mut conn = ServerConnection::new(config).map_err(|e| e.to_string())?;
     handshake(&mut raw, &mut conn).map_err(|e| e.to_string())?;
     pump(raw, conn).map_err(|e| e.to_string())
 }
 
-/// A connected pair on loopback. The port is open for a moment, so whoever connected is checked.
 fn loopback() -> io::Result<(TcpStream, TcpStream)> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let near = TcpStream::connect(listener.local_addr()?)?;
     let (far, peer) = listener.accept()?;
+    // The ephemeral port is briefly open locally, so reject unexpected peers.
     if peer != near.local_addr()? {
         return Err(io::Error::new(
             ErrorKind::PermissionDenied,
@@ -122,7 +107,8 @@ fn loopback() -> io::Result<(TcpStream, TcpStream)> {
     Ok((near, far))
 }
 
-/// Starts moving data between `raw` and a new plain socket, which it returns.
+// Pump between the encrypted socket and a plain loopback pair so callers can read and write
+// concurrently from separate threads.
 fn pump(raw: TcpStream, conn: impl Into<Connection>) -> io::Result<TcpStream> {
     let (plain, inner) = loopback()?;
     raw.set_read_timeout(None)?;
@@ -149,9 +135,8 @@ fn pump(raw: TcpStream, conn: impl Into<Connection>) -> io::Result<TcpStream> {
     Ok(plain)
 }
 
-/// Sends what `conn` has for the network, with the turn to send (records can't change places).
-/// The socket is never written with `conn` locked: both ends stuck writing, each with a full
-/// buffer the other can't read because reading needs that lock, would wait for each other.
+// Serialize outbound TLS records with `turn`, and never hold `conn` across `raw.write_all`:
+// if both ends block writing with full buffers, neither side can read while `conn` is locked.
 fn send_pending<'a>(
     turn: MutexGuard<()>,
     mut locked: MutexGuard<'a, Connection>,
@@ -174,8 +159,8 @@ fn send_pending<'a>(
     }
 }
 
-/// `send_pending` from the reading side, which mustn't wait to send or it stops reading: if
-/// someone has the turn, they send this too.
+// Must not block waiting on `turn`, or `from_network` stops draining reads; the thread holding
+// `turn` will flush any queued records too.
 fn answer<'a>(
     locked: MutexGuard<'a, Connection>,
     conn: &'a Mutex<Connection>,
@@ -188,7 +173,6 @@ fn answer<'a>(
     }
 }
 
-/// Decrypts what comes in, until either side is done.
 fn from_network(
     mut raw: &TcpStream,
     mut inner: &TcpStream,
@@ -238,7 +222,6 @@ fn from_network(
     }
 }
 
-/// Encrypts what goes out, until either side is done.
 fn to_network(raw: &TcpStream, mut inner: &TcpStream, conn: &Mutex<Connection>, turn: &Mutex<()>) {
     let mut buf = [0u8; 16 * 1024];
     loop {
@@ -263,13 +246,11 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
 
-    // A CA and certificate made for these tests alone: they open nothing.
     const TEST_CA: &[u8] = include_bytes!("tls_test/ca.der");
     const TEST_CERT: &[u8] = include_bytes!("tls_test/cert.der");
     const TEST_KEY: &[u8] = include_bytes!("tls_test/key.der");
     const HOST: &str = "test.invalid";
 
-    /// A server that answers each line with the same line, and the socket to reach it.
     fn echo_server() -> TcpStream {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -319,7 +300,6 @@ mod tests {
 
     #[test]
     fn a_server_without_our_certificate_is_refused() {
-        // It has a certificate, but for another name, and then from another CA.
         assert!(
             connect_with(
                 echo_server(),

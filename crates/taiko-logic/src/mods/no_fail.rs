@@ -1,5 +1,3 @@
-//! The No Fail mod (NF).
-
 use super::{
     Mod::{ActiveHealth, Autoplay, Perfect, Relax, SuddenDeath},
     ModDef,

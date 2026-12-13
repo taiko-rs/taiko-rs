@@ -1,6 +1,3 @@
-//! Official osu!taiko star ratings and strain curves via rosu-pp, a precise port of osu!lazer's
-//! difficulty calculator (converts included). Computed on a background worker and cached.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -9,25 +6,19 @@ use rosu_pp::model::mode::GameMode;
 use rosu_pp::taiko::Taiko;
 use rosu_pp::{Beatmap, Difficulty};
 
-/// Section length of lazer's strain skills (in rate-adjusted time).
 const SECTION_MS: f64 = 400.0;
 
-/// A map's .osu (or .tko) bytes, ready for rosu-pp: tiny sliders dropped, None if it can't
-/// be rated.
+/// Parsed map with tiny gimmick sliders removed, or `None` if uncalculable.
 pub fn load(map: &[u8]) -> Option<Beatmap> {
     let mut map = Beatmap::from_bytes(map).ok()?;
     drop_tiny_sliders(&mut map);
     calculable(&map).then_some(map)
 }
 
-/// The longest a slider can be written and still be a tiny one (`beatmap::Note::tiny`).
 const TINY_SLIDER_LENGTH: f64 = 0.1;
 
-/// Takes out the sliders written under 0.1 long (negative ones included, which rosu-pp reads
-/// as no length): fake sliders, a gimmick map staple. In the game they're tiny rolls, with
-/// nothing to hit, but rosu-pp counts each as an object of its own, a ms or so after the note
-/// under it, and the strain of those gaps rated Kyoufuu All Back [Taiko All Back] (set
-/// 1973536: 703 notes, 1,198 fake sliders) 9.92 stars instead of 4.29, 16.26 at 2x.
+// Gimmick fake sliders (<= 0.1 px, including negative lengths that rosu-pp parses as None) are
+// tiny visual rolls in gameplay, but rosu-pp counts each as a standalone hit object and spikes SR.
 fn drop_tiny_sliders(map: &mut Beatmap) {
     use rosu_pp::model::hit_object::HitObjectKind;
     let tiny = |kind: &HitObjectKind| matches!(kind, HitObjectKind::Slider(s) if s.expected_dist.is_none_or(|d| d <= TINY_SLIDER_LENGTH));
@@ -44,12 +35,9 @@ fn drop_tiny_sliders(map: &mut Beatmap) {
     }
 }
 
-/// Taiko maps up to this many objects are rated. rosu-pp turns away those over 30,000 as too
-/// slow to work out, but marathons are far from it: Nanahira - Nana Party's 63,841 take ~50 ms.
+// rosu-pp caps objects at 30k, which excludes marathons.
 const MAX_TAIKO_OBJECTS: usize = 200_000;
 
-/// Whether a map can be rated: maps built to break calculators (absurd density, length or
-/// object count) are skipped, as osu! would time out.
 pub fn calculable(map: &Beatmap) -> bool {
     use rosu_pp::model::beatmap::TooSuspicious;
     match map.check_suspicion() {
@@ -65,8 +53,7 @@ pub fn calculable(map: &Beatmap) -> bool {
     }
 }
 
-/// rosu-pp's length and density checks for taiko (`TooSuspicious::new`): no more than a day long,
-/// and no more than 400 objects within a second or 1,000 within ten.
+// Replicate rosu-pp's duration/density guards skipped when bypassing ObjectCount.
 fn reasonable_taiko(times: &[f64]) -> bool {
     const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
     const PER_1S: usize = 400;
@@ -99,9 +86,8 @@ pub fn load_played(
     if !(half || swap || random) {
         return Some(map);
     }
-    // A convert's notes only exist once it's converted.
     map.convert_mut(GameMode::Taiko, &Default::default()).ok()?;
-    const RIM: u8 = 2 | 8; // Whistle and clap: kats.
+    const RIM: u8 = 2 | 8;
     let keep = if half {
         let points = &map.timing_points;
         let beat_at = |t: f64| {
@@ -215,7 +201,7 @@ pub fn mod_bits(mods: crate::mods::Mods) -> u32 {
         .sum()
 }
 
-/// The mods that change the notes (`load_played`), as bits next to `mod_bits` in a rating's key.
+/// Note-mutating mod bits packed into upper bits of `Stars` cache keys alongside `mod_bits`.
 fn note_bits(mods: crate::mods::Mods) -> u32 {
     use crate::mods::Mod;
     [
@@ -249,13 +235,10 @@ pub fn strain_curve_loaded(
     let combined = (0..n)
         .map(|i| at(&s.color, i) + at(&s.rhythm, i) + at(&s.stamina, i) + at(&s.reading, i))
         .collect();
-    // lazer's skills start at the first difficulty object, the third hit object (the first two
-    // give no strain), their first section ending at the first multiple of the section length
-    // after it (times divided by the clock rate). Counted from the first object, a map with a
-    // sparse start had its whole curve drawn early: 1.6 s early with its third note at 2 s.
+    // lazer skills anchor their first section to the 3rd hit object, not the 1st.
     let (first, third) = (map.hit_objects.first()?, map.hit_objects.get(2)?);
     let first_end = (third.start_time / rate / SECTION_MS).ceil() * SECTION_MS;
-    // The game's map times can sit apart from rosu-pp's (a .osu loads `OSU_TIMING_MS` later).
+    // Align rosu-pp's unshifted timestamps with `first_object_ms` (e.g. `OSU_TIMING_MS`).
     let shift = first_object_ms - first.start_time;
     Some((
         combined,
@@ -268,23 +251,18 @@ fn rate_key(rate: f64) -> u32 {
     (rate * 100.0).round() as u32
 }
 
-/// Library index, rate, mods (`mod_bits`, `note_bits`) and scroll speed (both in hundredths).
 type Key = (usize, u32, u32, u32);
 
-/// Background star rating calculator with a cache keyed by library index, rate, mods and
-/// scroll speed.
 pub struct Stars {
     tx: Sender<(Key, PathBuf, f64, crate::mods::Mods, f64)>,
     rx: Receiver<(Key, Option<f32>)>,
     cache: HashMap<Key, Option<f32>>,
     requested: HashSet<Key>,
-    /// The mods and scroll speed ratings are for now.
     mods: crate::mods::Mods,
     scroll_speed: f64,
 }
 
 impl Stars {
-    /// The worker reads the maps it is asked about with `read`.
     pub fn new(read: crate::ReadFile) -> Self {
         let (tx, jobs) = mpsc::channel::<(Key, PathBuf, f64, crate::mods::Mods, f64)>();
         let (done, rx) = mpsc::channel();
@@ -316,8 +294,6 @@ impl Stars {
 }
 
 impl Stars {
-    /// Queues a calculation unless it is cached or already queued.
-    /// Ratings from now on are with `mods` and at `scroll_speed`.
     pub fn set_mods(&mut self, mods: crate::mods::Mods, scroll_speed: f64) {
         (self.mods, self.scroll_speed) = (mods, scroll_speed);
     }
@@ -350,14 +326,13 @@ impl Stars {
         self.cache.get(&self.key(index, rate)).copied().flatten()
     }
 
-    /// Library indices changed (rescan): forget everything.
+    /// Invalidates all cached ratings (must be called whenever library indices change).
     pub fn clear(&mut self) {
         self.cache.clear();
         self.requested.clear();
     }
 }
 
-/// osu!'s star rating colour spectrum.
 pub fn color(stars: f32) -> u32 {
     const STOPS: [(f32, u32); 11] = [
         (0.1, 0x4290FB),
@@ -393,9 +368,6 @@ pub fn color(stars: f32) -> u32 {
 mod tests {
     use super::*;
 
-    /// The song select graph's strain sections sit where their notes are: a note a second to
-    /// 60 s with a 4 s burst at 30 s, its third note 2 s in. Counted from the first note, the
-    /// burst's strain rose 1.6 s before its first note.
     #[test]
     fn the_strain_curve_lines_up_with_the_notes_after_a_sparse_start() {
         let mut osu = String::from(
@@ -410,7 +382,6 @@ mod tests {
             osu.push_str(&format!("256,192,{at},1,{sound},0:0:0:0:\n"));
         }
         for rate in [1.0, 1.5] {
-            // As the game loads it: 23 ms later than written.
             let shift = crate::beatmap::OSU_TIMING_MS;
             let (peaks, start, section) = strain_curve(osu.as_bytes(), rate, shift).unwrap();
             let at = |i: usize| start + i as f64 * section;
@@ -425,7 +396,6 @@ mod tests {
 
     #[test]
     fn hard_rock_and_easy_change_the_star_rating_like_in_osu() {
-        // A short taiko map: a 1/4 stream of dons and kats at 180 BPM.
         let mut osu = String::from(
             "osu file format v14\n\n[General]\nMode: 1\n\n[Difficulty]\nHPDrainRate:5\nCircleSize:5\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,333.333,4,1,0,100,1,0\n\n[HitObjects]\n",
         );
@@ -449,7 +419,6 @@ mod tests {
         )
         .unwrap();
         assert!(hr > nomod && ez < nomod, "nomod {nomod} HR {hr} EZ {ez}");
-        // The scroll speed counts as pp has it: slower reads easier.
         let none = crate::mods::Mods::NONE;
         let slow = star_rating_for(&std::fs::read(&path).unwrap(), 1.0, none, 0.5).unwrap();
         assert!(slow < nomod, "nomod {nomod} at 0.5x scroll {slow}");
@@ -470,17 +439,14 @@ mod tests {
                 .abs()
                 < 1e-9
         );
-        // Mods the rating doesn't count don't change it.
         assert_eq!(mod_bits(crate::mods::Mods::parse("HD,FL,PF")), 0);
         let _ = std::fs::remove_file(&path);
     }
 
-    /// A taiko map of `n` dons, `gap_ms` apart.
     fn stream(n: usize, gap_ms: f64) -> Beatmap {
         map_of((0..n).map(|k| 1000.0 + k as f64 * gap_ms))
     }
 
-    /// A taiko map of dons at `times`.
     fn map_of(times: impl Iterator<Item = f64>) -> Beatmap {
         let mut osu = String::from(
             "osu file format v14\n\n[General]\nMode: 1\n\n[Difficulty]\nHPDrainRate:5\nCircleSize:5\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,333.333,4,1,0,100,1,0\n\n[HitObjects]\n",
@@ -519,14 +485,12 @@ mod tests {
             stars
         };
         let plain = stars(osu(&|_| String::new()));
-        // A fake slider a ms after every note, written negative, zero and 0.05 long.
         for length in ["-1", "0", "0.05", "-0.0001"] {
             let faked = stars(osu(&|t| {
                 format!("256,320,{},6,4,L|256:384,1,{length}\n", t + 1)
             }));
             assert_eq!(faked, plain, "length {length}");
         }
-        // A real (short) roll is still there for the calculator.
         let rolls = stars(osu(&|t| {
             if t % 2 == 0 {
                 format!("256,320,{},2,0,L|256:384,1,10\n", t + 50)
@@ -539,7 +503,6 @@ mod tests {
 
     #[test]
     fn marathons_over_rosu_pps_object_count_are_rated() {
-        // Nana Party's size: 63,841 notes in three hours.
         let map = stream(63_841, 170.0);
         assert!(matches!(
             map.check_suspicion(),
@@ -553,16 +516,12 @@ mod tests {
                 .stars
                 > 0.0
         );
-        // Under rosu-pp's count, its own checks decide as before.
         assert!(calculable(&stream(1000, 100.0)));
     }
 
     #[test]
     fn maps_built_to_break_calculators_still_are_not() {
-        // Past the count it's not tried at all.
         assert!(!calculable(&stream(MAX_TAIKO_OBJECTS + 1, 100.0)));
-        // Over the count, the checks rosu-pp skips for it still apply: 401 notes within a second
-        // (a burst in a 20 ms stream)...
         let burst = |n: usize| {
             map_of((0..40_000).map(move |k| {
                 if k < n {
@@ -574,10 +533,8 @@ mod tests {
         };
         assert!(!calculable(&burst(401)));
         assert!(calculable(&burst(400)));
-        // ...1,001 within ten seconds...
         assert!(!calculable(&stream(40_000, 9.99)));
         assert!(calculable(&stream(40_000, 10.01)));
-        // ...and over a day long.
         assert!(!calculable(&stream(40_000, 2200.0)));
     }
 

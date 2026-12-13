@@ -1,5 +1,3 @@
-//! The Constant Speed mod (CS).
-
 use super::{
     Mod::{AntiSv, HyperSv},
     ModDef,

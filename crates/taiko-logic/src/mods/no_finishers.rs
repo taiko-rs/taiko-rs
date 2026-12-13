@@ -1,5 +1,3 @@
-//! The No Finishers mod (NB).
-
 use super::{Mod::AllBig, ModDef};
 
 pub(super) const DEF: ModDef = ModDef {

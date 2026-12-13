@@ -1,6 +1,4 @@
-//! LCD glyphs for printable ASCII, Cyrillic, Greek and Japanese, and 11-pixel Simplified Chinese
-//! glyphs. The LCD bitmaps store one byte per column, with the top pixel in bit 0.
-
+// Column-major 7-row bitmaps (top pixel in bit 0).
 const GLYPHS: [[u8; 5]; 95] = [
     [0x00, 0x00, 0x00, 0x00, 0x00], // ' '
     [0x00, 0x00, 0x5F, 0x00, 0x00], // !
@@ -99,7 +97,6 @@ const GLYPHS: [[u8; 5]; 95] = [
     [0x08, 0x04, 0x08, 0x10, 0x08], // ~
 ];
 
-/// Cyrillic: А..я (U+0410..U+044F), then Ё and ё. Letters shaped like Latin ones reuse them.
 const CYRILLIC: [[u8; 5]; 66] = [
     [0x7E, 0x11, 0x11, 0x11, 0x7E], // А
     [0x7F, 0x49, 0x49, 0x49, 0x31], // Б
@@ -169,7 +166,6 @@ const CYRILLIC: [[u8; 5]; 66] = [
     [0x38, 0x55, 0x54, 0x55, 0x18], // ё
 ];
 
-/// Greek: U+0391..U+03CE. Capitals take no tonos or dialytika: no room above them in 7 rows.
 const GREEK: [[u8; 5]; 62] = [
     [0x7E, 0x11, 0x11, 0x11, 0x7E], // Α
     [0x7F, 0x49, 0x49, 0x49, 0x36], // Β
@@ -236,23 +232,21 @@ const GREEK: [[u8; 5]; 62] = [
 ];
 const GREEK_BASE: usize = 95 + 66;
 
-/// Japanese, and whatever else Misaki Gothic 2nd has that the glyphs above don't: 12 bytes each,
-/// in codepoint order (see assets/font/misaki.py): the codepoint, the width, 7 columns.
+// 12-byte records sorted by codepoint: u32 codepoint, width, 7 columns.
 static MISAKI: &[u8] = include_bytes!("../../../assets/font/misaki.bin");
 const MISAKI_GLYPHS: usize = MISAKI.len() / 12;
 const MISAKI_BASE: usize = GREEK_BASE + GREEK.len();
 
-/// One codepoint, seven columns for the server's LCD text, then the 11-pixel bitmap.
+// Record layout: u32 codepoint, 7 LCD columns, 11x11 coverage bitmap.
 static CHINESE: &[u8] = include_bytes!("../../../assets/font/chinese.bin");
 pub const CHINESE_SIDE: usize = 11;
 const CHINESE_RECORD: usize = 4 + 7 + CHINESE_SIDE * CHINESE_SIDE;
 const CHINESE_GLYPHS: usize = CHINESE.len() / CHINESE_RECORD;
 pub const CHINESE_BASE: usize = MISAKI_BASE + MISAKI_GLYPHS;
 
-/// How many glyphs there are: ASCII, Cyrillic, Greek, Misaki's, then the Chinese subset.
 pub const COUNT: usize = CHINESE_BASE + CHINESE_GLYPHS;
 
-/// LCD glyphs per row, each in a cell `CELL_W` x 7. The Chinese cells are below them.
+/// LCD glyphs per row (`CELL_W` x 7 cells); Chinese cells follow at `CHINESE_Y`.
 pub const ATLAS_COLS: usize = 128;
 pub const CELL_W: usize = 8;
 pub const CHINESE_COLS: usize = ATLAS_COLS * CELL_W / CHINESE_SIDE;
@@ -289,14 +283,12 @@ pub fn index(c: char) -> usize {
     index_for(c, Script::Default)
 }
 
-/// A caller's preferred glyph shapes for characters shared by multiple scripts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Script {
     Default,
     SimplifiedChinese,
 }
 
-/// Looks up a glyph with an explicit script preference.
 #[inline]
 pub fn index_for(c: char, script: Script) -> usize {
     let i = c as u32;
@@ -314,7 +306,6 @@ pub fn index_for(c: char, script: Script) -> usize {
         'Ύ' => index('Υ'),
         'Ώ' => index('Ω'),
         'ΐ' => index('ϊ'),
-        // Typographic marks drawn as their plain ASCII look-alikes.
         '«' | '»' | '“' | '”' | '„' => index('"'),
         '‘' | '’' => index('\''),
         '–' | '—' | '−' => index('-'),
@@ -346,7 +337,6 @@ pub fn glyph(c: char) -> &'static [u8] {
     by_index(index(c))
 }
 
-/// LCD bitmap for a previously looked up glyph.
 #[inline]
 pub fn by_index(i: usize) -> &'static [u8] {
     if i < 95 {
@@ -435,7 +425,6 @@ mod tests {
             assert!(drawable(c), "{c}");
             assert!(glyph(c).iter().any(|&b| b != 0), "{c} is blank");
         }
-        // Shared shapes are exactly the Latin ones.
         assert_eq!(glyph('А'), glyph('A'));
         assert_eq!(glyph('о'), glyph('o'));
     }
@@ -471,7 +460,6 @@ mod tests {
         assert_eq!(advance('a'), 6);
         assert_eq!(advance('я'), 6);
         assert!(!drawable('\u{1F600}'));
-        // Misaki's own Latin and Cyrillic stay out: the 5x7 ones draw them.
         assert_eq!(glyph('A').len(), 5);
         assert!(atlas().1 <= 2048);
     }
@@ -486,7 +474,6 @@ mod tests {
         for i in glyphs {
             let detail = chinese_pixels(i).expect("Simplified Chinese uses the detailed face");
             assert!(detail.iter().all(|&alpha| alpha == 0 || alpha == 255));
-            // The language label fills the same cap height as the regular LCD font.
             assert!(detail[..CHINESE_SIDE].contains(&255));
             assert!(detail[detail.len() - CHINESE_SIDE..].contains(&255));
             let k = i - CHINESE_BASE;

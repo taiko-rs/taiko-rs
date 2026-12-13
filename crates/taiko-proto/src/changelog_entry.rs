@@ -1,5 +1,3 @@
-//! Player-facing notes shared by the game and the Discord bot, including legacy history.
-
 pub struct Entry {
     pub title: String,
     pub points: Vec<String>,
@@ -69,7 +67,6 @@ pub fn parse(message: &str) -> Option<Entry> {
     })
 }
 
-/// Recognize only the project's known types, never arbitrary prefixes such as `Windows:`.
 fn conventional(subject: &str) -> bool {
     let Some((header, description)) = subject.split_once(": ") else {
         return false;

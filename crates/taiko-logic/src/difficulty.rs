@@ -1,12 +1,6 @@
-//! Difficulty over time for the song select timeline. Uses osu!'s own strain peaks (via
-//! `stars::strain_curve`) when available; otherwise a small fallback model in the same spirit —
-//! hit rate, colour and rhythm changes, decaying, sampled per 400 ms section.
-
 use crate::beatmap::{Beatmap, Kind};
 
-/// Section length used by lazer's strain skills.
 const SECTION_MS: f64 = 400.0;
-/// Strain left after one second without notes.
 const DECAY_PER_SECOND: f64 = 0.3;
 
 pub struct Graph {
@@ -51,8 +45,7 @@ impl Graph {
 pub fn analyze(map: &Beatmap) -> Graph {
     let start = map.notes.first().map(|n| n.time).unwrap_or(0.0);
     let end = map.notes.iter().map(|n| n.end_time).fold(start, f64::max);
-    // At most a day's worth: a note's end that far off (rolls are capped in `beatmap`, but a
-    // map isn't only from there) mustn't ask for more sections than can be counted.
+    // Clamp section count against malformed charts with extreme timestamps.
     let sections = (((end - start) / SECTION_MS).ceil() as usize)
         .clamp(1, (86_400_000.0 / SECTION_MS) as usize);
     let mut peaks = vec![0.0f64; sections];
@@ -64,11 +57,9 @@ pub fn analyze(map: &Beatmap) -> Graph {
     let mut last_dt: Option<f64> = None;
     let mut last_kat: Option<bool> = None;
     let mut run = 0u32;
-    // ADLibs and bombs aren't there to be hit.
     for n in map.notes.iter().filter(|n| !n.extra()) {
         let t = n.time;
         if let Some(prev) = last_t {
-            // Sections passed with no notes still show the decaying strain.
             let mut s = section_of(prev) + 1;
             while s <= section_of(t) && s < sections {
                 let section_start = start + s as f64 * SECTION_MS;
@@ -83,9 +74,7 @@ pub fn analyze(map: &Beatmap) -> Graph {
         let contribution = match n.kind {
             Kind::Don | Kind::Kat => {
                 let kat = n.kind == Kind::Kat;
-                // Stamina: faster notes push harder.
                 let rate = dt.map(|dt| 1000.0 / dt).unwrap_or(1.0).min(40.0);
-                // Colour: switching colour (especially after a long same-colour run) is harder.
                 let colour = match last_kat {
                     Some(k) if k != kat => {
                         let bonus = 1.25 + 0.05 * run.min(4) as f64;
@@ -98,7 +87,6 @@ pub fn analyze(map: &Beatmap) -> Graph {
                     }
                 };
                 last_kat = Some(kat);
-                // Rhythm: a change in spacing between notes is harder than a steady stream.
                 let rhythm = match (dt, last_dt) {
                     (Some(a), Some(b)) => {
                         let ratio = a.max(b) / a.min(b);
@@ -117,7 +105,6 @@ pub fn analyze(map: &Beatmap) -> Graph {
                     0.12 * rate * colour * rhythm
                 }
             }
-            // Drumrolls and swells are mashing: a modest, steady load.
             Kind::Roll | Kind::Swell => 0.6,
         };
         strain += contribution;
@@ -129,7 +116,6 @@ pub fn analyze(map: &Beatmap) -> Graph {
     let max = peaks.iter().copied().fold(0.0, f64::max).max(1e-9);
     let peaks = peaks.iter().map(|&p| (p / max) as f32).collect();
 
-    // Densest one-second window of hits.
     let hits: Vec<f64> = map
         .notes
         .iter()
@@ -138,7 +124,6 @@ pub fn analyze(map: &Beatmap) -> Graph {
         .collect();
     let (mut peak_nps, mut peak_nps_at, mut j) = (0usize, start, 0usize);
     for (i, &t) in hits.iter().enumerate() {
-        // Half-open window (t - 1000, t]: exactly one second.
         while hits[j] <= t - 1000.0 {
             j += 1;
         }
@@ -148,7 +133,6 @@ pub fn analyze(map: &Beatmap) -> Graph {
         }
     }
 
-    // Kiai ranges from the effect points.
     let mut kiai = Vec::new();
     let mut open: Option<f64> = None;
     for cp in &map.control_points {
@@ -254,7 +238,6 @@ mod tests {
 
     #[test]
     fn peak_is_where_the_dense_alternating_stream_is() {
-        // Slow single notes for 20 s, a fast alternating burst at 20-24 s, then slow again.
         let mut notes: Vec<Note> = (0..40).map(|i| note(i as f64 * 500.0, false)).collect();
         notes.extend((0..64).map(|i| note(20_000.0 + i as f64 * 62.5, i % 2 == 1)));
         notes.extend((0..20).map(|i| note(24_500.0 + i as f64 * 500.0, false)));
@@ -279,7 +262,6 @@ mod tests {
         assert_eq!(g.peak_nps, 16.0);
         assert!((20_000.0..21_000.0).contains(&g.peak_nps_at));
         assert_eq!(g.kiai, vec![(20_000.0, 24_000.0)]);
-        // Binning keeps the peak.
         assert!(g.bins(10).iter().any(|&v| v > 0.99));
     }
 }

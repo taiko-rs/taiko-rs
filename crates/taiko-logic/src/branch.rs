@@ -1,38 +1,23 @@
-//! Branching charts (a TJA chart's `#BRANCHSTART`): some bars come in up to three versions,
-//! Normal, Expert and Master, and which one is played is picked during the play from how the
-//! player is doing, as in Taiko no Tatsujin. Every version's notes are in the map; `Branching`
-//! says which are whose, and `sim::Game` leaves out the ones off the branch it plays.
-
 use serde::{Deserialize, Serialize};
 
-/// The branches, as `Branching` numbers them.
 pub const NORMAL: u8 = 0;
 pub const EXPERT: u8 = 1;
 pub const MASTER: u8 = 2;
 
-/// The branch names, by number.
 pub const NAMES: [&str; 3] = ["Normal", "Expert", "Master"];
 
-/// What a branch point looks at (OpenTaiko's condition letters).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Measure {
-    /// No condition: the branch stays as it is.
     Keep,
-    /// `p`: accuracy in %, (GREATs + OKs / 2) / notes judged.
+    /// `p`: `(great + ok / 2) / judged` as a percentage.
     Accuracy,
-    /// `pp`: GREATs in % of the notes judged.
+    /// `pp`: `great / judged` as a percentage.
     GreatShare,
-    /// `jp` (and `d`, big notes only): how many GREATs.
     Greats,
-    /// `jg`: how many OKs.
     Oks,
-    /// `jb`: how many misses.
     Misses,
-    /// `r`: drumroll and balloon hits.
     Rolls,
-    /// `rb`: balloon hits.
     BalloonHits,
-    /// `s`: the play's score (this game's, not the arcade's).
     Score,
 }
 
@@ -65,7 +50,6 @@ impl Condition {
         if arg.is_empty() {
             return Some(Condition::KEEP);
         }
-        // A missing comma between the letters and the first number is put in, as there.
         let split = arg
             .find(|c: char| !c.is_ascii_alphabetic())
             .unwrap_or(arg.len());
@@ -112,7 +96,6 @@ impl Condition {
         })
     }
 
-    /// The branch `value` earns, `current` the one played now.
     pub fn target(&self, value: f64, current: u8) -> u8 {
         if self.measure == Measure::Keep {
             return current;
@@ -128,34 +111,28 @@ impl Condition {
     }
 }
 
-/// Where a chart branches.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Point {
-    /// When the branch is picked (map ms): at the bar line a bar before `start`, so the notes
-    /// coming are already the right ones; for roll conditions after the last roll before it.
+    /// Map time (ms) when the branch is evaluated (one bar before `start`, or after the last roll).
     pub judge: f64,
-    /// Where the branched bars start (map ms).
+    /// Map time (ms) where the branched bars begin.
     pub start: f64,
     pub condition: Condition,
-    /// `#LEVELHOLD` in a branch: once picked here, it is played to the end.
     pub hold: [bool; 3],
 }
 
-/// Which of a map's notes are in which branch, and where and how a play picks the branch.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Branching {
-    /// For each note of the map: None for one every branch plays, else the branch point it
-    /// comes after (an index into `points`) and its branch.
+    /// `None` for notes played in all branches, else `(point_index, branch)`.
     pub notes: Vec<Option<(u16, u8)>>,
     pub points: Vec<Point>,
-    /// `#SECTION`s (map ms): what the conditions count starts over from each.
+    /// `#SECTION` reset timestamps in map ms.
     pub resets: Vec<f64>,
-    /// `#LEVELHOLD`s outside any branch (map ms): from each on, the branch stays.
+    /// `#LEVELHOLD` timestamps in map ms.
     pub holds: Vec<f64>,
 }
 
 impl Branching {
-    /// Whether note `i` is played when the branches picked are `path` (by point).
     pub fn plays(&self, i: usize, path: impl Fn(usize) -> u8) -> bool {
         match self.notes.get(i).copied().flatten() {
             None => true,
@@ -163,7 +140,6 @@ impl Branching {
         }
     }
 
-    /// Every time moved by `ms` (`Beatmap::shift`).
     pub fn shift(&mut self, ms: f64) {
         for p in &mut self.points {
             p.judge += ms;
@@ -174,7 +150,6 @@ impl Branching {
         }
     }
 
-    /// What's wrong with it for a map of `notes` notes, if anything (a chart sent to a server).
     pub fn check(&self, notes: usize) -> Result<(), String> {
         if self.notes.len() != notes {
             return Err("branches don't match the notes".into());
@@ -221,7 +196,6 @@ mod tests {
             (Measure::Accuracy, false, false)
         );
         assert_eq!((p.expert, p.master), (80.0, 90.0));
-        // No comma after the letter, capitals for big notes only, `l` for below.
         let r = Condition::parse("R 5, 10,l").unwrap();
         assert_eq!(
             (r.measure, r.big_only, r.below),

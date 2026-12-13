@@ -1,6 +1,3 @@
-//! The play: judging, scoring, HP, replays, Defense, and what the mods do to them. The client
-//! draws it (`game::field`, `game::hud_draw` there) around this.
-
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,18 +11,14 @@ use crate::multiverse::{self, Universe};
 use crate::scores::{CLOCK_SAMPLE_MS, Timeline};
 use crate::shapeshift;
 
-/// The song a play keeps time to: how long it is and how fast it was made to play. The client's
-/// `audio::Track` is one; the sound it's handed to (`Audio::play`) takes it back as its own.
 pub trait Song: Send + Sync {
-    /// Its length in frames at the output's rate.
+    /// Length in frames at the output sample rate.
     fn frames(&self) -> usize;
-    /// The rate it was made to play at (1.0 = the map's own speed).
+    /// Playback speed rate (`1.0` = map speed).
     fn rate(&self) -> f64;
-    /// Itself, for the sound to find its own kind of song in.
     fn into_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync>;
 }
 
-/// A song with no sound: what a play keeps time to where nothing is heard (tools, tests).
 pub struct Silence;
 
 impl Song for Silence {
@@ -42,33 +35,28 @@ impl Song for Silence {
     }
 }
 
-/// The sounds a play makes: the drum's, a broken combo, Overtime's scream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sound {
     Don,
     Kat,
     BigDon,
     BigKat,
-    /// A combo of 20 or more broken by a miss.
+    /// Broken combo of 20 or more.
     ComboBreak,
-    /// Overtime's jumpscare.
     Scream,
 }
 
-/// What the play needs from the sound: its song played from a point, paused and moved, how far it
-/// has got, and hitsounds now or at a point of the song. The client's `audio::Engine` is one; a
-/// play without sound (a replay worked out for its results) has none.
 pub trait Audio {
-    /// The output's sample rate.
+    /// Output sample rate in Hz.
     fn rate(&self) -> u32;
     fn play(&self, track: Arc<dyn Song>, start_ms: f64);
     fn seek(&self, ms: f64);
     fn set_paused(&self, paused: bool);
     fn sfx_at(&self, s: Sound, volume: f32);
     fn sfx_at_song(&self, s: Sound, volume: f32, song_ms: f64);
-    /// The output latency (ms) the clock goes by, and what the stream reports.
+    /// `(effective_ms, reported_ms)` output latency.
     fn latencies_ms(&self) -> (f64, f64);
-    /// Where the song has got at `now`, ms.
+    /// Song position in ms at `now`, or `None` if unavailable.
     fn position_ms(&self, now: Instant) -> Option<f64>;
 }
 
@@ -84,18 +72,14 @@ pub mod testing;
 mod tests;
 
 pub use self::{rails::*, setup::*};
-/// Centre of the hit target: x = 160 of osu!'s 480-tall gamefield, as in stable and lazer.
+/// Hit target x in osu!'s 480-tall coordinate space.
 pub const HIT_X: f32 = 160.0;
-/// Centre of the lane: where osu! stable has it, a little above the middle of the screen.
 pub const LANE_Y: f32 = 196.0;
 pub const LANE_H: f32 = 118.0;
 pub const NOTE_R: f32 = 31.0;
 pub const BIG_R: f32 = 46.0;
-/// Second key of a big note must land within this window of the first (ms). The client's menu
-/// takes both rims as one hit by the same rule.
+/// Maximum ms between the two presses of a big note.
 pub const STRONG_WINDOW: f64 = 30.0;
-/// The combo break plays a little louder than a hitsound (about +1.6 dB): noticeable over the
-/// music without being jarring.
 pub(crate) const COMBO_BREAK_GAIN: f32 = 1.2;
 
 pub const DON: u32 = 0xEB452C;
@@ -150,19 +134,15 @@ pub struct Stats {
     pub roll_ticks: u32,
     pub swells: u32,
     pub strong: u32,
-    /// TJA ADLibs hit.
     pub adlib: u32,
-    /// TJA bombs hit, and fuse balloons let blow up.
     pub bombs: u32,
     pub errors: Vec<f64>,
-    /// Audio offset in effect when each error was measured, so suggestions stay right after the
-    /// offset changes mid-song.
+    /// Audio offset in ms active when each entry in `errors` was measured.
     pub error_offsets: Vec<f64>,
-    /// Drum key presses during the play: `[LK, LD, RD, RK]` (keys 0..=3).
+    /// Press counts for `[LK, LD, RD, RK]` (keys `0..=3`).
     pub key_presses: [u32; 4],
-    /// Consecutive drum press pairs that switched hand (left <-> right).
     pub alternations: u32,
-    /// Hand of the previous drum press (`Some(true)` = left, `Some(false)` = right).
+    /// Hand of the previous press (`Some(true)` = left, `Some(false)` = right).
     pub last_press_left: Option<bool>,
 }
 
@@ -214,7 +194,7 @@ impl Stats {
             self.errors.iter().sum::<f64>() / self.errors.len() as f64
         }
     }
-    /// osu!'s unstable rate: 10x the standard deviation of hit errors.
+    /// `10 * stddev` of hit errors.
     #[inline]
     pub fn unstable_rate(&self) -> f64 {
         if self.errors.len() < 2 {
@@ -228,8 +208,6 @@ impl Stats {
 }
 
 impl Drop for Game {
-    /// The audio log's line for a play, however it ended: the offset it really wanted, overall and
-    /// by thirds of the hits (a clock drifting mid-song shows as thirds that differ).
     fn drop(&mut self) {
         let s = &self.stats;
         let Some(log) = self.log else {
@@ -238,7 +216,6 @@ impl Drop for Game {
         if self.replay.is_some() || s.errors.len() < 30 {
             return;
         }
-        // An error e under offset o would have been e + o under no offset at all.
         let wanted: Vec<f64> = s
             .errors
             .iter()
@@ -274,23 +251,19 @@ pub struct Windows {
     pub miss: f64,
 }
 
-/// A TJA chart's great/ok/miss windows in ms on Hard, Oni and Ura Oni (OpenTaiko's timing zones).
 const ARCADE_NARROW: [f64; 3] = [25.0, 75.0, 108.0];
-/// The same on Easy and Normal.
 const ARCADE_WIDE: [f64; 3] = [42.0, 108.0, 125.0];
 
-/// How wide the hit windows are made from the OD.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WindowRule {
-    /// osu!'s: whole ms less a half (`beatmap::judged_window_ms`).
+    /// osu! rounded windows (`floor - 0.5`).
     #[default]
     Osu,
-    /// Replays from before it (version 4 and below): the OD's widths as they come.
+    /// Unrounded OD windows for legacy replays (version 4 and below).
     Exact,
 }
 
 impl Windows {
-    /// The windows plays are judged with.
     #[inline]
     pub fn new(od: f64) -> Windows {
         Windows::with_rule(od, WindowRule::Osu)
@@ -308,8 +281,6 @@ impl Windows {
         }
     }
 
-    /// The windows `map` is judged with under `mods` (`od_override` for OD Override): from its
-    /// OD as `rule` makes them, or a TJA chart's arcade windows.
     pub fn for_map(
         meta: &beatmap::Meta,
         mods: Mods,
@@ -326,11 +297,7 @@ impl Windows {
         }
     }
 
-    /// A TJA chart's windows, as OpenTaiko has them: great/ok/miss ±25/75/108 ms on Hard and up,
-    /// ±42/108/125 on Easy and Normal. `od` is what the mods make of OD 5, and all three scale by
-    /// what it does to osu!'s great window there (HR ×0.83, EZ ×1.21), so their ratios stay.
-    /// OpenTaiko judges whole ms with the bounds in, so a window is its width and half a ms,
-    /// compared with <=, as `judged_window_ms` does it for osu!.
+    /// OpenTaiko arcade hit windows scaled from `od` (with +0.5 ms inclusive bound to match `<=`).
     pub fn arcade(narrow: bool, od: f64) -> Windows {
         let [great, ok, miss] = if narrow { ARCADE_NARROW } else { ARCADE_WIDE };
         let scale = beatmap::great_ms(od) / beatmap::great_ms(5.0);
@@ -342,7 +309,7 @@ impl Windows {
         }
     }
 
-    /// As wide as they are in real time at `rate`: they're timed in the song.
+    /// Windows scaled into real time at playback `rate`.
     pub fn at_rate(self, rate: f64) -> Windows {
         let rate = rate.max(0.01);
         Windows {
@@ -353,28 +320,22 @@ impl Windows {
     }
 }
 
-/// Live offset suggestion during play.
 pub struct OffsetHint {
     pub estimate: calibrate::Estimate,
-    /// Hits wanted for the target confidence at the current UR.
+    /// Minimum hits required for target confidence at the current UR.
     pub needed: usize,
-    /// Whether the average error is clearly larger than its uncertainty.
     pub significant: bool,
 }
 
-/// How presses that don't make a hit are judged (the mash penalty).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mash {
-    /// The rule: a press goes to the nearest note (see `judge_nearest`).
     Nearest,
-    /// Replays from before it (version 1), judged the way they were played: such presses
-    /// leave the note alone (`Ignore`), or always miss the next note (`Strict`, osu!'s).
     Ignore,
     Strict,
 }
 
 impl Mash {
-    /// A version 1 replay's `anti_mash` setting.
+    /// Maps a version 1 replay's `anti_mash` flag to `Strict` or `Ignore`.
     pub fn legacy(anti_mash: bool) -> Mash {
         if anti_mash {
             Mash::Strict
@@ -384,45 +345,26 @@ impl Mash {
     }
 }
 
-/// How a play's score is worked out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Scoring {
-    /// Replays from before it (versions 1 and 2): points per hit that grow with the combo, plus
-    /// drumrolls and swells, so a play's top score depended on the map.
     Classic,
-    /// Replays of versions 3 to 5: like osu!'s ScoreV2, a clean play of any map with no mods is
-    /// 1,000,000, and the mods multiply that. 700,000 comes from the hits weighted by the combo
-    /// they were made at, 300,000 from accuracy (to the 10th power), each as far as the play has
-    /// got. Drumrolls, swells and finishers don't count.
     Standard,
-    /// osu!lazer's taiko scoring (TaikoScoreProcessor, MIT): 250,000 from the hits weighted by
-    /// the combo after them (`lazer_combo_weight`), 750,000 from accuracy to the power of 3.6,
-    /// each as far as the play has got, plus bonus on top: 10 per drumroll tick (160 on a big
-    /// drumroll), 350 per finisher hit with both hands, 50 per swell cleared. The mods multiply
-    /// the lot. Its HP rules come with it: a swell not cleared drains HP, and a map with no
-    /// notes to fill HP can't fail on it.
     Lazer,
-    /// Replays of version 6: `Lazer` as the game first had it, where every note judged, an OK
-    /// or a miss too, added GREAT's 300 to the combo part, so missing still raised the score.
-    /// Kept so those replays play back to the score they were sent with.
+    /// Legacy version 6 `Lazer` where OK/Miss still added 300 * weight to combo points; kept for replay compatibility.
     LazerV6,
 }
 
 impl Scoring {
-    /// osu!lazer's scoring and HP rules, as today or as version 6 had them.
     pub fn lazer(self) -> bool {
         matches!(self, Scoring::Lazer | Scoring::LazerV6)
     }
 }
 
-/// What a hit is worth in the combo part of `Scoring::Standard`: later hits in a combo more.
 pub(crate) fn combo_weight(combo: u32) -> f64 {
     (combo as f64 + 1.0).sqrt()
 }
 
-/// What a hit is worth in the combo part of `Scoring::Lazer`, by the combo after it: log4 of it,
-/// within 0.5 and log4(400). Like osu!lazer, a combo of 0 still counts the 0.5 (a miss then adds
-/// nothing all the same: its base score is 0).
+// Clamped to [0.5, log4(400)] matching osu!lazer even at combo 0.
 pub(crate) fn lazer_combo_weight(combo_after: u32) -> f64 {
     let log = if combo_after == 0 {
         f64::NEG_INFINITY
@@ -432,13 +374,10 @@ pub(crate) fn lazer_combo_weight(combo_after: u32) -> f64 {
     log.max(0.5).min(400f64.ln() / 4f64.ln())
 }
 
-/// `Scoring::Lazer`'s bonus points (osu!lazer's SmallBonus 10 and LargeBonus 50, finishers ×7
-/// and big drumroll ticks' extra ×3).
 pub(crate) const LAZER_ROLL_TICK: f64 = 10.0;
 pub(crate) const LAZER_BIG_ROLL_TICK: f64 = 10.0 + 50.0 * 3.0;
 pub(crate) const LAZER_STRONG: f64 = 50.0 * 7.0;
 pub(crate) const LAZER_SWELL: f64 = 50.0;
-/// osu!lazer's TaikoSwellJudgement: a swell not cleared takes this many `hp_miss` off.
 const LAZER_SWELL_MISS_HP: f64 = 0.65;
 
 pub(crate) struct StrongPending {
@@ -483,15 +422,12 @@ impl NoteBlock {
     }
 }
 
-/// The player's settings a play is made with (`Game::with_settings`), from the client's
-/// config: the crate keeps no process-wide settings.
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
     pub shapeshift: shapeshift::Config,
     pub tact: crate::tact::Step,
     pub od_override: f64,
-    /// Where the play's diagnostic line goes at its end (the client's audio log); None: it
-    /// isn't even written.
+    /// Diagnostic line logger called on drop; `None` disables logging.
     pub log: Option<fn(&str)>,
 }
 
@@ -506,17 +442,13 @@ impl Default for Settings {
     }
 }
 
-/// Timeline ms are kept to the µs: more digits would only make the replay bigger. Presses keep
-/// every digit, as playback needs them.
 fn to_micros(ms: f64) -> f64 {
     (ms * 1e3).round() / 1e3
 }
 
 struct TimelineLog {
     origin: Instant,
-    /// None: sample on the next frame played.
     sampled: Option<Instant>,
-    /// When the pause going on began (monotonic ms).
     paused: Option<f64>,
     timeline: Timeline,
 }
@@ -548,7 +480,7 @@ pub struct EventHealthRules {
     pub regen_scale: f64,
     pub miss_scale: f64,
     pub combo_step: u32,
-    /// Real milliseconds after a life is lost in which nothing costs HP.
+    /// Real ms of grace after losing a life.
     pub grace_ms: f64,
 }
 
@@ -558,9 +490,8 @@ pub struct EventHealth {
     pub lives: u8,
     pub losses: u8,
     pub streak_hits: u32,
-    /// What the misses cost, as a fraction of full HP; none during a grace.
+    /// Accumulated damage as a fraction of full HP.
     pub miss_damage: f64,
-    /// Map time the grace after the last life lost runs to.
     grace_until: f64,
 }
 
@@ -571,189 +502,105 @@ impl EventHealth {
 }
 
 pub struct Game {
-    /// Random's configured colouring, kept with the replay so it plays back the same;
-    /// 0 is the one per map from before seeds.
     seed: u64,
-    /// Which notes Half took off.
     half: crate::mods::HalfRule,
     map: Beatmap,
     clock: GameClock,
     state: Vec<NoteState>,
     cursor: usize,
-    /// `expire` has looked at every note before this one: those still in play (a long roll
-    /// holding the cursor back, a note in its hit window) are in `expire_open`, in order.
     expire_scan: usize,
     expire_open: Vec<usize>,
     stats: Stats,
     windows: Windows,
-    /// Gameplay time (ms) of the current frame.
     time: f64,
-    /// Map time play starts at (before the first note, or the lead-in).
     start: f64,
     end_time: f64,
     track_ms: f64,
-    /// The song as it plays (the results screen plays it on).
     track: Arc<dyn Song>,
-    /// The player asked for the results as soon as the last note was judged.
     outro_skipped: bool,
     first_note: f64,
-    /// Game time of the last press per key: left rim, left centre, right centre, right rim.
     presses: [f64; 4],
     last_judge: Option<(Judge, f64)>,
     recent_errors: VecDeque<(f64, f64, Judge)>,
     strong: Option<StrongPending>,
-    /// The beat length covering the most map time: what pop-up fake sliders fade in by.
     main_beat: f64,
-    /// The client gimmick of a `.tko` map: visual motion only, never read by judging.
     tko: Option<crate::tko::runtime::Runtime>,
-    /// Raw audio position seen by the last update, for diagnostics.
     last_audio_ms: Option<f64>,
-    /// Over the frames with an audio position: how far the clock was from it (sum, frames, most
-    /// either way).
     clock_vs_audio: (f64, u64, f64),
     raw_time: f64,
-    /// How autoplay hits (Settings → Gameplay), and the keys that gives each note (by note index,
-    /// empty for all but dons and kats), worked out once for those settings.
     autoplay_style: crate::autoplay::Settings,
     auto_plan: Option<(crate::autoplay::Settings, Vec<Vec<usize>>)>,
-    /// Autoplay sounds already handed to the audio engine ahead of their hit: (note, key slot or
-    /// roll tick). The hit itself then stays quiet.
     auto_sched: BTreeSet<(usize, usize)>,
-    /// Pause menu cursor while paused.
     paused: Option<usize>,
     paused_at: Instant,
-    /// Counting down to unpause: (started, ends). The menu is hidden meanwhile.
     resuming: Option<(Instant, Instant)>,
-    /// Real milliseconds spent playing (not paused, nor counting down to resume, nor failed),
-    /// for the profile's play time; and the frame they were last counted at.
     played_ms: f64,
     played_at: Option<Instant>,
-    /// The map time of the frame before this one: a frame only lets notes go up to there (see
-    /// `update`).
     last_frame_time: f64,
-    /// The scroll speed setting this play is at: fixed when it starts (it counts for pp), and
-    /// a replay's own.
     scroll_speed: f64,
-    /// Calibration: play no hitsounds on presses.
     mute_hits: bool,
-    /// How presses that don't make a hit are judged.
     mash: Mash,
     scoring: Scoring,
-    /// Standard scoring: the combo points a clean play of the part played gives, and how many
-    /// notes it has. Worked out at the first hit (after the part skipped is known).
     score_basis: Option<(f64, u32)>,
-    /// Standard and lazer scoring: the combo points made so far.
     combo_points: f64,
-    /// Lazer scoring: the bonus points made so far (drumrolls, finishers, swells).
     bonus_points: f64,
-    /// Presses let off as extra hits since a note was last judged (`judge_nearest`).
     extra_taps: u32,
-    /// Record presses (map time judged at, key) for a replay.
     record: bool,
-    /// Also keep `inputs` without saving a replay (a solo play streamed to watching friends).
     log_inputs: bool,
-    /// A replay stopped where it is, with no pause menu (`toggle_held`).
     held: bool,
     inputs: Vec<(f64, u8)>,
-    /// Some while recording (`set_record`).
     timeline: Option<TimelineLog>,
-    /// Playing a replay back: its presses and the next one due; and whose it is.
     replay: Option<(Vec<(f64, u8)>, usize)>,
     replay_of: Option<String>,
-    /// The pp counter: works out the play's pp so far (`pp::Live`), and its latest answer.
     live_pp: Option<crate::pp::Live>,
     live_pp_value: Option<f64>,
-    /// When set, every hitsound played is logged (map time, sound, volume), e.g. for video audio.
     sfx_log: Option<Vec<(f64, Sound, f32)>>,
-    /// A miss broke a combo of 20 or more at this map time: the combo break sound is due.
     combo_break: Option<f64>,
-    /// Scale the suggestion to current UR; off = plain average of the last 40 hits.
     ur_scaled_hint: bool,
-    /// Offset used for the current frame / last press.
     offset: f64,
-    /// The global offset as the player has it, on their scale (`Config::shown_offset`); set by
-    /// the app every frame, for the advice to be given in it.
     shown_offset: f64,
-    /// The output latency (ms) the play offset was worked out with (`Config::offset_latency_ms`);
-    /// set by the app every frame. Autoplay hitsounds go this much later in the song than the
-    /// clock's note time, so that they sound with the music as in osu!.
     latency: f64,
-    /// Speed modifier: map milliseconds per real millisecond (1.5 = DT). Taken from the track,
-    /// which was prepared at this rate. The game clock runs in track time; map time is
-    /// `speed.map(track - offset)`, so the offset stays in real milliseconds.
+    // Map time = speed.map(track_ms - offset), keeping offset in real ms.
     rate: f64,
-    /// Map time ↔ song time: `rate` throughout, or ramping from it (Wind Up / Down).
     speed: Speed,
-    /// Defense: our turns at the notes and the team's lives (None: playing alone).
     defense: Option<DefenseRun>,
     mods: Mods,
     score_mult: f64,
-    /// HP (0-1), like osu!lazer's taiko: starts empty, hits fill it, misses drain it, and the
-    /// play fails if it's under half at the end.
     hp: f64,
-    /// HP per GREAT / OK (×3.0 / ×1.1 of this) and per miss (passive HP).
     hp_hit: f64,
     hp_miss: f64,
-    /// Active Health mod: HP gained per GREAT (OK is 0.4×) and lost per miss/bomb.
     active_hp_great: f64,
     active_hp_miss: f64,
     event_health: Option<EventHealth>,
-    /// Started mid-map (a start point): too few notes to judge HP by, so only SD/PF fail.
     hp_exempt: bool,
-    /// The map has notes that fill HP. Lazer scoring: without any, HP can't fail the play.
     hp_objects: bool,
-    /// Failed by Sudden Death / Perfect: map time and when (the play ends a moment later).
     failed: Option<(f64, Instant)>,
-    /// Seconds the FAILED sign stays before the play ends (shorter when it starts over by itself).
     fail_linger: f64,
-    /// Alternate: the hand of the last accepted press (true = left) and when; None while either
-    /// hand may hit (after a finisher, a drumroll or a swell, until a press hits a note).
     last_hand: Option<(bool, f64)>,
-    /// Party: map time of the last big hit (the lane shakes).
     quake_at: f64,
-    /// Cracked: the misses that cracked the lane (map time) and how many notes had been hit
-    /// then (it mends over the next 50).
     cracks: Vec<(f64, u32)>,
-    /// Crumble: the pieces of the lane hits have knocked out, until they settle back.
     crumbs: Vec<Crumb>,
-    /// Panic / Mercy: map times of the latest misses.
     misses: VecDeque<f64>,
-    /// Replays: the seek bar's difficulty graph and the map time of every miss, worked out the
-    /// first time the bar is drawn.
     replay_timeline: Option<(crate::difficulty::Graph, Vec<f64>)>,
-    /// Drop / Barrel Roll: where each kiai starts (map ms) and the beat length there.
     kiai_starts: Vec<(f64, f64)>,
-    /// Each note's rhythm: the stream it's part of (see `flows`).
     flows: Vec<u8>,
-    /// Overtime: when (map ms) he shows up, and the next one due.
     scares: Vec<f64>,
     next_scare: usize,
-    /// Shapeshift: its setup and the shape of each section (index into `SHAPESHIFT`).
     shapeshift: shapeshift::Config,
-    /// Tact: how often notes move.
     tact: crate::tact::Step,
-    /// The OD OD Override plays at (`Settings::od_override`).
     od_override: f64,
-    /// Where the play's diagnostic line goes (`Settings::log`).
     log: Option<fn(&str)>,
     shape_order: Vec<u8>,
-    /// Multiverse's universes when the play brought its own (a lobby host's); None: the
-    /// player's, as they set them up.
     universes: Option<[Universe; multiverse::COUNT]>,
-    /// Multiverse's active playfield count override (2..=8); None uses the client setting.
     universe_count: Option<usize>,
-    /// A branching chart's branches as played (see `branches`).
     branches: Option<branches::BranchRun>,
 }
 
-/// Overtime: how long (ms) he stays on screen.
+/// Overtime scare duration in ms.
 pub const SCARE_MS: f64 = 900.0;
 
-/// Multiverse: how many playfields there are.
 pub const FIELD_COUNT: usize = 8;
-/// Multiverse: where each playfield circles about, all over the screen and over each other: the
-/// left edge (a part of the screen's width), the middle of the lane (virtual units) and how far
-/// it leans out of focus (radians).
+/// Anchor `(left_frac, mid_y, lean_rad)` for each Multiverse playfield.
 pub const HOMES: [(f32, f32, f32); FIELD_COUNT] = [
     (0.02, 70.0, -0.04),
     (0.46, 105.0, 0.05),
@@ -764,35 +611,22 @@ pub const HOMES: [(f32, f32, f32); FIELD_COUNT] = [
     (0.12, 330.0, 0.035),
     (0.48, 365.0, -0.04),
 ];
-/// Multiverse: how much of the screen's width a playfield spans in focus.
 pub const FIELD_W: f32 = 0.78;
-/// Multiverse: the playfield that has the focus first (near the middle).
 pub const FIRST_FOCUS: usize = 4;
 
-/// Multiverse: how a playfield looks this frame.
 #[derive(Clone, Copy, Default)]
 pub struct Focus {
-    /// How much it has the focus (0-1): brightness, steadiness.
     pub focus: f32,
-    /// How much its dons and kats have their colours (0-1): ahead of the focus, so there's time
-    /// to look over before it lands.
     pub colour: f32,
-    /// How far it has grown to its size in focus (overshooting as it takes it).
     pub grow: f32,
-    /// It's next: a flash on each of the two beats before it takes the focus.
     pub call: f32,
-    /// How far its burst has spread (0-1), just after it took the focus.
+    /// `0..=1` burst spread after taking focus, or `None` when inactive.
     pub burst: Option<f32>,
-    /// How still it is: 0 circling its home, 1 parked where it's played (it parks as it's
-    /// called).
     pub settle: f32,
-    /// The focus is heading for it (0-1, over the two beats before it takes it): it lights up,
-    /// pings, and sparks run to it from the one in focus.
     pub aim: f32,
 }
 
 impl Focus {
-    /// The one playfield there is without Multiverse.
     pub const FULL: Focus = Focus {
         focus: 1.0,
         colour: 1.0,
@@ -804,27 +638,21 @@ impl Focus {
     };
 }
 
-/// What bends note positions this frame: drawing only, judging always uses real time.
 pub struct Scroll {
     pub t: f64,
-    /// Virtual units per (osu!pixel per ms × ms): scroll speed setting × EZ/HR.
+    /// Virtual units per `(osu!px/ms * ms)`.
     pub speed: f64,
-    /// Length of the lane ahead of the hit target.
+    /// Visible lane length ahead of the hit target in virtual units.
     pub lane: f64,
     pub mods: Mods,
-    /// Pulse, Stutter, Drop, Lag Spike...: how far (ms) far-away notes are shifted in time right
-    /// now.
+    /// Time warp shift in ms applied to distant notes.
     pub warp: f64,
-    /// Speed factor of every note right now (Panic, Mercy).
     pub live: f64,
-    /// A .tko map's shared scroll (mania-style SV), how far the game's clock is ahead of the
-    /// chart's, and how far it has scrolled by now: notes go by how far the song scrolls before
-    /// their hit instead of how long.
+    /// `.tko` shared scroll `(table, clock_shift_ms, current_scroll_pos)`.
     pub shared: Option<(std::sync::Arc<crate::tko::scroll::ScrollTable>, f64, f64)>,
 }
 
 impl Scroll {
-    /// Speed factor of a note at map time `time` from the scroll mods.
     pub(crate) fn factor(&self, time: f64) -> f64 {
         let mut k = self.live;
         if self.mods.has(Mod::Wave) {
@@ -836,7 +664,6 @@ impl Scroll {
         k
     }
 
-    /// The smallest factor `factor` can give, to know how far ahead notes may still be on screen.
     #[inline]
     pub fn min_factor(&self) -> f64 {
         let mut k = self.live.min(1.0);
@@ -849,7 +676,6 @@ impl Scroll {
         k
     }
 
-    /// Screen x of something at map time `time` scrolling at `velocity`.
     #[inline]
     pub fn x(&self, time: f64, velocity: f64) -> f32 {
         let ahead = match &self.shared {
@@ -859,8 +685,6 @@ impl Scroll {
         self.x_ahead(time, velocity, ahead)
     }
 
-    /// The same, `timed`: by its own time even under the shared scroll (see
-    /// `NoteMotion::timed`).
     #[inline]
     pub fn x_of(&self, time: f64, velocity: f64, timed: bool) -> f32 {
         if timed {
@@ -870,8 +694,7 @@ impl Scroll {
         }
     }
 
-    /// The same as it was at game time `then` (a note waiting to start moving holds that
-    /// place); the mods bend it as they do now.
+    /// Screen x as positioned at game time `then` (holding motion until released).
     #[inline]
     pub fn x_as_of(&self, time: f64, velocity: f64, then: f64, timed: bool) -> f32 {
         let ahead = match &self.shared {
@@ -881,13 +704,10 @@ impl Scroll {
         self.x_ahead(time, velocity, ahead)
     }
 
-    /// Screen x of something at map time `time` scrolling at `velocity` that is `ahead` ms
-    /// (as far as the song scrolls) from the drum.
     #[inline]
     fn x_ahead(&self, time: f64, velocity: f64, ahead: f64) -> f32 {
         let v = velocity * self.speed * self.factor(time);
-        // Pulse / Stutter shift the time of far notes; near the drum the shift fades out, so
-        // a note always reaches it exactly on time.
+        // Fade warp out near the drum so notes still arrive on time.
         let near = (ahead * v / self.lane).clamp(0.0, 1.0);
         let u = (ahead - self.warp * near) * v / self.lane;
         let u = if !(0.0..=1.0).contains(&u) {
@@ -903,8 +723,6 @@ impl Scroll {
     }
 }
 
-/// The mods that change how fast notes scroll by themselves (not where they show): the ones
-/// `note_speed_factors` works out per note.
 pub const SPEED_MODS: [Mod; 14] = [
     Mod::ConstantSpeed,
     Mod::AntiSv,
@@ -922,10 +740,7 @@ pub const SPEED_MODS: [Mod; 14] = [
     Mod::SvChaos,
 ];
 
-/// How many times as fast as the map has it each don and kat scrolls with `mods`, by the note's
-/// map time: what `setup::bake_speeds` does to the notes' own velocities, times the speed
-/// `Scroll::factor` gives them by time. Lets a pp calculator read a play's SV mods like the
-/// scroll speeds of osu!'s HR and EZ.
+/// Returns `(map_ms, speed_multiplier)` for each don/kat under `mods`.
 pub fn note_speed_factors(map: &Beatmap, mods: Mods) -> Vec<(f64, f64)> {
     let mut baked = map.clone();
     setup::bake_speeds(&mut baked, mods);
@@ -951,15 +766,14 @@ pub fn note_speed_factors(map: &Beatmap, mods: Mods) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// 0 below `e0`, 1 above `e1`, smoothly in between.
+/// Smoothstep in `0..=1` across `e0..e1`.
 #[inline]
 pub fn smooth(e0: f64, e1: f64, x: f64) -> f64 {
     let x = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
 
-/// The bar map time `t` is in: its barline's index, start and length (the last bar is
-/// `fallback` long). None before the first barline.
+/// `(bar_index, start_ms, len_ms)` containing `t` (using `fallback` for the last bar), or `None` before the first barline.
 #[inline]
 pub fn bar_at(bars: &[beatmap::Barline], t: f64, fallback: f64) -> Option<(usize, f64, f64)> {
     let i = bars.partition_point(|b| b.time <= t + 1.0).checked_sub(1)?;
@@ -970,52 +784,39 @@ pub fn bar_at(bars: &[beatmap::Barline], t: f64, fallback: f64) -> Option<(usize
         .max(1.0);
     Some((i, start, len))
 }
-/// How far ahead of the clock (ms of song) autoplay hands a hitsound to the audio engine, on top
-/// of the output latency: an audio buffer and a frame or two.
+/// Extra lead time in ms ahead of output latency for scheduling autoplay sounds.
 pub const AUTO_SOUND_LEAD_MS: f64 = 80.0;
 
-/// Defense (a co-op lobby match): the team takes turns at the map's notes, `bars` bars each,
-/// and every note one of them lets through costs the team one of its `lives`. What the team
-/// does in the match (towers, slows, tag-ins, spotting) comes from the room in the same order
-/// for everyone, and picks its notes by map time alone, so every player's game agrees.
 pub struct DefenseRun {
-    /// The team in turn order: (player id, name).
+    /// `(player_id, name)` in turn order.
     pub team: Vec<(u32, String)>,
-    /// Which of them we are.
     pub me: usize,
     pub lives: u32,
     pub(crate) bars: u32,
-    /// The host's rules (tag-ins each, the shop...).
     pub rules: Defense,
-    /// Whose turn each note is (into `team`).
+    /// Owner index into `team` per note.
     pub owner: Vec<u8>,
-    /// Notes the map itself leaves unhittable (before a NaN slider): nobody's.
     pub map_unhittable: Vec<bool>,
-    /// The room's numbers for the team (None until they first come).
+    /// Team state from the room, or `None` before the first update.
     pub state: Option<TeamState>,
-    /// Turns someone else took over: (turn, from bar, who).
     pub(crate) tags: Vec<(usize, usize, usize)>,
     pub towers: Vec<Tower>,
-    /// Per note: the tower that takes it.
+    /// Tower index per note, or `None`.
     pub shot: Vec<Option<u8>>,
-    /// Map times slows were bought at.
+    /// Map ms at which slows were bought.
     pub slows: Vec<f64>,
-    /// What the team did lately: (map time, who, what).
+    /// Recent team actions `(map_ms, team_idx, action)`.
     pub feed: Vec<(f64, usize, Done)>,
-    /// When the team last lost a life (map time).
+    /// Map ms when the team last lost a life.
     pub lost_at: f64,
 }
 
-/// Defense: something a player of the team did, for the drawing to put in words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Done {
     Bought(DefenseItem),
-    /// Took over the rest of a turn.
     TaggedIn,
 }
 
-/// Defense: a tower on a corner of the maze near the drum (`s` along the lane, in the middle of
-/// the turn), shooting down every note of one colour due between `from` and `to`.
 pub struct Tower {
     s: f32,
     side: f32,
@@ -1023,71 +824,47 @@ pub struct Tower {
     kat: bool,
     from: f64,
     to: f64,
-    /// The notes it takes.
     notes: Vec<usize>,
 }
 
-/// Defense: where the towers stand: beside the Maze's long straight into the drum (this far
-/// out along it), a don tower above the lane and a kat tower below, where the player on turn
-/// (zoomed in) sees them shoot.
 pub(crate) const DON_TOWER_S: f32 = 250.0;
 pub(crate) const KAT_TOWER_S: f32 = 470.0;
 pub(crate) const TOWER_SIDE: f32 = LANE_H / 2.0 + 24.0;
-/// Defense: a tower starts shooting at the first barline this long after it's bought, so the
-/// notes it takes are still out on the lane before it.
+/// Lead time in ms before a purchased tower starts firing on the next barline.
 pub const TOWER_LEAD_MS: f64 = 1500.0;
-/// Defense: a tag-in takes over from the first barline this long after it (if that's still in
-/// the turn), so the player before isn't cut off in the middle of a note.
 pub(crate) const TAG_LEAD_MS: f64 = 1000.0;
 
-/// Most ticks one roll keeps (`NoteState::ticks`): a tick every 10 ms for an hour.
 pub(crate) const MAX_ROLL_TICKS: usize = 360_000;
 
-/// Crumble: a piece of the lane a hit knocked out of line.
 #[derive(Clone, Copy, Debug)]
 pub struct Crumb {
-    /// Map time of the hit.
     at: f64,
-    /// How long it stays out (ms).
     life: f64,
-    /// 1 for a 1/1 note at 200 combo; smaller for faster rhythms and lower combos.
     size: f32,
-    /// Where it starts, as a part of the lane's length, and how long it is (px).
     start: f32,
     len: f32,
-    /// Sideways shift at its furthest.
     shift: f32,
 }
 
-/// Crumble: pieces only break off this part of the lane (as parts of its length), so notes
-/// reach the drum where they're expected.
 pub(crate) const CRUMBLE_SPAN: (f32, f32) = (0.25, 0.92);
-/// Crumble: the most the knocked-out pieces at one spot add up to sideways.
 pub(crate) const CRUMBLE_MAX_SHIFT: f32 = 55.0;
-/// Crumble: how hard a hit knocks the lane apart at `combo`: a quarter as hard as at 200 combo
-/// to begin with, then on up to 1.4x by 400.
 pub(crate) fn crumble_power(combo: u32) -> f32 {
     let c = combo as f32;
     0.25 + 0.75 * (c / 200.0).min(1.0) + 0.4 * ((c - 200.0) / 200.0).clamp(0.0, 1.0)
 }
 
-/// How long (ms) Crumble's pieces take to snap back into line after a miss.
 pub(crate) const CRUMBLE_MEND_MS: f64 = 250.0;
 
-/// Where things on the lane go this frame: the rail, and how Shatter and Cracked knock pieces
-/// of it sideways. `s` is the distance ahead of the hit target.
 pub struct LaneGeo {
     pub rail: Option<Rail>,
     pub len: f32,
-    /// Shatter: the sideways shift of each quarter of the lane (the first stays put).
+    /// Lateral shift per lane quarter (first quarter stays 0).
     pub shatter: [f32; 4],
-    /// Cracked and Crumble: (start, length, sideways shift, seam opacity) of each knocked-out
-    /// piece.
+    /// `(start_px, len_px, shift_px, seam_alpha)` for knocked-out segments.
     pub cracks: Vec<(f32, f32, f32, f32)>,
 }
 
 impl LaneGeo {
-    /// Whether the lane is more than one straight rect.
     #[inline]
     pub fn bent(&self) -> bool {
         self.rail.is_some() || self.shatter.iter().any(|&d| d != 0.0) || !self.cracks.is_empty()
@@ -1107,7 +884,7 @@ impl LaneGeo {
         d + cracks.clamp(-CRUMBLE_MAX_SHIFT, CRUMBLE_MAX_SHIFT)
     }
 
-    /// Point and heading `s` along the lane, `side` units off its middle (down on a plain lane).
+    /// Returns `(x, y, heading_rad)` at distance `s` and lateral offset `side`.
     #[inline]
     pub fn at(&self, s: f32, side: f32) -> (f32, f32, f32) {
         let side = side + self.shift(s);
@@ -1119,7 +896,7 @@ impl LaneGeo {
     }
 }
 
-/// `a` mixed `t` of the way to `b`.
+/// Linear RGB interpolation between `a` and `b` at `t` in `0..=1`.
 #[inline]
 pub fn mix(a: u32, b: u32, t: f32) -> u32 {
     let ch = |hex: u32, s: u32| ((hex >> s) & 0xff) as f32;
@@ -1128,9 +905,7 @@ pub fn mix(a: u32, b: u32, t: f32) -> u32 {
     })
 }
 
-/// Multiverse: where a playfield parks to be played (see `Game::draw_multiverse`): its left edge
-/// (a part of the screen's width) and the middle of its lane, fully on screen and clear of the
-/// score and HP bar.
+/// Focused `(left_frac, mid_y)` playfield position.
 #[inline]
 pub fn parked(f: usize) -> (f32, f32) {
     (
@@ -1139,8 +914,7 @@ pub fn parked(f: usize) -> (f32, f32) {
     )
 }
 
-/// Home orbit anchor `(left_frac, mid_y, lean)` for playfield `f` when `count` fields are active.
-/// Matches `HOMES[f]` identically at `count == FIELD_COUNT`.
+/// Home orbit `(left_frac, mid_y, lean_rad)` for playfield `f` with `count` (`2..=8`) fields.
 pub fn home_for(f: usize, count: usize) -> (f32, f32, f32) {
     let count = multiverse::clamp_count(count);
     if count == FIELD_COUNT {
@@ -1151,9 +925,7 @@ pub fn home_for(f: usize, count: usize) -> (f32, f32, f32) {
     (HOMES[slot].0, y, HOMES[slot].2)
 }
 
-/// Parked position `(left_frac, y)` for playfield `f` when `count` fields are active.
-/// At `count < FIELD_COUNT`, fields spread evenly across `140..=350` so switches span the screen
-/// and at least one field is always >= 80 units away vertically.
+/// Focused `(left_frac, mid_y)` for playfield `f` with `count` (`2..=8`) fields.
 pub fn parked_for(f: usize, count: usize) -> (f32, f32) {
     let count = multiverse::clamp_count(count);
     if count == FIELD_COUNT {
@@ -1163,7 +935,6 @@ pub fn parked_for(f: usize, count: usize) -> (f32, f32) {
     (left.min(0.97 - FIELD_W), mid.clamp(140.0, 350.0))
 }
 
-/// Whether Random makes the note at `time` a don.
 pub(crate) fn random_don(time: f64, seed: u64) -> bool {
     let salt = if seed == 0 {
         0.0
@@ -1173,9 +944,6 @@ pub(crate) fn random_don(time: f64, seed: u64) -> bool {
     hash01(time + 0.5 + salt) < 0.5
 }
 
-/// Audible song position (ms) that `Audio::position_ms` will report on the first callback after
-/// starting or seeking to `target`: the mixer writes from `target`, which reaches the speakers
-/// `latency` ms later.
 fn audio_start_raw(target: f64, audio: Option<&dyn Audio>) -> f64 {
     target - audio.map_or(0.0, |a| a.latencies_ms().0.max(0.0))
 }
@@ -1186,7 +954,7 @@ impl Game {
         Game::with_mods(map, track, audio, Mods::NONE)
     }
 
-    /// A play with `mods` (the track is already at their speed, see `audio::change_speed`).
+    /// `track` must already be prepared at its playback speed.
     #[inline]
     pub fn with_mods(
         map: Beatmap,
@@ -1197,7 +965,6 @@ impl Game {
         Game::with_seed(map, track, audio, mods, 0)
     }
 
-    /// The same, with Random colouring the notes by `seed` (see `Game::seed`).
     pub fn with_seed(
         map: Beatmap,
         track: Arc<dyn Song>,
@@ -1208,7 +975,6 @@ impl Game {
         Game::with_half(map, track, audio, mods, seed, Default::default())
     }
 
-    /// The same, with Half taking off the notes it did then (a replay's).
     pub fn with_half(
         mut map: Beatmap,
         track: Arc<dyn Song>,
@@ -1217,7 +983,7 @@ impl Game {
         seed: u64,
         half: crate::mods::HalfRule,
     ) -> Game {
-        // A gimmick on the map's own clock (a TJA chart's) isn't read OSU_TIMING_MS early.
+        // Map-clock gimmicks use chart timestamps rather than OSU_TIMING_MS-shifted audio time.
         let shift = match &map.gimmick {
             Some(g) if g.motion.map_clock => 0.0,
             _ => beatmap::OSU_TIMING_MS,
@@ -1260,7 +1026,6 @@ impl Game {
         let track_ms = audio
             .map(|a| track.frames() as f64 / a.rate() as f64 * 1000.0)
             .unwrap_or(f64::INFINITY);
-        // The pre-roll is in map time; the track plays `rate` map-ms per ms.
         let track_start = speed.track(start);
         if let Some(a) = audio {
             a.play(track.clone(), track_start);
@@ -1275,10 +1040,8 @@ impl Game {
             .notes
             .iter()
             .map(|n| NoteState {
-                // A fake slider has none (taiko_arranger's `drumroll_tick_times`).
                 ticks: if n.kind == Kind::Roll && n.tick_spacing > 0.0 && !n.tiny {
-                    // Capped at `MAX_ROLL_TICKS`: a tick spacing of next to nothing (a tiny
-                    // beat length) mustn't ask for more than can be counted.
+                    // Cap ticks to prevent OOM on near-zero beat lengths.
                     vec![
                         false;
                         (((n.end_time - n.time) / n.tick_spacing + 0.5).floor() as usize)
@@ -1309,8 +1072,7 @@ impl Game {
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 .map_or(500.0, |s| s.0)
         };
-        // osu!lazer's TaikoHealthProcessor.
-        // A branching chart's on the Normal branch, which plays the fewest.
+        // Normal branch (0) plays the fewest notes in branching charts.
         let hit_count = (map.notes.iter().enumerate())
             .filter(|&(i, n)| {
                 n.judged() && map.branching.as_ref().is_none_or(|b| b.plays(i, |_| 0))
@@ -1331,8 +1093,6 @@ impl Game {
             was_kiai = cp.kiai;
         }
         let flows = flows(&map);
-        // Overtime: once, plus once more per 75 s of map (at most 4), anywhere from 8 s in to 4 s
-        // before the end.
         let scares = if mods.has(Mod::Overtime) {
             let span = (end_time - first_note - 12_000.0).max(0.0);
             let n = (1 + (span / 75_000.0) as usize).min(4);
@@ -1452,9 +1212,6 @@ impl Game {
         game
     }
 
-    /// Plays with the player's own settings: what Shapeshift and Tact play with and the OD
-    /// OD Override picks (`Settings`). Right after the play is made, before anything else
-    /// changes it.
     pub fn with_settings(mut self, s: &Settings) -> Game {
         self.shapeshift = s.shapeshift;
         self.shape_order = shape_order(&self.map, self.mods, s.shapeshift);
@@ -1465,8 +1222,6 @@ impl Game {
         self
     }
 
-    /// Plays with someone else's mod settings (a lobby host's): Multiverse's universes and
-    /// Shapeshift's setup, each when given. The player's own config is left alone.
     pub fn use_mod_settings(
         &mut self,
         universes: Option<[Universe; multiverse::COUNT]>,
@@ -1481,14 +1236,11 @@ impl Game {
         }
     }
 
-    /// Overrides the active Multiverse playfield count (`2..=8`) for this play.
     pub fn set_universe_count(&mut self, count: Option<usize>) {
         self.universe_count = count.map(multiverse::clamp_count);
     }
 
-    /// Plays this map as one of a Defense team (`team` in turn order, we're `me`): the notes of
-    /// the others' turns pass by without taking our presses or counting as our misses, and the
-    /// team's lives (the room's), not HP, decide whether it fails.
+    /// Configures Defense co-op mode (`team` in turn order, local index `me`) and marks play `hp_exempt`.
     pub fn set_defense(&mut self, team: Vec<(u32, String)>, me: usize, rules: Defense) {
         let (lives, bars) = (rules.lives, rules.bars);
         let n = self.map.notes.len();
@@ -1513,7 +1265,6 @@ impl Game {
         self.refresh_defense();
     }
 
-    /// Defense: whose turn bar `bar` is (a tag-in's, or the next in line).
     #[inline]
     pub fn turn_of_bar(&self, bar: usize) -> usize {
         let Some(d) = &self.defense else { return 0 };
@@ -1525,8 +1276,7 @@ impl Game {
             .map_or(turn % d.team.len().max(1), |t| t.2)
     }
 
-    /// The bar map time `t` is in (0 before the first barline; a note on a barline is the new
-    /// bar's).
+    /// Bar index containing map ms `t` (`0` before the first barline; +1 ms tolerance for notes on barlines).
     #[inline]
     pub fn bar_at(&self, t: f64) -> usize {
         self.map
@@ -1535,8 +1285,6 @@ impl Game {
             .saturating_sub(1)
     }
 
-    /// Defense: works out every note's owner again, and which ones take our presses: our own,
-    /// unless a tower takes them.
     pub(crate) fn refresh_defense(&mut self) {
         let owners: Vec<u8> = self
             .map
@@ -1555,7 +1303,6 @@ impl Game {
         self.score_basis = None;
     }
 
-    /// Defense: whether note `i` is ours to hit (always, playing alone).
     #[inline]
     pub(crate) fn mine(&self, i: usize) -> bool {
         self.defense
@@ -1563,7 +1310,6 @@ impl Game {
             .is_none_or(|d| d.owner[i] as usize == d.me)
     }
 
-    /// Defense: a tower takes our note `i`, still to be judged: it counts as a GREAT for us.
     pub(crate) fn tower_takes(&self, i: usize) -> bool {
         self.defense
             .as_ref()
@@ -1571,7 +1317,6 @@ impl Game {
             && self.state[i].judged.is_none()
     }
 
-    /// Defense: the room's latest numbers for the team; it fails once its lives are gone.
     pub fn set_team(&mut self, state: TeamState) {
         let Some(d) = &mut self.defense else { return };
         if d.state.is_some_and(|old| state.lives < old.lives) {
@@ -1583,7 +1328,6 @@ impl Game {
         }
     }
 
-    /// Defense: the team's lives left.
     #[inline]
     pub fn lives_left(&self) -> Option<u32> {
         self.defense
@@ -1591,8 +1335,7 @@ impl Game {
             .map(|d| d.state.map_or(d.lives, |s| s.lives))
     }
 
-    /// Defense: whose turn it is at map time `t` (into the team), and how many bars until ours
-    /// next starts (0: it's ours now; past the end of the map, the bars left in it).
+    /// Returns `(active_turn_idx, bars_until_mine)` at map ms `t`, or `None` outside Defense.
     #[inline]
     pub fn defense_turn_at(&self, t: f64) -> Option<(usize, usize)> {
         let d = self.defense.as_ref()?;
@@ -1605,8 +1348,6 @@ impl Game {
         Some((turn, wait))
     }
 
-    /// Defense: we can take the turn being played at `t` over (it's someone else's, nobody took
-    /// it over yet, and it has a barline left to start from).
     #[inline]
     pub fn can_tag_in(&self, t: f64) -> bool {
         let Some(d) = &self.defense else { return false };
@@ -1619,7 +1360,6 @@ impl Game {
             && self.tag_ins_left() > 0
     }
 
-    /// Defense: the turns we may still take over this map.
     #[inline]
     pub fn tag_ins_left(&self) -> u32 {
         self.defense.as_ref().map_or(0, |d| {
@@ -1628,8 +1368,7 @@ impl Game {
         })
     }
 
-    /// Defense: the map time a tower bought at `at` stops shooting at (it starts at the first
-    /// barline `TOWER_LEAD_MS` on and runs `TOWER_BARS` bars; infinity when the map runs out).
+    /// Map ms when a tower bought at `at` stops firing (`f64::INFINITY` if past map end).
     pub fn tower_until(&self, at: f64) -> f64 {
         let bars = &self.map.barlines;
         let first = bars.partition_point(|b| b.time < at + TOWER_LEAD_MS);
@@ -1637,7 +1376,6 @@ impl Game {
             .map_or(f64::INFINITY, |b| b.time)
     }
 
-    /// Defense: a tower is up (building or shooting) at map time `t`.
     #[inline]
     pub fn tower_active(&self, t: f64) -> bool {
         self.defense
@@ -1645,7 +1383,7 @@ impl Game {
             .is_some_and(|d| d.towers.iter().any(|tw| t < tw.to))
     }
 
-    /// Defense: something player `from` did, from the room (in the order it took them).
+    /// Applies a Defense action from player `from` in room order.
     pub fn defense_act(&mut self, from: u32, act: DefenseAct) {
         let Some(who) = self
             .defense
@@ -1665,7 +1403,6 @@ impl Game {
                     }
                     DefenseItem::DonTower | DefenseItem::KatTower => {
                         let kat = item == DefenseItem::KatTower;
-                        // `TOWER_BARS` bars from the first barline after the lead.
                         let bars = &self.map.barlines;
                         let first = bars.partition_point(|b| b.time < at + TOWER_LEAD_MS);
                         let from = bars.get(first).map_or(f64::INFINITY, |b| b.time);
@@ -1685,7 +1422,6 @@ impl Game {
                                 taken.push(i);
                             }
                         }
-                        // Beside the straight into the drum: dons above, kats below.
                         let side = if kat { TOWER_SIDE } else { -TOWER_SIDE };
                         d.towers.push(Tower {
                             s: if kat { KAT_TOWER_S } else { DON_TOWER_S },
@@ -1726,7 +1462,6 @@ impl Game {
         }
     }
 
-    /// Defense: the room's latest numbers for the team (all zero before the first).
     pub fn team_state(&self) -> Option<TeamState> {
         self.defense.as_ref().map(|d| {
             d.state.unwrap_or(TeamState {
@@ -1737,18 +1472,16 @@ impl Game {
         })
     }
 
-    /// Song (track) ms at map ms `m`, before the offset.
+    /// Track time in ms (before audio offset) for map time `m`.
     pub fn track_at(&self, m: f64) -> f64 {
         self.speed.track(m)
     }
 
-    /// How map time relates to song time in this play.
     #[inline]
     pub fn speed(&self) -> Speed {
         self.speed
     }
 
-    /// The play failed: Sudden Death / Perfect, or (at the end) HP under half without No Fail.
     pub fn failed(&self) -> bool {
         self.failed.is_some()
             || (!self.mods.has(Mod::NoFail)
@@ -1759,7 +1492,6 @@ impl Game {
                 && self.hp < 0.5)
     }
 
-    /// Failed by Sudden Death / Perfect (the play stops early).
     pub fn failed_early(&self) -> bool {
         self.failed.is_some()
     }
@@ -1770,12 +1502,9 @@ impl Game {
         }
     }
 
-    /// Standard and lazer scoring: the combo points a clean play of the part played gives, and
-    /// how many notes it has.
     fn score_basis(&mut self) -> (f64, u32) {
         let scoring = self.scoring;
         *self.score_basis.get_or_insert_with(|| {
-            // Notes skipped by `skip_to` aren't part of the play.
             let n = self
                 .map
                 .notes
@@ -1792,9 +1521,6 @@ impl Game {
         })
     }
 
-    /// Lazer scoring after a hit or miss: like osu!lazer's TaikoScoreProcessor, the note adds
-    /// its base score (GREAT 300, OK 150, miss 0) times the weight of the combo after it to the
-    /// combo part. Version 6 added GREAT's 300 for every note (`Scoring::LazerV6`).
     fn rescore_lazer(&mut self, judge: Judge) {
         let base = match (self.scoring, judge) {
             (Scoring::LazerV6, _) | (_, Judge::Great) => 300.0,
@@ -1805,8 +1531,6 @@ impl Game {
         self.lazer_total();
     }
 
-    /// Lazer scoring: bonus points (a drumroll tick, a finisher, a swell). Nothing counts after
-    /// failing.
     pub(crate) fn add_bonus(&mut self, points: f64) {
         if self.scoring.lazer() && self.failed.is_none() {
             self.bonus_points += points;
@@ -1814,8 +1538,6 @@ impl Game {
         }
     }
 
-    /// Lazer scoring: the score of the play so far (osu!lazer's TaikoScoreProcessor), rounded
-    /// before and after the mods' multiplier as there.
     fn lazer_total(&mut self) {
         let (max_points, notes) = self.score_basis();
         let s = &self.stats;
@@ -1836,8 +1558,6 @@ impl Game {
         self.stats.score = (total.round() * self.score_mult).round() as u64;
     }
 
-    /// Standard scoring after a hit or miss: the score of the play so far, mods included. `combo`
-    /// is the combo the note was judged at.
     pub(crate) fn rescore(&mut self, judge: Judge, combo: u32) {
         let (max_points, notes) = self.score_basis();
         self.combo_points += match judge {
@@ -1866,7 +1586,7 @@ impl Game {
         });
     }
 
-    /// Real milliseconds left of the grace after a life lost (0 when there is none).
+    /// Remaining post-life-loss grace in real ms (`0` when inactive).
     pub fn event_grace_left_ms(&self) -> f64 {
         self.event_health.map_or(0.0, |event| {
             ((event.grace_until - self.time) / self.speed.rate_at(self.time)).max(0.0)
@@ -1922,12 +1642,12 @@ impl Game {
         }
     }
 
-    /// Advances the clock. Returns true once the map is over.
+    /// Advances clock and judging; returns `true` once the play has finished.
     pub fn update(&mut self, now: Instant, audio: Option<&dyn Audio>, offset: f64) -> bool {
         self.offset = offset;
         let playing = self.paused.is_none() && self.resuming.is_none() && self.failed.is_none();
         if let Some(at) = self.played_at.filter(|_| playing) {
-            // A long stall (the window dragged, the machine asleep) counts as a second at most.
+            // Cap stalled frame deltas (e.g. window drag or sleep) at 1 s.
             self.played_ms += now.saturating_duration_since(at).as_secs_f64().min(1.0) * 1000.0;
         }
         self.played_at = playing.then_some(now);
@@ -1956,7 +1676,6 @@ impl Game {
         }
         self.raw_time = raw;
         self.time = self.speed.map(raw - offset);
-        // Failed: the lane keeps scrolling under the FAILED sign, but nothing more is judged.
         if let Some((_, at)) = self.failed {
             return now.duration_since(at).as_secs_f64() > self.fail_linger;
         }
@@ -1968,9 +1687,7 @@ impl Game {
             log.sample(now, self.time);
         }
         self.feed_replay(audio);
-        // Up to the frame before only: a press stamped before this frame may still be waiting for
-        // the state lock while it's built, and it has to find its note still there. Presses let
-        // notes go at their own time (`judge_press`), so they're judged exactly either way.
+        // Only expire up to previous frame's time so concurrently stamped presses still find their note.
         let upto = self.last_frame_time.min(self.time);
         self.last_frame_time = self.time;
         self.expire(upto);
@@ -1984,8 +1701,6 @@ impl Game {
                 && self.cursor >= self.map.notes.len())
     }
 
-    /// Whether every note has been judged, so all that's left is the wait for the results. Not in
-    /// a replay, which plays out, or a failed play, which has its own ending.
     pub fn can_skip_outro(&self) -> bool {
         self.cursor >= self.map.notes.len()
             && !self.map.notes.is_empty()
@@ -1993,27 +1708,21 @@ impl Game {
             && self.failed.is_none()
     }
 
-    /// Tests: every note goes by, as if nothing was hit.
     #[cfg(any(test, feature = "testing"))]
     pub fn run_out_of_notes(&mut self) {
         self.expire(self.end_time + 1000.0);
     }
 
-    /// Ends the play on the next update instead of waiting out the last moments of the song; true
-    /// when it did.
+    /// Marks the outro to finish on the next `update` if `can_skip_outro`; returns whether it skipped.
     pub fn skip_outro(&mut self) -> bool {
         let skipped = self.can_skip_outro();
         self.outro_skipped |= skipped;
         skipped
     }
 
-    /// The keys autoplay hits each note with (`autoplay::note_keys`), worked out again only when
-    /// its settings change. Groups and rests are judged against the map's main beat: a gimmick's
-    /// 60000 BPM line would make every gap a rest. Unhittable notes aren't played.
     pub(crate) fn auto_keys(&mut self) -> &[Vec<usize>] {
         let style = self.autoplay_style;
         if self.auto_plan.as_ref().is_none_or(|(s, _)| *s != style) {
-            // Autoplay lets ADLibs and bombs be.
             let hits: Vec<usize> = (0..self.map.notes.len())
                 .filter(|&i| self.map.notes[i].judged())
                 .collect();
@@ -2028,11 +1737,11 @@ impl Game {
                 })
                 .collect();
             let mut plan = vec![Vec::new(); self.map.notes.len()];
+            // Measure rests against main_beat so gimmick BPM spikes don't distort alternation.
             for (&i, mut keys) in
                 hits.iter()
                     .zip(crate::autoplay::note_keys(&notes, self.main_beat, style))
             {
-                // A Kadon is played as written: a rim, then a centre with the other hand.
                 if self.map.notes[i].special == Special::Kadon && keys.len() == 2 {
                     if keys[0] < 2 {
                         keys[0] = 0;
@@ -2049,7 +1758,6 @@ impl Game {
         &self.auto_plan.as_ref().unwrap().1
     }
 
-    /// Autoplay: hits every object exactly on time, with the hands its playstyle says.
     pub fn autoplay(&mut self, audio: Option<&dyn Audio>) {
         let t = self.time;
         let running =
@@ -2059,8 +1767,6 @@ impl Game {
             return;
         }
         if let Some(a) = audio.filter(|_| !self.mute_hits) {
-            // The hitsound goes into the stream where its note is in the music: that moment is
-            // `latency` ahead of what's audible now (and the clock), plus a buffer and a frame.
             let lead = a.latencies_ms().0 + AUTO_SOUND_LEAD_MS;
             for (song_ms, sfx, volume) in self.plan_auto_sounds(lead) {
                 a.sfx_at_song(sfx, volume, song_ms);
@@ -2079,10 +1785,7 @@ impl Game {
                         self.auto_hit(key, time, audio, (i, j));
                     }
                 }
-                // A roll mapped across notes is played as the notes alone (owner, 2026-10-28):
-                // a tick press would land in a note's window and hit it early, or miss a kat.
-                // A fake slider (written under 0.1 long, any negative) isn't played at all (owner,
-                // 2026-10-28).
+                // Skip rolls over notes and sub-0.1 fake sliders so ticks don't misjudge notes.
                 Kind::Roll if !st.finished && !n.tiny && !self.roll_over_notes(i) => {
                     let spacing = self.map.notes[i].tick_spacing;
                     let k = ((t - time) / spacing).floor().max(0.0) as usize;
@@ -2091,9 +1794,7 @@ impl Game {
                         self.auto_hit(key, time + k as f64 * spacing, audio, (i, k));
                     }
                 }
-                // One swell at a time (`judge_press` gives the earliest every press), at most every
-                // 40 ms: a swell too rapid for that goes unfinished (owner, 2026-10-28). A press
-                // that would take a note under it early waits for the note's own hit instead.
+                // Rate-limit swell hits to >40 ms and yield to overlapping notes.
                 Kind::Swell if !st.finished => {
                     let next_kat = st.last_was_kat != Some(true);
                     if t - self
@@ -2112,9 +1813,7 @@ impl Game {
         }
     }
 
-    /// Autoplay sounds to start ahead of their hits: every hit within `lead` ms of song time of
-    /// the clock, once, as (song ms to start at, sound, volume). Swell presses are decided on the
-    /// fly and aren't planned. Judging is untouched: each hit still lands at its note's time.
+    /// Schedules upcoming autoplay sounds within `lead` ms of song time, returning `(song_ms, sound, volume)`.
     pub fn plan_auto_sounds(&mut self, lead: f64) -> Vec<(f64, Sound, f32)> {
         let mut out = Vec::new();
         let horizon = self.speed.track(self.time) + lead;
@@ -2133,7 +1832,6 @@ impl Game {
                         if !self.auto_sched.insert((i, j)) {
                             continue;
                         }
-                        // The second hand's press of a big note is the finisher (`judge_press`).
                         let finisher = big && j > 0 && (keys[j - 1] < 2) != (key < 2);
                         let sfx = match (kind == Kind::Kat, finisher) {
                             (false, false) => Sound::Don,
@@ -2150,7 +1848,7 @@ impl Game {
                 }
                 Kind::Roll if !st.finished && !n.tiny && !self.roll_over_notes(i) => {
                     let spacing = self.map.notes[i].tick_spacing;
-                    // Too rapid to queue ticks for; they sound as they are hit.
+                    // Sub-10 ms ticks are too dense to pre-schedule.
                     if spacing < 10.0 {
                         continue;
                     }
@@ -2180,13 +1878,10 @@ impl Game {
         out
     }
 
-    /// Forgets the autoplay sounds handed to the audio engine (it drops them when the song moves
-    /// or pauses), so that they are planned again.
     pub(crate) fn drop_scheduled(&mut self) {
         self.auto_sched.clear();
     }
 
-    /// Whether roll `i` has a hittable don/kat anywhere in its span.
     pub(crate) fn roll_over_notes(&self, i: usize) -> bool {
         let notes = &self.map.notes;
         let n = &notes[i];
@@ -2196,8 +1891,6 @@ impl Game {
             .any(|m| m.judged())
     }
 
-    /// `id`: the note and key slot (or roll tick) this press is, to tell whether its sound went
-    /// to the engine ahead of time.
     pub(crate) fn auto_hit(
         &mut self,
         key: usize,
@@ -2216,12 +1909,10 @@ impl Game {
         }
     }
 
-    /// Hitsound volume at map time `t`: the timing point's, like osu!.
     pub(crate) fn volume_at(&self, t: f64) -> f32 {
         beatmap::control_point_at(&self.map.control_points, t).volume
     }
 
-    /// Plays (and logs) the combo break sound when a miss just broke a long combo.
     pub(crate) fn play_combo_break(&mut self, audio: Option<&dyn Audio>) {
         let Some(t) = self.combo_break.take() else {
             return;
@@ -2234,7 +1925,6 @@ impl Game {
         }
     }
 
-    /// Overtime: screams for each scare whose time has come (and logs it).
     pub(crate) fn play_scares(&mut self, audio: Option<&dyn Audio>) {
         while let Some(&at) = self
             .scares
@@ -2242,7 +1932,7 @@ impl Game {
             .filter(|&&at| at <= self.time)
         {
             self.next_scare += 1;
-            // One skipped over (a seek) stays quiet.
+            // Skip scares jumped past by seeking.
             if self.time - at > SCARE_MS {
                 continue;
             }
@@ -2255,7 +1945,6 @@ impl Game {
         }
     }
 
-    /// Stops a replay where it is, or sets it going again.
     pub fn toggle_held(&mut self, audio: Option<&dyn Audio>) {
         self.held = !self.held;
         self.drop_scheduled();
@@ -2264,13 +1953,10 @@ impl Game {
         }
     }
 
-    /// Whether the music can be swapped for one at another constant speed.
     pub fn has_constant_speed(&self) -> bool {
         self.speed.is_constant()
     }
 
-    /// Plays on from where it is with `track`, made at `rate`. Everything is judged in map time,
-    /// so this changes how fast it goes by and nothing else.
     pub fn change_speed(
         &mut self,
         track: Arc<dyn Song>,
@@ -2294,9 +1980,7 @@ impl Game {
 
     pub fn pause(&mut self, audio: Option<&dyn Audio>) {
         self.drop_scheduled();
-        // Pausing again (e.g. losing focus) during the resume countdown shows the menu again.
         self.cancel_resume();
-        // The menu's Continue is what sets it going now.
         self.held = false;
         if self.paused.is_none() {
             self.paused = Some(0);
@@ -2329,8 +2013,6 @@ impl Game {
         }
     }
 
-    /// Leaves the pause menu: unpauses after `delay` (a countdown over the frozen playfield), or
-    /// at once with no delay.
     pub fn resume_after(&mut self, delay: std::time::Duration, audio: Option<&dyn Audio>) {
         if delay.is_zero() {
             self.resume(audio);
@@ -2340,29 +2022,23 @@ impl Game {
         }
     }
 
-    /// Back to the pause menu from the resume countdown.
     pub fn cancel_resume(&mut self) {
         if self.resuming.take().is_some() {
             self.paused_at = Instant::now();
         }
     }
 
-    /// Offset suggestion from recent hits, re-expressed relative to `current_offset` and scaled to
-    /// how consistent the player currently is (UR): noisier hitting uses more hits, only counts as
-    /// off when the error exceeds its confidence margin, and suggests a more cautious change.
+    /// Suggests an offset adjustment relative to `current_offset` (returns `None` with `< 10` hits).
     pub fn offset_suggestion(&self, current_offset: f64) -> Option<OffsetHint> {
         const MIN_HITS: usize = 10;
         const MAX_HITS: usize = 200;
-        /// Aim to know the average error to within this (95% confidence half-width).
         const TARGET_MARGIN_MS: f64 = 3.0;
-        /// Typical size of a real offset error; sets how strongly noisy estimates are shrunk.
         const PRIOR_MS: f64 = 10.0;
 
         let s = &self.stats;
         if s.errors.len() < MIN_HITS {
             return None;
         }
-        // An error measured under offset `o` would have been `e - (current - o)` under the current one.
         let from = s.errors.len().saturating_sub(MAX_HITS);
         let corrected: Vec<f64> = s.errors[from..]
             .iter()
@@ -2371,7 +2047,6 @@ impl Game {
             .collect();
         let n = corrected.len();
         if !self.ur_scaled_hint {
-            // Simple mode: average of the last 40 hits, applied in full.
             let estimate = calibrate::estimate(&corrected[n.saturating_sub(40)..], current_offset)?;
             let significant = estimate.error_ms.abs() >= 3.0;
             return Some(OffsetHint {
@@ -2380,7 +2055,6 @@ impl Game {
                 significant,
             });
         }
-        // Current consistency from the latest 40 hits sizes the window.
         let probe = calibrate::estimate(&corrected[n.saturating_sub(40)..], current_offset)?;
         let sigma = probe.ur / 10.0;
         let needed = ((1.96 * sigma / TARGET_MARGIN_MS).powi(2).ceil() as usize)
@@ -2398,16 +2072,13 @@ impl Game {
         })
     }
 
-    /// The global offset, on the player's scale, that makes up for `suggested`, an `OffsetHint`'s
-    /// offset (the one the clock takes off, global and map's): positive ones bring the notes
-    /// earlier, so wanting the clock's offset lowered by e means raising this one by e.
+    /// Converts a clock-space `suggested` offset into the player's shown-offset sign convention.
     #[inline]
     pub fn suggested_shown_offset(&self, suggested: f64) -> f64 {
         (self.shown_offset - (suggested - self.offset)).round()
     }
 
-    /// Marks everything ending before `t` as already played, without scoring or animations (the
-    /// song select preview jumps into the middle of the song).
+    /// Marks everything ending before `t` as played without score or animations.
     pub fn skip_to(&mut self, t: f64) {
         for (n, st) in self.map.notes.iter().zip(self.state.iter_mut()) {
             if n.end_time < t {
@@ -2423,8 +2094,7 @@ impl Game {
         self.next_scare = self.scares.partition_point(|&at| at < t);
     }
 
-    /// Starts play at map time `t` instead of the beginning: the music starts two seconds
-    /// before it, and everything that ends earlier counts as not played (no score, no misses).
+    /// Starts practice play 2 s before `t`, skipping earlier notes and setting `hp_exempt`.
     pub fn start_from(&mut self, t: f64, audio: Option<&dyn Audio>, offset: f64) {
         let start = self.speed.map(self.speed.track(t) - 2000.0).max(self.time);
         let target = self.speed.track(start) + offset;
@@ -2444,8 +2114,7 @@ impl Game {
         self.skip_to(t);
     }
 
-    /// Ends play at map time `t` instead of the end of the song: notes starting after `t` count
-    /// as not played (no score, no misses) and the play finishes once `t` is passed.
+    /// Ends practice play at `t`, skipping later notes and setting `hp_exempt`.
     pub fn stop_at(&mut self, t: f64) {
         self.hp_exempt = true;
         for (n, st) in self.map.notes.iter().zip(self.state.iter_mut()) {
@@ -2463,9 +2132,7 @@ impl Game {
         self.score_basis = None;
     }
 
-    /// Replays and autoplay: jumps to map time `t`, backwards or forwards. Everything before `t`
-    /// is judged again, silently, from the recorded presses (or autoplay), and the music carries
-    /// on from there.
+    /// Jumps replay or autoplay to map ms `t`, re-simulating from start if seeking backwards.
     pub fn seek(&mut self, t: f64, audio: Option<&dyn Audio>, offset: f64) {
         if self.replay.is_none() && self.mods.has(Mod::Autoplay) {
             self.seek_autoplay(t, audio, offset);
@@ -2488,9 +2155,6 @@ impl Game {
         self.raw_time = clock_start;
     }
 
-    /// Autoplay: jumps to map time `t`, backwards or forwards. Everything before `t` is autoplayed
-    /// silently so score, combo and accuracy match playing up to `t`, and the music carries on
-    /// from there.
     pub fn seek_autoplay(&mut self, t: f64, audio: Option<&dyn Audio>, offset: f64) {
         let t = t.clamp(self.start, self.end_time);
         if t < self.time {
@@ -2508,8 +2172,6 @@ impl Game {
         self.raw_time = clock_start;
     }
 
-    /// Back to the state before the first note: nothing judged, no score, the replay from its
-    /// first press.
     pub(crate) fn rewind(&mut self) {
         for st in &mut self.state {
             *st = NoteState {
@@ -2548,8 +2210,7 @@ impl Game {
         self.start_branches();
     }
 
-    /// Replays: the map time of every note the whole replay misses, judged ahead from the
-    /// recorded presses; play is put back where it was.
+    /// Returns map ms of every miss in the loaded replay, preserving the current playback position.
     pub fn replay_misses(&mut self) -> Vec<f64> {
         if self.replay.is_none() {
             return Vec::new();
@@ -2566,7 +2227,7 @@ impl Game {
         misses
     }
 
-    /// Map time of the start and end of play, for a timeline.
+    /// `(start_ms, end_ms)` of the play.
     pub fn span(&self) -> (f64, f64) {
         (self.start, self.end_time)
     }
@@ -2576,7 +2237,6 @@ impl Game {
         self.first_note - self.time > 3000.0
     }
 
-    /// Skips the intro; true when it did.
     #[inline]
     pub fn skip(&mut self, audio: Option<&dyn Audio>, offset: f64) -> bool {
         let skipped = self.can_skip();
@@ -2597,7 +2257,6 @@ impl Game {
         skipped
     }
 
-    /// Map time skipping the intro jumps to (just before the first note).
     pub fn skip_target(&self) -> f64 {
         self.first_note - 2000.0
     }
@@ -2607,14 +2266,13 @@ impl Game {
         ((self.time - self.first_note) / (self.end_time - self.first_note).max(1.0)).clamp(0.0, 1.0)
     }
 
-    /// How long ago (ms) a `.tko` graph's trigger node last fired, for the editor to light it.
+    /// Ms since `.tko` trigger `id` last fired, or `None`.
     pub fn tko_fired_ago(&self, id: u32) -> Option<f64> {
         self.tko.as_ref()?.fired_ago(id, self.time)
     }
 
     pub fn expire(&mut self, t: f64) {
-        // Each note up to `t` once, then only those still in play: a long roll holds the cursor
-        // back for its whole length, and the notes under it are not looked at again every frame.
+        // Track only open notes in expire_open so a long roll holding cursor doesn't rescan under it.
         let mut open = std::mem::take(&mut self.expire_open);
         open.retain(|&i| {
             self.expire_note(i, t);
@@ -2642,13 +2300,11 @@ impl Game {
         }
     }
 
-    /// `expire` looks at every note from the cursor again (notes came back into play).
     pub(crate) fn rescan_expiry(&mut self) {
         self.expire_scan = self.cursor;
         self.expire_open.clear();
     }
 
-    /// Note `i` has nothing more to happen at `t`: the cursor passes it, `expire` lets it be.
     fn expired(&self, i: usize, t: f64) -> bool {
         let (n, st) = (&self.map.notes[i], &self.state[i]);
         match n.kind {
@@ -2661,10 +2317,8 @@ impl Game {
         }
     }
 
-    /// What `t` does to note `i` (at or before it): a miss, a roll or swell over.
     fn expire_note(&mut self, i: usize, t: f64) {
         let n = &self.map.notes[i];
-        // A tower takes it for us: a GREAT, on time.
         if self.tower_takes(i) {
             let at = n.time;
             self.apply(i, Judge::Great, at, None);
@@ -2672,13 +2326,11 @@ impl Game {
         }
         let st = &mut self.state[i];
         match n.kind {
-            // An ADLib or a bomb let by is no miss: it's just gone.
             Kind::Don | Kind::Kat if n.extra() => {
                 if t - n.time > self.windows.ok {
                     st.finished = true;
                 }
             }
-            // One before a NaN slider is never judged, not even a miss (owner, 2026-10-28).
             Kind::Don | Kind::Kat => {
                 if st.judged.is_none() && !n.unhittable && t - n.time > self.windows.ok {
                     self.apply(i, Judge::Miss, t, None);
@@ -2694,12 +2346,10 @@ impl Game {
                     st.finished = true;
                     let (fuse, end) = (n.special == Special::Fuse && !n.unhittable, n.end_time);
                     if fuse {
-                        // A fuse balloon not popped blows up.
                         st.judged = Some(Judge::Miss);
                         st.judged_at = end;
                         self.explode(end);
                     } else if self.scoring.lazer() && self.failed.is_none() {
-                        // osu!lazer: a swell not cleared drains HP.
                         if self.mods.has(Mod::ActiveHealth) {
                             self.change_active_health(
                                 -LAZER_SWELL_MISS_HP * self.active_drain(),
@@ -2715,7 +2365,6 @@ impl Game {
     }
 
     pub(crate) fn apply(&mut self, i: usize, judge: Judge, t: f64, error: Option<f64>) {
-        // Great or Nothing: an OK is as good as a miss.
         let judge = if judge == Judge::Ok && self.mods.has(Mod::GreatOrNothing) {
             Judge::Miss
         } else {
@@ -2725,11 +2374,10 @@ impl Game {
         let st = &mut self.state[i];
         st.judged = Some(judge);
         st.judged_at = t;
-        // After failing (Sudden Death / Perfect) nothing counts any more.
         if self.failed.is_some() {
             return;
         }
-        // A note let go by counts when its last chance went, however late the frame saw it.
+        // Stamp passive misses at window close so branch evaluation stays frame-rate independent.
         let counted_at = match error {
             None if judge == Judge::Miss => t.min(self.map.notes[i].time + self.windows.ok),
             _ => t,
@@ -2803,7 +2451,6 @@ impl Game {
                         self.cracks.remove(0);
                     }
                 }
-                // Like osu!, losing a combo of 20 or more gets the combo break sound.
                 if s.combo >= 20 {
                     self.combo_break = Some(t);
                 }
@@ -2818,7 +2465,7 @@ impl Game {
         }
         s.max_combo = s.max_combo.max(s.combo);
         if let Some(e) = error.filter(|_| judge != Judge::Miss) {
-            // Stats are kept in real milliseconds, so UR and offset advice mean the same at any rate.
+            // Keep errors in real ms so UR and offset advice are rate-independent.
             s.errors.push(e / self.speed.rate_at(t));
             s.error_offsets.push(self.offset);
             self.recent_errors.push_back((e, t, judge));
@@ -2827,7 +2474,6 @@ impl Game {
             }
         }
         self.last_judge = Some((judge, t));
-        // Tell a .tko graph what happened; it only ever draws from it.
         if let Some(r) = self.tko.as_mut() {
             use crate::tko::runtime::Verdict;
             r.event(
@@ -2874,14 +2520,13 @@ impl Game {
         std::mem::swap(&mut self.recent_errors, &mut previous.recent_errors);
     }
 
-    /// Handles a drum key (0 = left rim, 1 = left centre, 2 = right centre, 3 = right rim).
+    /// Handles drum key press (`0` = LK, `1` = LD, `2` = RD, `3` = RK) at `at`.
     pub fn press(&mut self, key: usize, at: Instant, audio: Option<&dyn Audio>, offset: f64) {
         let t = self.input_time(at, offset);
         self.offset = offset;
         self.press_time(key, t, audio);
     }
 
-    /// A drum key let go (keys as `press`). Only kept for the replay: nothing is judged on it.
     pub fn release(&mut self, key: usize, at: Instant, offset: f64) {
         if self.paused.is_some() || self.failed.is_some() || self.replay.is_some() {
             return;
@@ -2892,13 +2537,11 @@ impl Game {
         }
     }
 
-    /// A live press at map time `t`.
     pub(crate) fn press_time(&mut self, key: usize, t: f64, audio: Option<&dyn Audio>) {
         if self.failed.is_some() {
             return;
         }
-        // Alternate: the same hand twice in a row doesn't count (after a 2 s pause either may
-        // start). Drumrolls and swells take either hand, as fast as you like.
+        // Alternate disallows same-hand consecutive hits within 2 s except during rolls/swells.
         let alternate = self.mods.has(Mod::Alternate);
         let left = key < 2;
         let free_run = alternate
@@ -2920,8 +2563,7 @@ impl Game {
         if alternate {
             let hit = self.stats.great + self.stats.ok > hits;
             let finisher = hit && matches!(sfx, Sound::BigDon | Sound::BigKat);
-            // A finisher counts as two notes, so either hand may hit next; after a drumroll or
-            // a swell, either hand may until one hits a note.
+            // Finishers, rolls, and swells reset Alternate's hand lock until the next note hit.
             self.last_hand = if free_run || finisher || (self.last_hand.is_none() && !hit) {
                 None
             } else {
@@ -2930,7 +2572,7 @@ impl Game {
         }
     }
 
-    /// A press judged at map time `t` (live, or from a replay); the sound it makes.
+    /// Judges a press at map ms `t` and returns its sound.
     pub fn press_at(&mut self, key: usize, t: f64, audio: Option<&dyn Audio>) -> Sound {
         let kat = if self.mods.has(Mod::Relax) {
             self.relax_colour(t, key == 0 || key == 3)
@@ -2950,13 +2592,11 @@ impl Game {
         sfx
     }
 
-    /// Judges with the hit windows `rule` makes (a replay's own, see `Replay::window_rule`).
     pub fn set_window_rule(&mut self, rule: WindowRule) {
         self.windows = Windows::for_map(&self.map.meta, self.mods, self.od_override, rule);
     }
 
-    /// Replays without audio: jumps to map time `t` (forwards only), judging the recorded presses
-    /// on the way, e.g. to render a replay frame by frame.
+    /// Advances replay simulation silently to map ms `t` (forward only).
     pub fn set_time(&mut self, t: f64) {
         self.time = t;
         self.raw_time = self.speed.track(t) + self.offset;
@@ -2970,8 +2610,7 @@ impl Game {
         self.play_scares(None);
     }
 
-    /// Autoplay without audio: jumps to map time `t` (forwards only), autoplaying every object up
-    /// to `t` silently.
+    /// Advances autoplay simulation silently to map ms `t` (forward only).
     pub fn set_time_autoplay(&mut self, t: f64) {
         self.time = t;
         self.raw_time = self.speed.track(t) + self.offset;
@@ -3052,13 +2691,11 @@ impl Game {
         }
     }
 
-    /// The last moment anything happens in the map (map ms).
+    /// Map ms of the last note end.
     pub fn end_time(&self) -> f64 {
         self.end_time
     }
 
-    /// Replays: the recorded presses up to now, before anything expires, so each is judged
-    /// exactly as it was.
     pub(crate) fn feed_replay(&mut self, audio: Option<&dyn Audio>) {
         let Some((inputs, mut next)) = self.replay.take() else {
             return;
@@ -3073,8 +2710,6 @@ impl Game {
         self.replay = Some((inputs, next));
     }
 
-    /// Relax: the colour a press counts as, whatever key it was: the big note's second hit, the
-    /// other colour in a swell, else the next note's.
     pub(crate) fn relax_colour(&mut self, t: f64, pressed: bool) -> bool {
         self.expire(t);
         if let Some(s) = self
@@ -3101,12 +2736,12 @@ impl Game {
         let normal = if kat { Sound::Kat } else { Sound::Don };
         let big = if kat { Sound::BigKat } else { Sound::BigDon };
         self.expire(t);
-        // Branch points before the press are passed first, live or played back at any pace.
+        // Evaluate branch points before judging so live and replay paths match.
         self.pick_branches(t);
 
         if let Some(s) = &self.strong {
             let other_hand = (s.key < 2) != (key < 2);
-            // A Kadon's second hit is the other colour, either hand.
+            // Kadon requires the opposite color on either hand rather than same color on opposite hand.
             let second = if self.map.notes[s.note].special == Special::Kadon {
                 s.kat != kat
             } else {
@@ -3122,9 +2757,7 @@ impl Game {
             }
         }
 
-        // An active swell (the earliest, one at a time) takes every hit alternated centre/rim and
-        // swallows the rest, except one that hits a note under it: that one goes on to the note,
-        // and counts for the swell too if it swaps colour (owner, 2026-10-28).
+        // Active swells consume alternating hits unless an overlapping note takes the hit (counting for both).
         if let Some(i) = self.find_active(t, Kind::Swell) {
             let to_note = self.note_under_swell(t, Some(kat)).is_some();
             let required = self.map.notes[i].required_hits;
@@ -3150,7 +2783,6 @@ impl Game {
             }
         }
 
-        // An ADLib or a bomb nearer the press than the next note takes it, either colour.
         if let Some(e) = self.extra_near(t) {
             let at = self.map.notes[e].time;
             let nearer = self
@@ -3210,13 +2842,12 @@ impl Game {
                 self.add_score(points);
                 self.add_bonus(bonus);
             }
-            // A branch condition counts every hit, as the arcade does, not just the ticks.
+            // Branch roll conditions count every hit, not just ticks.
             self.count_for_branches(t, i, None);
         }
         normal
     }
 
-    /// Great, OK or Miss for a press `err` ms off its note, whatever the colour.
     pub(crate) fn timing(&self, err: f64) -> Judge {
         if err.abs() <= self.windows.great {
             Judge::Great
@@ -3227,19 +2858,7 @@ impl Game {
         }
     }
 
-    /// The mash penalty, made so one slip in a stream costs one note: the note this press is
-    /// judged on and how, or None when it leaves the notes alone. `i` is the next note.
-    ///
-    /// - A press that hits `i` (its colour, inside the OK window) counts for it.
-    /// - A press that would hit the note after it instead, and is nearer that one, means `i`
-    ///   was skipped: `i` misses and the press counts for the later note.
-    /// - Else a press nearer a note already judged is an extra hit on that one: ignored, once
-    ///   between two notes (a slip). Mashing presses more than that, and the rest count.
-    /// - Else it was aimed at `i`: the wrong colour inside the OK window, or the right colour
-    ///   too early, misses it. A wrong colour further off is a stray and is ignored.
-    ///
-    /// osu! gives every press to the next note, so after one extra or skipped hit every press
-    /// after it is a note off, and alternating colours turn the rest of a stream into misses.
+    // Assign presses to the nearest note so one slip in a stream costs at most one note.
     pub(crate) fn judge_nearest(&mut self, i: usize, kat: bool, t: f64) -> Option<(usize, Judge)> {
         let notes = &self.map.notes;
         let colour = |k: usize| notes[k].takes(kat);
@@ -3267,7 +2886,6 @@ impl Game {
         aimed.then_some((i, Judge::Miss))
     }
 
-    /// The ADLib or bomb nearest `t` still there to hit, within the OK window of it.
     pub(crate) fn extra_near(&self, t: f64) -> Option<usize> {
         let ok = self.windows.ok;
         let mut best: Option<usize> = None;
@@ -3290,7 +2908,6 @@ impl Game {
         best
     }
 
-    /// A press at `t` on ADLib or bomb `i`: an ADLib's bonus, or a bomb going off.
     pub(crate) fn hit_extra(&mut self, i: usize, t: f64) {
         let bomb = self.map.notes[i].special == Special::Bomb;
         let st = &mut self.state[i];
@@ -3309,9 +2926,6 @@ impl Game {
         }
     }
 
-    /// A bomb going off at `t` (hit, or a fuse balloon not popped): the combo breaks, with its
-    /// sound whatever its length, and HP drains as for a miss. Accuracy is untouched: a bomb is
-    /// no note to hit.
     pub(crate) fn explode(&mut self, t: f64) {
         if self.failed.is_some() {
             return;
@@ -3329,7 +2943,6 @@ impl Game {
         }
     }
 
-    /// The first unjudged don/kat after note `i` whose miss window has opened.
     pub(crate) fn next_unjudged(&self, i: usize, t: f64) -> Option<usize> {
         for k in i + 1..self.map.notes.len() {
             let n = &self.map.notes[k];
@@ -3343,7 +2956,6 @@ impl Game {
         None
     }
 
-    /// The last judged don/kat before note `i`, if it was recent enough to matter.
     pub(crate) fn prev_judged(&self, i: usize, t: f64) -> Option<usize> {
         for k in (0..i).rev() {
             let n = &self.map.notes[k];
@@ -3357,15 +2969,13 @@ impl Game {
         None
     }
 
-    /// First unjudged don/kat whose miss window has opened.
     pub(crate) fn next_hittable(&self, t: f64) -> Option<usize> {
         for i in self.cursor..self.map.notes.len() {
             let n = &self.map.notes[i];
             if n.time - t > self.windows.miss {
                 return None;
             }
-            // An unhittable note (before a NaN slider) lets presses through and is never judged;
-            // ADLibs and bombs are `extra_near`'s.
+            // Unhittable notes pass through; extra notes (ADLib/bomb) are handled by extra_near.
             if n.judged() && self.state[i].judged.is_none() {
                 return Some(i);
             }
@@ -3373,8 +2983,6 @@ impl Game {
         None
     }
 
-    /// The next note, if a press at `t` (of colour `kat`, or either) would hit it: what a swell
-    /// over it lets through.
     pub(crate) fn note_under_swell(&self, t: f64, kat: Option<bool>) -> Option<usize> {
         self.next_hittable(t).filter(|&i| {
             let n = &self.map.notes[i];
@@ -3401,10 +3009,6 @@ impl Game {
         None
     }
 
-    /// Crumble: note `i` hit at `t` knocks a piece out of the lane. The slower its rhythm and the
-    /// higher the combo, the bigger the piece, the further out and the longer it stays; it goes
-    /// where it overlaps the pieces still out the least. A miss knocks nothing out: the combo is
-    /// gone, and the pieces still out snap back (`crumbs_at`).
     pub(crate) fn crumble(&mut self, i: usize, judge: Judge, t: f64) {
         if judge == Judge::Miss {
             return;
@@ -3416,7 +3020,6 @@ impl Game {
         if self.crumbs.len() >= 24 {
             self.crumbs.remove(0);
         }
-        // Lengths as parts of a typical lane, to compare with where the others start.
         let len = 20.0 + 110.0 * size;
         let part = len / 900.0;
         let (lo, hi) = CRUMBLE_SPAN;
@@ -3446,9 +3049,6 @@ impl Game {
         });
     }
 
-    /// Crumble's knocked-out pieces at map time `t` on a lane `len` long, like `cracks_at`'s:
-    /// each snaps out and holds, then settles back over the rest of its life, or all at once
-    /// when a miss breaks the combo.
     pub(crate) fn crumbs_at(
         &self,
         t: f64,
@@ -3469,8 +3069,7 @@ impl Game {
             })
     }
 
-    /// Cracked's knocked-out pieces at map time `t` on a lane `len` long: (start, length,
-    /// sideways shift, seam opacity), each fading back as the next 50 notes are hit.
+    /// Returns `(start_px, len_px, shift_px, seam_alpha)` for active Cracked and Crumble segments.
     #[inline]
     pub fn cracks_at(&self, t: f64, len: f32) -> Vec<(f32, f32, f32, f32)> {
         let hit = self.stats.great + self.stats.ok;

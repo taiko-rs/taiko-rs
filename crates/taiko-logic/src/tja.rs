@@ -1,17 +1,3 @@
-//! `.tja` charts: Taiko Jiro's text format, as TJAPlayer3 and OpenTaiko read it.
-//!
-//! A file holds one song and a chart per course (Easy, Normal, Hard, Oni, Edit). Each course is
-//! read straight into a `Beatmap` (no `.osu` text in between), timed the way OpenTaiko's default
-//! mode times it: every division of a bar lasts `4 beats × MEASURE / divisions` at the BPM it
-//! starts at, added up in `f64` with nothing rounded, so hundreds of `#BPMCHANGE`s don't drift.
-//! Commands take effect where they stand in the bar.
-//!
-//! A branching chart has every branch's notes, each tagged with its branch (`crate::branch`).
-//!
-//! How notes are drawn moving beyond their own velocity (`#BMSCROLL` / `#HBSCROLL`, `#SUDDEN`,
-//! a negative `#SCROLL`) goes in the map's gimmick (`Gimmick::motion` and its shared scroll),
-//! never in its board chart: it changes how a chart looks, not how it plays or scores.
-
 use std::collections::{BTreeMap, HashSet};
 
 use crate::beatmap::{Barline, Beatmap, ControlPoint, Kind, Meta, Note, Special};
@@ -22,30 +8,24 @@ use crate::tko::track::{Ease, Key, Track};
 mod board;
 pub use board::{BoardChart, MAX_ITEMS};
 
-/// The osu! slider multiplier a TJA chart scrolls like: one beat at `#SCROLL 1` covers the
-/// distance an osu! taiko map with SliderMultiplier 1.4 covers.
+/// osu! SliderMultiplier equivalent matched by `#SCROLL 1`.
 pub const SLIDER_MULTIPLIER: f64 = 1.4;
-/// osu!'s `LEGACY_TAIKO_VELOCITY_MULTIPLIER`, as `beatmap` applies it.
 const TAIKO_VELOCITY_MULTIPLIER: f64 = 1.4;
-/// Pops a balloon needs when the chart's `BALLOON:` list runs out.
+/// Fallback pop count when `BALLOON:` runs out of entries.
 pub const DEFAULT_BALLOON_HITS: u32 = 5;
-/// The slowest scroll a note gets: `#SCROLL 0` (notes standing still) would never arrive.
 const MIN_SCROLL: f64 = 0.01;
 
-/// A chart's difficulty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CourseKind {
-    // The values go into `BoardChart::hash` and over the wire: never renumber them.
+    // Discriminants are persisted in BoardChart::hash and wire payloads; never renumber.
     Easy = 0,
     Normal = 1,
     Hard = 2,
     Oni = 3,
-    /// Ura Oni.
     Edit = 4,
 }
 
 impl CourseKind {
-    /// `COURSE:` as written: the name (any case) or its number 0-4.
     pub fn parse(value: &str) -> Option<CourseKind> {
         Some(match value.trim().to_ascii_lowercase().as_str() {
             "easy" | "0" => CourseKind::Easy,
@@ -67,7 +47,6 @@ impl CourseKind {
         }
     }
 
-    /// One word for it, what `parse` reads back: in a path (`song.tja#oni`).
     pub fn slug(self) -> &'static str {
         match self {
             CourseKind::Easy => "easy",
@@ -78,8 +57,6 @@ impl CourseKind {
         }
     }
 
-    /// Judged with the arcade's narrow windows (Hard and up) rather than the wide ones (Easy,
-    /// Normal).
     pub fn narrow_windows(self) -> bool {
         matches!(self, CourseKind::Hard | CourseKind::Oni | CourseKind::Edit)
     }
@@ -89,50 +66,40 @@ impl CourseKind {
     }
 }
 
-/// A `.tja` file read.
 #[derive(Clone, Debug)]
 pub struct Song {
     pub title: String,
-    /// `SUBTITLE:` without its `--`/`++` display prefix: usually the artist or the source.
+    /// `SUBTITLE:` stripped of any `--`/`++` display prefix.
     pub subtitle: String,
-    /// The audio file, relative to the chart.
+    /// Audio file path relative to the chart.
     pub wave: String,
-    /// The pictures it names (`BGIMAGE`, `PREIMAGE`), relative to the chart.
+    /// Image paths (`BGIMAGE`, `PREIMAGE`) relative to the chart.
     pub images: Vec<String>,
     pub genre: String,
     pub maker: String,
-    /// One chart per course found, easiest first.
+    /// Parsed courses ordered easiest to hardest.
     pub courses: Vec<Course>,
-    /// What was skipped or guessed, once each.
+    /// Deduplicated parse warnings.
     pub warnings: Vec<String>,
 }
 
-/// One course's chart.
 #[derive(Clone, Debug)]
 pub struct Course {
     pub kind: CourseKind,
-    /// `LEVEL:`, the stars the chart shows.
+    /// `LEVEL:` star rating.
     pub level: u32,
     pub map: Beatmap,
-    /// Identifies the chart however the file was written (`BoardChart::hash`).
     pub hash: ChartHash,
-    /// What it uses that this game doesn't support yet, most used first, listed with the
-    /// chart's details. A file's slips (a missing `#END` or comma) aren't in it: OpenTaiko
-    /// reads past them alike.
+    /// Unsupported commands and symbols sorted by descending count.
     pub unsupported: Vec<Unsupported>,
 }
 
-/// Something a course uses that this game leaves out (a command, a note symbol) or plays as
-/// something else (a `COURSE:` it doesn't know), and how many times.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unsupported {
-    /// As the chart writes it: `#BGAON`, `note H`, `COURSE:Dan`.
     pub what: String,
     pub times: usize,
 }
 
-/// SHA-256 of a normalized chart: the same for the same notes whatever the file's encoding,
-/// comments, spacing or header order, and different as soon as a note moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ChartHash(pub [u8; 32]);
 
@@ -141,14 +108,13 @@ impl ChartHash {
         self.0.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// The first 8 bytes, for what keys maps by a `u64`.
+    /// Big-endian first 8 bytes of the SHA-256 digest.
     pub fn short(&self) -> u64 {
         u64::from_be_bytes(self.0[..8].try_into().expect("8 bytes"))
     }
 }
 
-/// A chart file's text: UTF-8 (with or without a BOM), UTF-16 with a BOM, else Shift-JIS, which
-/// most Japanese charts are in.
+/// Decodes UTF-8/UTF-16 via BOM, falling back to Shift-JIS.
 pub fn decode(bytes: &[u8]) -> String {
     if let Some((encoding, bom)) = encoding_rs::Encoding::for_bom(bytes) {
         return encoding
@@ -165,12 +131,10 @@ pub fn decode(bytes: &[u8]) -> String {
     }
 }
 
-/// A chart file's bytes, read.
 pub fn parse_bytes(bytes: &[u8]) -> Result<Song, String> {
     parse(&decode(bytes))
 }
 
-/// Header fields as they stand when a chart starts.
 #[derive(Clone, Debug)]
 struct Header {
     title: String,
@@ -178,35 +142,20 @@ struct Header {
     wave: String,
     genre: String,
     maker: String,
-    /// `NOTESDESIGNERn`: who charted each course (by `CourseKind`'s number), from the
-    /// header before the courses.
     designers: [String; 5],
-    /// Who charted this course: its own `NOTESDESIGNER`, else the one named before it.
     designer: String,
-    /// Whether a `COURSE:` has been read: `NOTESDESIGNER` after one is that course's.
     in_course: bool,
     bpm: Option<f64>,
     offset: f64,
     demo_start: f64,
     course: CourseKind,
-    /// `LEVEL:`; 0 when it has none. OpenTaiko writes some with a fraction (`9.5`).
     level: f32,
-    /// `COMPAT:` TaikoJiro's or TaikoManyGimmicks': a complex `#SCROLL`'s imaginary part points
-    /// up, and `#DIRECTION` sets the way whole. OpenTaiko's own (and TJAPlayer3's), the default:
-    /// it points down, and a `#DIRECTION` leaves a complex `#SCROLL`'s vertical part be.
     jiro_axes: bool,
-    /// `COMPAT:tjap3`: rolls and balloons stay on the lane whatever way the notes come, as
-    /// TJAPlayer3 drew them. Elsewhere (OpenTaiko's own, the default) they come that way too.
     lane_rolls: bool,
     balloon: Vec<u32>,
-    /// `BALLOONNOR` / `BALLOONEXP` / `BALLOONMAS`: per-branch lists that win over `BALLOON`.
     branch_balloon: [Option<Vec<u32>>; 3],
-    /// `BGIMAGE:`, the picture behind the play, relative to the chart (`image_path`).
     bg_image: String,
-    /// `PREIMAGE:`, the song's picture in the song list (often its cover).
     pre_image: String,
-    /// The last `COURSE:` read when it named none this game plays (`Dan`, `Tower`): the
-    /// chart is read as the course before it.
     unknown_course: Option<String>,
 }
 
@@ -224,7 +173,7 @@ impl Default for Header {
             bpm: None,
             offset: 0.0,
             demo_start: 0.0,
-            // TJAPlayer3 reads a chart with no COURSE as Oni.
+            // TJAPlayer3 treats charts without COURSE: as Oni.
             course: CourseKind::Oni,
             level: 0.0,
             jiro_axes: false,
@@ -239,7 +188,6 @@ impl Default for Header {
 }
 
 impl Header {
-    /// The pictures the chart names, the one for behind the play first.
     fn images(&self) -> Vec<String> {
         let mut images = Vec::new();
         for image in [&self.bg_image, &self.pre_image] {
@@ -251,18 +199,14 @@ impl Header {
     }
 }
 
-/// A file a chart names, relative to it: Windows' `\` read as `/`, which every system takes.
 fn image_path(value: &str) -> String {
     value.trim().replace('\\', "/")
 }
 
-/// Warnings, each said once.
 #[derive(Default)]
 struct Warnings {
     seen: HashSet<String>,
     list: Vec<String>,
-    /// What the chart being built uses that's left out (`Course::unsupported`), counted every
-    /// time it's met.
     uses: BTreeMap<String, usize>,
 }
 
@@ -274,22 +218,18 @@ impl Warnings {
         }
     }
 
-    /// `what` met in the chart being built and left out: `text` said once, `what` counted.
     fn left_out(&mut self, what: String, text: String) {
         *self.uses.entry(what).or_default() += 1;
         self.add(text);
     }
 }
 
-/// A chart between `#START` and `#END`.
 struct RawChart<'a> {
     header: Header,
-    /// 0: single player, 1: P1, 2: P2 (`STYLE: Double`).
     player: u8,
     body: Vec<&'a str>,
 }
 
-/// A `.tja` file's text, read.
 pub fn parse(text: &str) -> Result<Song, String> {
     let mut warnings = Warnings::default();
     let mut header = Header::default();
@@ -326,8 +266,6 @@ pub fn parse(text: &str) -> Result<Song, String> {
                     body: Vec::new(),
                 });
             }
-            // Anything else outside a chart (#BMSCROLL and the like) is a mode this reader
-            // doesn't have: noted where the chart reads its commands.
             continue;
         }
         if let Some((key, value)) = header_line(line) {
@@ -348,7 +286,7 @@ pub fn parse(text: &str) -> Result<Song, String> {
             .iter_mut()
             .find(|c| c.header.course == chart.header.course)
         {
-            // A single-player chart wins over P1 of a STYLE: Double one.
+            // Single-player chart takes precedence over STYLE: Double P1.
             Some(c) if c.player == 1 && chart.player == 0 => *c = chart,
             Some(_) => warnings.add(format!(
                 "more than one {} chart: the first one is played",
@@ -369,8 +307,7 @@ pub fn parse(text: &str) -> Result<Song, String> {
             ));
             continue;
         }
-        // Played as its board chart reads back, so a server playing a replay on the chart
-        // it was sent plays the very chart this game did.
+        // Round-trip through BoardChart so local play matches server replay verification.
         let board = BoardChart::of(chart.header.course, &map);
         let hash = board.hash();
         let map = match board.beatmap() {
@@ -397,7 +334,6 @@ pub fn parse(text: &str) -> Result<Song, String> {
                 times: 1,
             });
         }
-        // Most used first; the map keeps them by name otherwise.
         unsupported.sort_by_key(|u| std::cmp::Reverse(u.times));
         courses.push(Course {
             kind: chart.header.course,
@@ -423,8 +359,6 @@ pub fn parse(text: &str) -> Result<Song, String> {
     })
 }
 
-/// A `KEY:value` line rather than notes, told apart as OpenTaiko does: notes start with a digit
-/// or have no colon.
 fn is_header_like(line: &str) -> bool {
     !line.starts_with(|c: char| c.is_ascii_digit()) && line.contains(':')
 }
@@ -433,7 +367,6 @@ fn strip_comment(line: &str) -> &str {
     line.find("//").map_or(line, |i| &line[..i])
 }
 
-/// `#NAME arg`: the name in capitals (letters only, so `#BPMCHANGE180` reads too) and the rest.
 fn command(line: &str) -> Option<(String, &str)> {
     let rest = line.strip_prefix('#')?;
     let end = rest
@@ -442,7 +375,6 @@ fn command(line: &str) -> Option<(String, &str)> {
     (end > 0).then(|| (rest[..end].to_ascii_uppercase(), rest[end..].trim()))
 }
 
-/// `KEY:value`, the key in capitals.
 fn header_line(line: &str) -> Option<(String, &str)> {
     let (key, value) = line.split_once(':')?;
     let key = key.trim();
@@ -514,8 +446,7 @@ fn read_header(h: &mut Header, key: &str, value: &str, warnings: &mut Warnings) 
         "BALLOONNOR" => h.branch_balloon[0] = Some(balloon_list(value)),
         "BALLOONEXP" => h.branch_balloon[1] = Some(balloon_list(value)),
         "BALLOONMAS" => h.branch_balloon[2] = Some(balloon_list(value)),
-        // As OpenTaiko reads it: before the courses, with a number, the charter of that course;
-        // without one, of every course; within a course, of that one, whatever number it has.
+        // OpenTaiko rules: numbered before courses sets that course, unnumbered sets all, inside a course overrides it.
         key if key.starts_with("NOTESDESIGNER") => {
             let which = key["NOTESDESIGNER".len()..].parse::<usize>().ok();
             match which {
@@ -544,41 +475,28 @@ fn balloon_list(value: &str) -> Vec<u32> {
         .collect()
 }
 
-/// Where a line of a chart is in its branches: None for one every branch shares, else the
-/// branch point (by number) it comes after and its branch.
 type Tag = Option<(u16, u8)>;
 
-/// A line of a chart once the branch to play is chosen.
 #[derive(Debug)]
 enum Item<'a> {
     Command(String, &'a str, Tag),
-    /// Note data, with the pops of each balloon head on it in order (None for a head that
-    /// starts nothing).
     Data(&'a str, Vec<Option<u32>>, Tag),
 }
 
-/// Branch letters: Normal, Expert, Master.
 const BRANCHES: [&str; 3] = ["N", "E", "M"];
 
-/// Whether a symbol is a balloon head (and, when it starts one, takes the next `BALLOON:`
-/// value). D, OpenTaiko's fuse roll, is a balloon there and takes one too.
 fn is_balloon(c: char) -> bool {
     matches!(c, '7' | '9' | 'D')
 }
 
-/// Whether a symbol starts a roll or balloon.
 fn is_roll_head(c: char) -> bool {
     matches!(c, '5' | '6' | '7' | '9' | 'D' | 'H' | 'I')
 }
 
-/// Whether a roll or balloon is open in each branch, to tell which balloon heads start a
-/// balloon: a head while one is open is a blank (a kusudama written `9009` is one), as in
-/// OpenTaiko, and takes no `BALLOON:` value.
 #[derive(Default)]
 struct Rolls([bool; 3]);
 
 impl Rolls {
-    /// For each balloon head on `line` in `branches`, the branches it starts a balloon in.
     fn balloons(&mut self, line: &str, branches: &[usize]) -> Vec<Vec<usize>> {
         let mut out = Vec::new();
         for c in line.chars() {
@@ -601,12 +519,10 @@ impl Rolls {
     }
 }
 
-/// The branches lines in `branch` play in: None is a line they all share.
 fn affected(branch: Option<usize>) -> Vec<usize> {
     branch.map_or_else(|| vec![0, 1, 2], |b| vec![b])
 }
 
-/// Whether the chart branches.
 fn branches(chart: &RawChart) -> bool {
     chart
         .body
@@ -614,12 +530,7 @@ fn branches(chart: &RawChart) -> bool {
         .any(|line| command(line).is_some_and(|(name, _)| name == "BRANCHSTART"))
 }
 
-/// The chart's lines as branch `pass` plays them (a branch section without it plays the nearest
-/// one it has, the lower first), each balloon given its pops and each line its `Tag`.
-/// `#BRANCHSTART`s stay in, for `build` to time the branch points.
 fn pick_branch<'a>(chart: &RawChart<'a>, pass: usize, warnings: &mut Warnings) -> Vec<Item<'a>> {
-    // The branches each #BRANCHSTART section has, and the balloons each branch plays (shared
-    // lines count in all three).
     let mut sections: Vec<[bool; 3]> = Vec::new();
     let mut per_branch = [0usize; 3];
     let mut branch: Option<usize> = None;
@@ -646,9 +557,7 @@ fn pick_branch<'a>(chart: &RawChart<'a>, pass: usize, warnings: &mut Warnings) -
             }
         }
     }
-    // A BALLOON: list as long as each branch's balloons is one list every branch reads from
-    // its start (charters often write it so); otherwise it runs through the file once, shared
-    // lines once and each branch's own in turn (tja2fumen reads both ways the same).
+    // A BALLOON: list matching each branch's count restarts per branch; otherwise it advances linearly in file order.
     let shared_list =
         !sections.is_empty() && per_branch.iter().all(|&n| n == chart.header.balloon.len());
     let chosen_in = |s: &[bool; 3]| {
@@ -661,17 +570,13 @@ fn pick_branch<'a>(chart: &RawChart<'a>, pass: usize, warnings: &mut Warnings) -
     let h = &chart.header;
     let mut out = Vec::new();
     let mut section: Option<usize> = None;
-    // A line in a branch is the pass's, whichever branch's lines stood in for it.
     let tag = |branch: Option<usize>, section: Option<usize>| match (branch, section) {
         (Some(_), Some(s)) => Some((s.min(u16::MAX as usize) as u16, pass as u8)),
         _ => None,
     };
-    // Which branch the current lines belong to: None for lines every branch shares.
     branch = None;
     let mut chosen: Option<usize> = None;
-    // The branch played: the one chosen in the last section (the pass's own before any).
     let mut played = pass;
-    // Balloons seen so far: in the whole chart (for BALLOON:) and per branch (BALLOONxxx:).
     let mut seen_all = 0usize;
     let mut seen_branch = [0usize; 3];
     let mut rolls = Rolls::default();
@@ -717,7 +622,6 @@ fn pick_branch<'a>(chart: &RawChart<'a>, pass: usize, warnings: &mut Warnings) -
                 pops.push(None);
                 continue;
             }
-            // The list of the branch played when it has one, else the common BALLOON: list.
             let hits = match (&h.branch_balloon[played], sections.is_empty()) {
                 (Some(list), false) => list.get(seen_branch[played] - 1).copied(),
                 _ if shared_list => h.balloon.get(seen_branch[played] - 1).copied(),
@@ -737,15 +641,13 @@ fn pick_branch<'a>(chart: &RawChart<'a>, pass: usize, warnings: &mut Warnings) -
     out
 }
 
-/// Scroll velocity (osu!px per ms) at `bpm` and `#SCROLL scroll`: TJA notes move with both.
+/// Scroll velocity in osu!px/ms for `bpm` and `#SCROLL`.
 pub fn velocity(bpm: f64, scroll: f64) -> f64 {
-    // A negative BPM's notes are as fast as a positive one's (they only come the other way).
+    // Negative BPM reverses direction only; speed uses magnitude.
     SLIDER_MULTIPLIER * TAIKO_VELOCITY_MULTIPLIER * 100.0 * scroll.abs().max(MIN_SCROLL) * bpm.abs()
         / 60_000.0
 }
 
-/// Roll tick spacing at `bpm`: 1/4 beat, twice as dense at 125 BPM or slower and half above 250,
-/// as osu! taiko rolls (`beatmap::convert`).
 fn tick_spacing(bpm: f64) -> f64 {
     let rate = if bpm <= 125.0 {
         8.0
@@ -757,8 +659,6 @@ fn tick_spacing(bpm: f64) -> f64 {
     60_000.0 / bpm / rate
 }
 
-/// `#SCROLL` as written: a real number, or OpenTaiko's complex `a+bi`, whose real part is the
-/// horizontal speed.
 fn scroll_value(arg: &str) -> Option<f64> {
     let arg = arg.trim();
     if !arg.contains('i') {
@@ -767,13 +667,10 @@ fn scroll_value(arg: &str) -> Option<f64> {
     let body = arg.trim_end_matches('i');
     match body.rfind(['+', '-']).filter(|&i| i > 0) {
         Some(i) => body[..i].trim().parse().ok(),
-        // Only an imaginary part: no horizontal speed.
         None => Some(0.0),
     }
 }
 
-/// A number as OpenTaiko writes positions: real (`5`), imaginary (`3i`, `-i`) or both
-/// (`5-3i`), as (real, imaginary).
 fn complex_value(arg: &str) -> Option<(f64, f64)> {
     let arg = arg.trim();
     let Some(body) = arg.strip_suffix(['i', 'I']) else {
@@ -789,7 +686,7 @@ fn complex_value(arg: &str) -> Option<(f64, f64)> {
         "-" => Some(-1.0),
         s => s.parse::<f64>().ok().and_then(finite),
     };
-    // Where the imaginary part starts: its sign, not one of an exponent.
+    // Find the +/- separating real and imaginary parts while skipping exponent signs.
     let split = body
         .char_indices()
         .rev()
@@ -805,9 +702,6 @@ fn complex_value(arg: &str) -> Option<(f64, f64)> {
     }
 }
 
-/// Where `#JPOSSCROLL`s take the hit target over the song, right and down. As OpenTaiko plays
-/// them: in time order, each from where the last left it, and one cut short by the next goes only
-/// as far as it got.
 fn judge_tracks(moves: &mut [JudgeMove]) -> (Track, Track) {
     moves.sort_by(|a, b| a.t.total_cmp(&b.t));
     let (mut tx, mut ty) = (Track::default(), Track::default());
@@ -834,7 +728,6 @@ fn judge_tracks(moves: &mut [JudgeMove]) -> (Track, Track) {
         }
         (x, y) = (to_x, to_y);
     }
-    // A way it never moves needs no track.
     let still = |t: &Track| t.keys.iter().all(|k| k.v == 0.0);
     if still(&tx) {
         tx = Track::default();
@@ -845,7 +738,6 @@ fn judge_tracks(moves: &mut [JudgeMove]) -> (Track, Track) {
     (tx, ty)
 }
 
-/// A roll or balloon whose end (`8`) is still to come.
 struct OpenRoll {
     time: f64,
     kind: Kind,
@@ -853,56 +745,35 @@ struct OpenRoll {
     velocity: f64,
     tick_spacing: f64,
     hits: u32,
-    /// How it is drawn moving: as its head says.
     motion: NoteMotion,
     tag: Tag,
-    /// A fuse balloon's `Special::Fuse`.
     special: Special,
 }
 
-/// Where the chart is while it's read.
 #[derive(Clone, Copy)]
 struct Cursor {
     time: f64,
     bpm: f64,
-    /// `#SCROLL`'s real part: the horizontal speed, what the board chart knows.
     scroll: f64,
-    /// Its imaginary part (`#SCROLL 1+2i`): drawn only.
     scroll_im: f64,
-    /// `#DIRECTION`: 0 the usual way, 1-7 the others, as OpenTaiko numbers them.
     direction: i64,
-    /// The chart's `COMPAT` (see `Header::jiro_axes`).
     jiro_axes: bool,
-    /// See `Header::lane_rolls`.
     lane_rolls: bool,
-    /// Bar length in whole notes (`#MEASURE 3/4` = 0.75).
     measure: f64,
     gogo: bool,
     barlines: bool,
     beat_origin: f64,
     mode: ScrollMode,
-    /// `#SUDDEN`: how long before its hit a note shows up and starts moving (ms; infinite: all
-    /// along).
     show: f64,
     wait: f64,
-    /// Rolls and balloons aren't drawn: TJAPlayer3 hides them when only the first `#SUDDEN`
-    /// number is set, and OpenTaiko kept that.
     hide_long: bool,
-    /// The branch the notes read now are in.
     tag: Tag,
 }
 
-/// How notes scroll, as OpenTaiko places them. Each note keeps the mode it was read in: a later
-/// `#BMSCROLL` or `#NMSCROLL` changes how the notes after it move, never the ones before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScrollMode {
-    /// By time: each note at its own BPM × `#SCROLL`, fixed (osu! SV).
     Normal,
-    /// `#BMSCROLL`: by beats, on a lane going at the BPM of the moment (a change speeds up or
-    /// slows every such note at once, and none overtakes another); `#SCROLL` is left out, and a
-    /// `#DELAY` stops the lane.
     Beats,
-    /// `#HBSCROLL`: by beats like `#BMSCROLL`, with each note's `#SCROLL` on top.
     BeatsScrolled,
 }
 
@@ -911,20 +782,16 @@ impl Cursor {
         velocity(self.bpm, self.scroll)
     }
 
-    /// The velocity a note here is drawn with (below 0 from the left), `reference` the BPM a
-    /// beat-scrolled lane goes at speed 1 at.
     fn drawn_velocity(&self, reference: f64) -> f64 {
         let side = if self.scroll < 0.0 { -1.0 } else { 1.0 };
         match self.mode {
-            // A negative BPM turns them round too, as OpenTaiko places notes at BPM × #SCROLL.
+            // Negative BPM reverses note direction alongside scroll sign.
             ScrollMode::Normal => side * self.bpm.signum() * self.velocity(),
             ScrollMode::Beats => velocity(reference, 1.0),
             ScrollMode::BeatsScrolled => side * velocity(reference, self.scroll),
         }
     }
 
-    /// How fast the lane notes scrolled by beats go on moves here: at the reference BPM, 1. The
-    /// song's beats, whatever mode is on: notes read in normal mode don't go on it.
     fn lane_speed(&self, reference: f64) -> f64 {
         (self.bpm / reference).clamp(-MAX_SPEED, MAX_SPEED)
     }
@@ -933,7 +800,6 @@ impl Cursor {
         ControlPoint {
             time: self.time,
             beat_origin: self.beat_origin,
-            // A negative BPM's beats are as long: it only turns time (and notes) round.
             beat_length: 60_000.0 / self.bpm.abs(),
             sv: self.scroll.abs().max(MIN_SCROLL),
             kiai: self.gogo,
@@ -941,14 +807,10 @@ impl Cursor {
         }
     }
 
-    /// Where a note here sits for each unit it has to go, right and down from the drum, as
-    /// OpenTaiko places it (`CTja::ApplyNoteXYDirection`): `#SCROLL` as a complex number (left
-    /// out by `#BMSCROLL`), turned by `#DIRECTION`.
     fn way(&self) -> (f64, f64) {
         let (re, im) = match self.mode {
             ScrollMode::Beats => (1.0, 0.0),
             ScrollMode::BeatsScrolled => (self.scroll, self.scroll_im),
-            // Placed at BPM × #SCROLL: a negative BPM turns the way round.
             ScrollMode::Normal => {
                 let s = self.bpm.signum();
                 (s * self.scroll, s * self.scroll_im)
@@ -965,7 +827,7 @@ impl Cursor {
             7 => (-re, re),
             _ => (re, y),
         };
-        // OpenTaiko's own charts keep a complex #SCROLL's vertical part through a #DIRECTION.
+        // OpenTaiko keeps a complex #SCROLL's vertical component even when #DIRECTION is set.
         let y = if !self.jiro_axes && y != 0.0 {
             y
         } else {
@@ -974,7 +836,6 @@ impl Cursor {
         (x, y)
     }
 
-    /// How fast a note here goes for a scroll of `k` (its size, either way).
     fn speed(&self, k: f64, reference: f64) -> f64 {
         match self.mode {
             ScrollMode::Normal => velocity(self.bpm, k),
@@ -1006,30 +867,18 @@ impl Cursor {
     }
 }
 
-/// How a chart's notes are drawn moving, gathered while it's read (see `Gimmick::motion`).
 struct Drawing {
-    /// The song's BPM: a lane scrolled by beats moves at speed 1 at it, as fast as a note at
-    /// `#SCROLL 1` does by time.
     reference: f64,
-    /// The lane's speed over the song (the shared scroll): the BPM against `reference`, 0
-    /// through a `#DELAY`. Only notes read in a beat-scrolled mode go on it.
     speed: Track,
-    /// A beat-scrolled mode was on somewhere.
     by_beats: bool,
     notes: Vec<NoteMotion>,
     barlines: Vec<(f64, f64)>,
-    /// Barlines coming in some other way than along the lane (see `Motion::barline_dirs`).
     barline_dirs: Vec<(f64, [f64; 2])>,
-    /// Barlines read in normal mode (see `Motion::timed_barlines`).
     timed_barlines: Vec<f64>,
-    /// `#JPOSSCROLL`s as written, in virtual units.
     moves: Vec<JudgeMove>,
-    /// `#LYRIC` lines.
     lyrics: Vec<(f64, String)>,
 }
 
-/// One `#JPOSSCROLL`: from time `t`, the hit target moves (`dx`, `dy`) over `dt` ms, at an
-/// even pace.
 #[derive(Clone, Copy, Debug)]
 struct JudgeMove {
     t: f64,
@@ -1038,11 +887,9 @@ struct JudgeMove {
     dy: f64,
 }
 
-/// OpenTaiko's pixels (of its 1280-wide screen) in this game's virtual units (853⅓ across).
 const JUDGE_PX: f64 = 2.0 / 3.0;
 
 impl Drawing {
-    /// The lane's speed from here on.
     fn key(&mut self, cur: &Cursor) {
         self.key_at(cur.time, cur.lane_speed(self.reference));
     }
@@ -1055,7 +902,6 @@ impl Drawing {
         });
     }
 
-    /// What the map's gimmick gets: None when every note is drawn as its board chart says.
     fn gimmick(mut self) -> Option<Gimmick> {
         let plain = |n: &NoteMotion| {
             n.velocity >= 0.0 && n.show.is_infinite() && n.wait.is_infinite() && n.dir.is_none()
@@ -1071,7 +917,7 @@ impl Drawing {
         }
         let (judge_x, judge_y) = judge_tracks(&mut self.moves);
         self.lyrics.sort_by(|a, b| a.0.total_cmp(&b.0));
-        // A negative #DELAY can set later notes before earlier ones.
+        // Negative #DELAY can place later items earlier in time.
         self.notes.sort_by(|a, b| a.t.total_cmp(&b.t));
         self.barlines.sort_by(|a, b| a.0.total_cmp(&b.0));
         self.barline_dirs.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1087,7 +933,6 @@ impl Drawing {
                 notes: self.notes,
                 barlines: self.barlines,
                 barline_dirs: self.barline_dirs,
-                // Without a shared scroll every barline goes by its own time anyway.
                 timed_barlines: if self.by_beats {
                     self.timed_barlines
                 } else {
@@ -1102,37 +947,25 @@ impl Drawing {
     }
 }
 
-/// A `#BRANCHSTART` as one pass met it.
 struct RawPoint {
-    /// Where it is (map ms).
     start: f64,
-    /// The bar line before it (OpenTaiko picks the branch there, a bar ahead).
     bar: f64,
-    /// The end of the last roll after that bar line, if any: roll conditions wait for it.
     roll_end: Option<f64>,
-    /// A roll was still going at it: roll conditions are judged right at it.
     roll_open: bool,
     arg: String,
 }
 
-/// A chart read as one branch plays it (`build`).
 struct Built {
-    /// No gimmick yet: `drawing` makes it, once every pass's notes are in.
     map: Beatmap,
-    /// Each note's `Tag`.
     tags: Vec<Tag>,
-    /// Its notes' motions in the same order as the notes.
     drawing: Drawing,
     points: Vec<RawPoint>,
-    /// `#SECTION`s and `#LEVELHOLD`s outside the branches (map ms).
     resets: Vec<f64>,
     holds: Vec<f64>,
-    /// The branch points whose branch (this pass's) has a `#LEVELHOLD`.
     level_holds: Vec<usize>,
 }
 
 impl Built {
-    /// The map, its gimmick made.
     fn finish(self) -> Beatmap {
         Beatmap {
             gimmick: self.drawing.gimmick().map(std::sync::Arc::new),
@@ -1141,8 +974,6 @@ impl Built {
     }
 }
 
-/// A course's chart: read once, or once per branch and merged when it branches. With what it
-/// uses that's left out (`Warnings::left_out`), as often as the branch using it most has it.
 fn read_course(chart: &RawChart, warnings: &mut Warnings) -> (Beatmap, BTreeMap<String, usize>) {
     warnings.uses.clear();
     if !branches(chart) {
@@ -1161,8 +992,6 @@ fn read_course(chart: &RawChart, warnings: &mut Warnings) -> (Beatmap, BTreeMap<
     (merge(passes, warnings), most)
 }
 
-/// One map from the three passes of a branching chart: Master's (its shared notes, timing and
-/// bar lines) and the other two's own notes, each tagged, with the branch points.
 fn merge(mut passes: Vec<Built>, warnings: &mut Warnings) -> Beatmap {
     let count = passes[2].points.len();
     let mut points = Vec::with_capacity(count);
@@ -1206,8 +1035,6 @@ fn merge(mut passes: Vec<Built>, warnings: &mut Warnings) -> Beatmap {
         warnings.add("branches: the branches don't agree on the branch points");
     }
 
-    // Master's notes, then the other branches' own, in time order (a branch's before a later
-    // one's on the same ms).
     let master = passes.pop().expect("three passes");
     let mut rows: Vec<(Note, Tag, NoteMotion)> = Vec::new();
     for p in passes {
@@ -1284,7 +1111,6 @@ fn build(chart: &RawChart, pass: usize, warnings: &mut Warnings) -> Built {
     let mut notes: Vec<(Note, Tag)> = Vec::new();
     let mut raw_points: Vec<RawPoint> = Vec::new();
     let (mut resets, mut holds, mut level_holds) = (Vec::new(), Vec::new(), Vec::new());
-    // The last bar line (shown or not) and roll end, for the branch points.
     let mut last_bar: Option<f64> = None;
     let mut last_roll_end = f64::NEG_INFINITY;
     let mut barlines: Vec<Barline> = Vec::new();
@@ -1303,7 +1129,6 @@ fn build(chart: &RawChart, pass: usize, warnings: &mut Warnings) -> Built {
     };
     drawing.key(&cur);
 
-    // A bar: commands and note symbols in order, each symbol with its balloon pops if any.
     enum Step<'a> {
         Command(&'a str, &'a str, Tag),
         Symbol(char, Option<u32>, Tag),
@@ -1366,7 +1191,7 @@ fn build(chart: &RawChart, pass: usize, warnings: &mut Warnings) -> Built {
             match *step {
                 Step::Command("BRANCHSTART", arg, _) => raw_points.push(RawPoint {
                     start: cur.time,
-                    // None before the first bar: OpenTaiko judges 4 beats before the chart.
+                    // Before the first bar, OpenTaiko evaluates branches 4 beats before chart start.
                     bar: last_bar.unwrap_or(start - 240_000.0 / bpm),
                     roll_end: last_bar
                         .is_none_or(|b| last_roll_end >= b)
@@ -1411,7 +1236,6 @@ fn build(chart: &RawChart, pass: usize, warnings: &mut Warnings) -> Built {
         warnings.add("a roll or balloon has no end (8): dropped");
     }
 
-    // A negative #DELAY can set later notes before earlier ones. Their motions go along.
     let mut order: Vec<usize> = (0..notes.len()).collect();
     order.sort_by(|&a, &b| notes[a].0.time.total_cmp(&notes[b].0.time));
     let motions = std::mem::take(&mut drawing.notes);
@@ -1439,8 +1263,6 @@ fn build(chart: &RawChart, pass: usize, warnings: &mut Warnings) -> Built {
         level: (h.level > 0.0).then_some(h.level),
         audio_file: h.wave.clone(),
         preview_time: h.demo_start * 1000.0,
-        // Behind the play and in the song list alike: the background if it has one, else its
-        // picture for the list.
         background: h.images().into_iter().next(),
         genres: crate::genres::of(&h.genre),
         tags: h.genre.clone(),
@@ -1483,8 +1305,7 @@ fn apply(
     };
     match name {
         "BPMCHANGE" => match number(warnings) {
-            // Below 0 (with a #MEASURE below 0, often) time runs back while it lasts, as in
-            // OpenTaiko, and notes come the other way.
+            // Negative BPM runs time backwards in OpenTaiko (paired with negative #MEASURE to move forward).
             Some(bpm) if bpm != 0.0 => {
                 cur.bpm = bpm;
                 cur.beat_origin = cur.time;
@@ -1499,10 +1320,6 @@ fn apply(
                 Some((a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?))
             });
             match parsed {
-                // A bar below 0 runs time back, as in OpenTaiko (a gimmick puts it with a BPM
-                // below 0, which runs it forward again). A bar of 0 (`0/1`) lasts no time: its
-                // notes stand together, where the next bar starts (TaikoManyGimmicks charts
-                // stack notes so, hundreds of times).
                 Some((a, b)) if (a / b).is_finite() => cur.measure = a / b,
                 _ => warnings.add(format!("#MEASURE {arg}: not a time signature, ignored")),
             }
@@ -1517,8 +1334,7 @@ fn apply(
         },
         "DELAY" => {
             if let Some(s) = number(warnings) {
-                // The lane notes scrolled by beats go on stops for it, whatever mode is on
-                // now: the notes read before it in a beat-scrolled mode stop too.
+                // #DELAY freezes the beat-scrolled lane across all modes for notes already on it.
                 if s > 0.0 {
                     drawing.key_at(cur.time, 0.0);
                 }
@@ -1538,8 +1354,6 @@ fn apply(
                 "HBSCROLL" => ScrollMode::BeatsScrolled,
                 _ => ScrollMode::Normal,
             };
-            // The notes already read keep their own mode, and the lane goes at the song's
-            // beats whatever the mode: nothing on it changes here.
             drawing.by_beats |= cur.mode != ScrollMode::Normal;
         }
         "JPOSSCROLL" => {
@@ -1549,8 +1363,7 @@ fn apply(
                 .and_then(|v| v.parse::<f64>().ok())
                 .filter(|v| v.is_finite());
             let d = parts.next().and_then(complex_value);
-            // Direction 0 (the default) moves it the way notes go, the other way from what is
-            // written.
+            // Direction 0 moves opposite to note flow.
             let side = match parts.next().map(str::parse::<i64>) {
                 Some(Ok(0)) | None => -1.0,
                 Some(Ok(_)) => 1.0,
@@ -1575,11 +1388,10 @@ fn apply(
         "SUDDEN" => {
             let mut parts = arg
                 .split_whitespace()
-                // `inf` too, as OpenTaiko reads it: all along.
+                // `inf` is valid in OpenTaiko; sub-1ms values disable that phase.
                 .map(|v| v.parse::<f64>().ok().filter(|v| !v.is_nan()));
             match (parts.next().flatten(), parts.next().flatten()) {
                 (Some(show), Some(wait)) => {
-                    // Under a millisecond is off, as OpenTaiko reads it.
                     let set = |s: f64| (s * 1000.0).trunc().abs() >= 1.0;
                     let ms = |s: f64| {
                         if set(s) && s.is_finite() {
@@ -1600,7 +1412,6 @@ fn apply(
             points.push(cur.control_point());
         }
         "BARLINEON" | "BARLINEOFF" => cur.barlines = name == "BARLINEON",
-        // Branch bookkeeping (pick_branch has chosen) and score rules: nothing to time.
         "SECTION" | "LEVELHOLD" => {}
         _ => warnings.left_out(
             format!("#{name}"),
@@ -1639,16 +1450,13 @@ fn note(
     };
     let start =
         |kind: Kind, big: bool, hits: u32, special: Special, roll: &mut Option<OpenRoll>| {
-            // A second head before the end is a blank, as in OpenTaiko.
+            // Ignore nested roll/balloon heads while one is open (OpenTaiko kusudama rule).
             if roll.is_none() {
                 *roll = Some(OpenRoll {
                     time: cur.time,
                     kind,
                     big,
                     velocity: cur.velocity(),
-                    // Rolls and balloons come the way the notes do, as OpenTaiko draws them,
-                    // except under COMPAT:tjap3: there they stay on the lane, coming in from the
-                    // right, as fast as they would.
                     motion: if cur.lane_rolls {
                         NoteMotion {
                             dir: None,
@@ -1672,18 +1480,13 @@ fn note(
         '0' => {}
         '1' => notes.push(hit(Kind::Don, false, Special::None)),
         '2' => notes.push(hit(Kind::Kat, false, Special::None)),
-        // Big notes; A/B are the two-player joint ones.
         '3' | 'A' => notes.push(hit(Kind::Don, true, Special::None)),
         '4' | 'B' => notes.push(hit(Kind::Kat, true, Special::None)),
-        // OpenTaiko's Kadon: a big note either colour hits (a big ka on the board, as it was).
         'G' => notes.push(hit(Kind::Kat, true, Special::Kadon)),
-        // OpenTaiko's bomb and hidden ADLib: dons nothing judges as hit or miss.
         'C' => notes.push(hit(Kind::Don, false, Special::Bomb)),
         'F' => notes.push(hit(Kind::Don, false, Special::Adlib)),
-        // Rolls; H and I are OpenTaiko's big and small coloured ones.
         '5' | 'I' => start(Kind::Roll, false, 0, Special::None, roll),
         '6' | 'H' => start(Kind::Roll, true, 0, Special::None, roll),
-        // D is OpenTaiko's fuse roll: a balloon that blows up if it isn't popped by its end.
         'D' => start(
             Kind::Swell,
             false,
@@ -1722,7 +1525,6 @@ fn note(
         },
         _ => warnings.left_out(format!("note {c}"), format!("unknown note {c:?}: skipped")),
     }
-    // A don or kat put down here (a roll's comes with its end).
     if notes.len() > before && c != '8' {
         drawing.notes.push(cur.motion(cur.time, drawing.reference));
     }

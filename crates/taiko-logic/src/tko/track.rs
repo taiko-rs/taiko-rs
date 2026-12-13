@@ -1,14 +1,6 @@
-//! Keyframe tracks: a value over map time, set at keys, eased between them.
-//!
-//! The way an animation track in a video editor works: a key holds a value at a time, and the
-//! easing on a key shapes the segment that starts there. Before the first key the track holds its
-//! first value, after the last its last, and a track with no keys is not there (the property's
-//! default applies).
-
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
-/// The most keys one track keeps: a file can't make the player hold an unbounded list.
 pub const MAX_KEYS: usize = 10_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,7 +8,6 @@ pub const MAX_KEYS: usize = 10_000;
 pub enum Ease {
     #[default]
     Linear,
-    /// Holds the key's value until the next key.
     Step,
     QuadIn,
     QuadOut,
@@ -79,7 +70,7 @@ impl Ease {
         Ease::ALL[(at + 1) % Ease::ALL.len()]
     }
 
-    /// 0..1 progress -> 0..1 eased position (back and elastic overshoot it on the way).
+    /// Maps `0..1` progress to `0..1` eased position (Back and Elastic overshoot).
     pub fn apply(self, t: f64) -> f64 {
         let t = t.clamp(0.0, 1.0);
         match self {
@@ -142,10 +133,9 @@ impl Ease {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Key {
-    /// Map time (ms).
+    /// Map time in ms.
     pub t: f64,
     pub v: f64,
-    /// Shapes the segment from this key to the next.
     #[serde(default)]
     pub ease: Ease,
 }
@@ -162,7 +152,7 @@ impl Track {
         self.keys.is_empty()
     }
 
-    /// The value at map time `t`; `default` for a track with no keys.
+    /// Value at map time `t`, or `default` if the track has no keys.
     pub fn value(&self, t: f64, default: f64) -> f64 {
         let keys = &self.keys;
         let (Some(first), Some(last)) = (keys.first(), keys.last()) else {
@@ -183,7 +173,7 @@ impl Track {
         a.v + (b.v - a.v) * a.ease.apply((t - a.t) / span)
     }
 
-    /// Adds a key, or replaces the one at the same time. Returns its index.
+    /// Inserts or replaces the key at `key.t`, returning its index.
     #[inline]
     pub fn set(&mut self, key: Key) -> usize {
         match self.keys.binary_search_by(|k| k.t.total_cmp(&key.t)) {
@@ -202,7 +192,7 @@ impl Track {
         (index < self.keys.len()).then(|| self.keys.remove(index))
     }
 
-    /// Index of the key within `slack` ms of `t`, the nearest one.
+    /// Index of the nearest key within `slack` ms of `t`.
     pub fn near(&self, t: f64, slack: f64) -> Option<usize> {
         self.keys
             .iter()
@@ -212,7 +202,6 @@ impl Track {
             .map(|(i, _)| i)
     }
 
-    /// What a file may have wrong: keys out of order, not finite, too many.
     pub fn sanitize(&mut self) {
         self.keys.retain(|k| k.t.is_finite() && k.v.is_finite());
         self.keys.sort_by(|a, b| a.t.total_cmp(&b.t));

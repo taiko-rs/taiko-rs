@@ -1,5 +1,3 @@
-//! The Active Health mod (AH).
-
 use super::{
     Mod::{Autoplay, NoFail, Perfect, Relax, SuddenDeath},
     ModDef,

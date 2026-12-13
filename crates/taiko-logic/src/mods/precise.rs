@@ -1,5 +1,3 @@
-//! The Precise mod (PR).
-
 use super::ModDef;
 
 pub(super) const DEF: ModDef = ModDef {

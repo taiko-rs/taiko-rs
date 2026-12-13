@@ -1,31 +1,17 @@
-//! The shared scroll (mania-style SV): one speed for the whole lane over the song, on top of the
-//! map's own slider velocity, which stays as it is.
-//!
-//! The speed is a track of multipliers over the song (chart ms): 1 plays as mapped, 2 twice as
-//! fast, 0 freezes every note where it is, below 0 runs them backwards. Notes are placed by how
-//! far the song has scrolled between now and their hit, `X(hit) - X(now)` instead of
-//! `hit - now`, so every note still reaches the drum exactly when it is hit.
-
 use super::track::{Ease, Track};
 
-/// The speed a key may ask for, either way.
 pub const MAX_SPEED: f64 = 1000.0;
-/// Samples each eased stretch between two keys is summed with.
 const STEPS: usize = 32;
 
-/// A speed track summed up into how far the song has scrolled by each moment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScrollTable {
-    /// Per key: its time and how far the song has scrolled there (0 at the first key).
     at: Vec<(f64, f64)>,
-    /// Per eased stretch (after key `i`): how far it has scrolled at each of `STEPS` + 1 even
-    /// points, from 0. Empty for stretches a straight line or a step covers exactly.
     curves: Vec<Vec<f64>>,
     speeds: Track,
 }
 
 impl ScrollTable {
-    /// None for no keys: the scroll is the song's own.
+    /// Returns `None` if `speed` has no keys.
     pub fn new(speed: &Track) -> Option<ScrollTable> {
         let keys = &speed.keys;
         let first = keys.first()?;
@@ -38,7 +24,6 @@ impl ScrollTable {
                 Ease::Step => (a.v * span, Vec::new()),
                 Ease::Linear => ((a.v + b.v) / 2.0 * span, Vec::new()),
                 ease => {
-                    // Trapezoids on a fine grid of the eased speed.
                     let mut c = Vec::with_capacity(STEPS + 1);
                     let mut s = 0.0;
                     let speed = |f: f64| a.v + (b.v - a.v) * ease.apply(f);
@@ -62,13 +47,12 @@ impl ScrollTable {
         })
     }
 
-    /// The speed at chart time `t`.
     #[inline]
     pub fn speed(&self, t: f64) -> f64 {
         self.speeds.value(t, 1.0)
     }
 
-    /// How far the song has scrolled by chart time `t`, in ms at speed 1.
+    /// Distance scrolled by chart time `t`, in ms at speed 1.
     #[inline]
     pub fn x(&self, t: f64) -> f64 {
         let keys = &self.speeds.keys;
@@ -102,7 +86,6 @@ impl ScrollTable {
     }
 }
 
-/// Makes what a file said safe to run.
 pub fn sanitize(speed: &mut Track) {
     speed.sanitize();
     for k in &mut speed.keys {
@@ -151,11 +134,9 @@ mod tests {
 
     #[test]
     fn eased_and_straight_stretches_add_up_right() {
-        // A ramp from 0 to 2 over a second scrolls a second's worth.
         let t = table(&[key(0.0, 0.0, Ease::Linear), key(1000.0, 2.0, Ease::Step)]);
         assert!((t.x(1000.0) - 1000.0).abs() < 1e-9);
         assert!((t.x(500.0) - 250.0).abs() < 1e-9);
-        // An eased one that is symmetric too, near enough.
         let t = table(&[key(0.0, 0.0, Ease::SineInOut), key(1000.0, 2.0, Ease::Step)]);
         assert!((t.x(1000.0) - 1000.0).abs() < 1.0);
         assert!(t.x(250.0) < t.x(500.0) && t.x(500.0) < t.x(750.0));
