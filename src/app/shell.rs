@@ -191,8 +191,15 @@ pub(crate) fn run(
     for path in opens {
         state.open_archive(path);
     }
+    let fast_input = Arc::new(super::input::FastInput::new(
+        state.audio.as_ref().map(audio::Engine::trigger),
+    ));
+    let input_queue = Arc::new(super::input::InputQueue::default());
     let mut app = App {
         state: Arc::new(Mutex::new(state)),
+        fast_input,
+        input_queue,
+        modifiers: winit::keyboard::ModifiersState::empty(),
         cursor: CursorIcon::Default,
         cursors: None,
         cursor_accent: render::DEFAULT_ACCENT,

@@ -368,11 +368,26 @@ fn open_output_stream(
     })
 }
 
+#[derive(Clone)]
+pub(crate) struct AudioTrigger {
+    commands: Arc<Mutex<Sender<Cmd>>>,
+}
+
+impl AudioTrigger {
+    pub(crate) fn sfx_at(&self, s: Sfx, volume: f32) {
+        let _ = self
+            .commands
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send(Cmd::Sfx(s, volume));
+    }
+}
+
 pub struct Engine {
     stream: Option<cpal::Stream>,
     stream_broken: Arc<AtomicBool>,
     callback_count: Arc<AtomicU64>,
-    commands: Mutex<Sender<Cmd>>,
+    commands: Arc<Mutex<Sender<Cmd>>>,
     playback: Mutex<PlaybackState>,
     recovery: StreamRecovery,
     buffer_frames: u32,
@@ -423,7 +438,7 @@ impl Engine {
             stream: Some(opened.stream),
             stream_broken: opened.broken,
             callback_count: opened.callbacks,
-            commands: Mutex::new(opened.commands),
+            commands: Arc::new(Mutex::new(opened.commands)),
             playback: Mutex::new(PlaybackState::new(now)),
             recovery: StreamRecovery::new(),
             buffer_frames,
@@ -444,7 +459,7 @@ impl Engine {
             stream: None,
             stream_broken: Arc::default(),
             callback_count: Arc::default(),
-            commands: Mutex::new(mpsc::channel().0),
+            commands: Arc::new(Mutex::new(mpsc::channel().0)),
             playback: Mutex::new(PlaybackState::new(now)),
             recovery: StreamRecovery::new(),
             buffer_frames: 0,
@@ -489,6 +504,12 @@ impl Engine {
     #[cfg(test)]
     pub(crate) fn paused_for_tests(&self) -> bool {
         self.playback.lock().unwrap().paused
+    }
+
+    pub(crate) fn trigger(&self) -> AudioTrigger {
+        AudioTrigger {
+            commands: self.commands.clone(),
+        }
     }
 
     fn send(&self, cmd: Cmd) {
@@ -1328,6 +1349,74 @@ impl crate::game::Audio for Engine {
 
 pub(crate) fn sound(audio: &Option<Engine>) -> Option<&dyn game::Audio> {
     audio.as_ref().map(|a| a as &dyn game::Audio)
+}
+
+pub(crate) struct SuppressHitAudio<'a>(&'a Engine);
+
+impl crate::game::Audio for SuppressHitAudio<'_> {
+    fn rate(&self) -> u32 {
+        self.0.rate
+    }
+
+    fn play(&self, song: Arc<dyn crate::game::Song>, start_ms: f64) {
+        crate::game::Audio::play(self.0, song, start_ms);
+    }
+
+    fn seek(&self, ms: f64) {
+        self.0.seek(ms);
+    }
+
+    fn set_paused(&self, paused: bool) {
+        self.0.set_paused(paused);
+    }
+
+    fn sfx_at(&self, s: crate::game::Sound, volume: f32) {
+        if !matches!(
+            s,
+            crate::game::Sound::Don
+                | crate::game::Sound::Kat
+                | crate::game::Sound::BigDon
+                | crate::game::Sound::BigKat
+        ) {
+            self.0.sfx_at(s.into(), volume);
+        }
+    }
+
+    fn sfx_at_song(&self, s: crate::game::Sound, volume: f32, song_ms: f64) {
+        self.0.sfx_at_song(s.into(), volume, song_ms);
+    }
+
+    fn latencies_ms(&self) -> (f64, f64) {
+        self.0.latencies_ms()
+    }
+
+    fn position_ms(&self, now: Instant) -> Option<f64> {
+        self.0.position_ms(now)
+    }
+}
+
+pub(crate) fn sound_without_hits(audio: &Option<Engine>) -> Option<SuppressHitAudio<'_>> {
+    audio.as_ref().map(SuppressHitAudio)
+}
+
+thread_local! {
+    static HITSOUND_PLAYED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn with_hitsound_played<R>(played: bool, f: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            HITSOUND_PLAYED.with(|cell| cell.set(self.0));
+        }
+    }
+    let prev = HITSOUND_PLAYED.with(|cell| cell.replace(played));
+    let _reset = Reset(prev);
+    f()
+}
+
+pub(crate) fn hitsound_played() -> bool {
+    HITSOUND_PLAYED.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]
