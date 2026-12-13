@@ -10,7 +10,7 @@ pub(crate) struct Lobby;
 
 impl Lobby {
     pub(crate) fn scene() -> Scene {
-        Scene::Other(Box::new(Lobby))
+        Scene::new(Lobby)
     }
 }
 

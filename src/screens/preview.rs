@@ -8,13 +8,13 @@ use crate::*;
 /// The fullscreen preview up.
 pub(crate) struct Preview {
     /// Song select or the multiplayer lobby, which it goes back to.
-    back: Box<Scene>,
+    back: Scene,
 }
 
 impl Preview {
     /// Back to where it was opened from.
     fn close(&mut self, state: &mut State) {
-        state.scene = *std::mem::replace(&mut self.back, Box::new(SongSelect::scene()));
+        state.scene = std::mem::replace(&mut self.back, SongSelect::scene());
     }
 }
 
@@ -24,9 +24,7 @@ impl State {
             return;
         }
         let back = std::mem::replace(&mut self.scene, SongSelect::scene());
-        self.scene = Scene::Other(Box::new(Preview {
-            back: Box::new(back),
-        }));
+        self.scene = Scene::new(Preview { back });
     }
 
     /// The preview opened by the screen up while it handles an event (`State::with_screen`):
@@ -36,9 +34,7 @@ impl State {
         if self.preview_target().is_none() {
             return;
         }
-        self.scene = Scene::Other(Box::new(Preview {
-            back: Box::new(back),
-        }));
+        self.scene = Scene::new(Preview { back });
     }
 
     /// Back from the preview as Esc goes (the screen's own `close`), for the tests.
@@ -47,8 +43,8 @@ impl State {
         let back = self
             .scene
             .screen_mut::<Preview>()
-            .map(|p| std::mem::replace(&mut p.back, Box::new(SongSelect::scene())));
-        self.scene = back.map_or(SongSelect::scene(), |back| *back);
+            .map(|p| std::mem::replace(&mut p.back, SongSelect::scene()));
+        self.scene = back.unwrap_or_else(SongSelect::scene);
     }
 
     /// Host, in the lobby preview: the picked start point becomes the match's.
@@ -138,7 +134,7 @@ impl Screen for Preview {
     }
 
     fn over_lobby(&self) -> bool {
-        self.back.screen().is_some_and(|s| s.room_lobby())
+        self.back.room_lobby()
     }
 
     fn song_select(&self) -> bool {
@@ -271,10 +267,7 @@ impl Screen for Preview {
                 }
             }
             None => {
-                return Some(*std::mem::replace(
-                    &mut self.back,
-                    Box::new(SongSelect::scene()),
-                ));
+                return Some(std::mem::replace(&mut self.back, SongSelect::scene()));
             }
         }
         None

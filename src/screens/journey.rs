@@ -11,7 +11,7 @@ pub(crate) struct JourneyScreen;
 
 impl JourneyScreen {
     pub(crate) fn scene() -> Scene {
-        Scene::Other(Box::new(JourneyScreen))
+        Scene::new(JourneyScreen)
     }
 }
 

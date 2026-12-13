@@ -26,7 +26,7 @@ fn journey_cold_start_pick_level_and_skip() {
     now += Duration::from_millis(50);
     frame(&mut s, now);
     assert!(s.journey.active);
-    assert_eq!(s.scene.screen().map(|sc| sc.name()), Some("Journey"));
+    assert_eq!(s.scene.name(), "Journey");
 
     // Signed out, Journey asks first; on offline, it asks for a level.
     assert_eq!(s.journey.gate, Some(Gate::SignedOut));
@@ -64,7 +64,7 @@ fn journey_cold_start_pick_level_and_skip() {
     frame(&mut s, now);
     assert!(!s.journey.active);
     assert!(!s.journey.in_play);
-    assert_eq!(s.scene.screen().map(|sc| sc.name()), Some("Select"));
+    assert_eq!(s.scene.name(), "Select");
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn pause_quit_during_journey_returns_to_journey_and_exit_clears_state() {
     s.show_select();
     assert!(s.journey.active, "Pause -> Quit returns to Journey");
     assert!(!s.journey.in_play, "show_select must clear in_play");
-    assert_eq!(s.scene.screen().map(|sc| sc.name()), Some("Journey"));
+    assert_eq!(s.scene.name(), "Journey");
 
     // Explicitly exiting Journey from the Journey screen clears all state.
     s.exit_journey();
@@ -149,7 +149,7 @@ fn results_screen_next_and_save_on_like_in_journey() {
     // Next map from results advances step and returns to the Journey screen.
     s.journey_next_from_results(false);
     assert_eq!(s.journey.step, step_before + 1);
-    assert_eq!(s.scene.screen().map(|sc| sc.name()), Some("Journey"));
+    assert_eq!(s.scene.name(), "Journey");
 
     library::set_songs_folder(None);
     let _ = std::fs::remove_dir_all(&base);
@@ -299,7 +299,7 @@ fn online_journey_uses_the_recommended_file_instead_of_an_old_local_difficulty()
     server.join().unwrap();
     assert!(s.journey.current().unwrap().source.is_ready());
     press(&mut s, KeyCode::Enter, now);
-    let playing = s.scene.screen().unwrap().map_entry().unwrap();
+    let playing = s.scene.map_entry().unwrap();
     assert_eq!(
         s.library[playing].path, current_path,
         "the same set and difficulty name cannot substitute an older file"
@@ -546,7 +546,7 @@ fn a_cached_map_saved_from_its_results_keeps_its_place_and_plays_again() {
     let before: Vec<std::path::PathBuf> = s.library.iter().map(|e| e.path.clone()).collect();
 
     s.journey_play_current();
-    assert_eq!(s.scene.screen().map(|sc| sc.name()), Some("Loading"));
+    assert_eq!(s.scene.name(), "Loading");
     let idx = before.len();
     assert_eq!(s.library.len(), idx + 1, "joins the end of the list");
     assert_eq!(s.library[idx].meta.version, "Oni Two");
@@ -572,13 +572,13 @@ fn a_cached_map_saved_from_its_results_keeps_its_place_and_plays_again() {
 
     // Ctrl+R: the same map again.
     s.retry_from(idx, None);
-    assert_eq!(s.scene.screen().map(|sc| sc.name()), Some("Loading"));
+    assert_eq!(s.scene.name(), "Loading");
 
     // Pause -> Quit, then Play on the Journey screen: the saved map, from the library.
     s.show_select();
-    assert_eq!(s.scene.screen().map(|sc| sc.name()), Some("Journey"));
+    assert_eq!(s.scene.name(), "Journey");
     s.journey_play_current();
-    assert_eq!(s.scene.screen().map(|sc| sc.name()), Some("Loading"));
+    assert_eq!(s.scene.name(), "Loading");
     assert_eq!(s.library.len(), saved_len);
     let _ = std::fs::remove_dir_all(&dest);
 }
@@ -1235,7 +1235,7 @@ fn journey_level_picker_offers_auto_and_esc_returns_to_active_card() {
     press(&mut s, KeyCode::Escape, now);
     assert!(!s.journey.needs_level);
     assert!(s.journey.active);
-    assert_eq!(s.scene.screen().map(|sc| sc.name()), Some("Journey"));
+    assert_eq!(s.scene.name(), "Journey");
 
     // Reopen and choose Auto: clears target_stars and requests fresh auto picks from server.
     s.click(hit::Hit::JourneyLevelOpen, None);
@@ -2807,7 +2807,7 @@ fn background_journey_save_runs_real_copy_polls_globally_and_preserves_cache_sou
     );
 
     // Stay on Select (not Journey/Play) and poll via the global frame loop.
-    assert_eq!(s.scene.screen().map(|sc| sc.name()), Some("Select"));
+    assert_eq!(s.scene.name(), "Select");
     let deadline = Instant::now() + Duration::from_secs(5);
     while !s.journey.saving.is_empty() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));

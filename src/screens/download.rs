@@ -13,7 +13,7 @@ pub(crate) struct Download;
 
 impl Download {
     pub(crate) fn scene() -> Scene {
-        Scene::Other(Box::new(Download))
+        Scene::new(Download)
     }
 }
 

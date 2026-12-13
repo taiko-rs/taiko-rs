@@ -15,11 +15,11 @@ pub(crate) struct VideoEdit {
 
 impl VideoEdit {
     pub(crate) fn scene(ed: video::Editor, status: String) -> Scene {
-        Scene::Other(Box::new(VideoEdit {
+        Scene::new(VideoEdit {
             ed,
             status,
             last_video: None,
-        }))
+        })
     }
 
     /// Starts rendering the editor's cut to an MP4.

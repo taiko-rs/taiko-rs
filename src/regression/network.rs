@@ -5472,10 +5472,7 @@ fn a_freestyle_players_live_pp_and_match_state_follow_their_picked_difficulty() 
         m,
         ClientMsg::Loaded(true)
     )));
-    assert_eq!(
-        s.scene.screen().and_then(|sc| sc.map_entry()),
-        Some(own_idx)
-    );
+    assert_eq!(s.scene.map_entry(), Some(own_idx));
     assert_eq!(s.song_entry(), Some(own_idx));
     assert_eq!(s.offset_entry(), Some(own_idx));
     assert_eq!(
@@ -5497,10 +5494,7 @@ fn a_freestyle_players_live_pp_and_match_state_follow_their_picked_difficulty() 
     s.use_library(songs.entries(), None);
     host_idx = find_ver(&s.library, &host_version);
     own_idx = find_ver(&s.library, &own_version);
-    assert_eq!(
-        s.scene.screen().and_then(|sc| sc.map_entry()),
-        Some(own_idx)
-    );
+    assert_eq!(s.scene.map_entry(), Some(own_idx));
 
     // Hit 80 notes on stream (past low_od's 24 total notes) and read live PP while still playing.
     play_mp_notes(&mut s, &mut now, Player::Perfect, Some(80), None);

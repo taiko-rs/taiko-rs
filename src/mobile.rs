@@ -455,7 +455,7 @@ impl State {
                 || self.medals.is_some()
                 || self.player.is_some()
                 || self.profile.is_some()
-                || self.scene.screen().is_some_and(|s| s.top_bar())
+                || self.scene.top_bar()
                 || (self.scene.is_select() && !self.on_menu()))
     }
 
@@ -469,7 +469,7 @@ impl State {
                 .player
                 .as_ref()
                 .is_some_and(|p| !crate::player::tall() || p.list_open)
-            || self.scene.screen().is_some_and(|s| s.finger_scrolls())
+            || self.scene.finger_scrolls()
     }
 
     /// A finger on one of the phone's lists. True if it's taken: a tap is only known when the
@@ -496,7 +496,7 @@ impl State {
                 }
                 // Screens made of things to drag, and bars and timelines, are pressed at once
                 // and dragged, as with a mouse.
-                let dragged = self.scene.screen().is_some_and(|s| s.drags())
+                let dragged = self.scene.drags()
                     || matches!(
                         self.hit_at(vx, vy),
                         Some(

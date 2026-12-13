@@ -36,7 +36,7 @@ impl ResultsScreen {
         to: Option<f64>,
         submit_key: Option<String>,
     ) -> Scene {
-        Scene::Other(Box::new(ResultsScreen {
+        Scene::new(ResultsScreen {
             results,
             submit_key,
             entry,
@@ -45,7 +45,7 @@ impl ResultsScreen {
             to,
             held: false,
             count_from: None,
-        }))
+        })
     }
 }
 

@@ -11,7 +11,7 @@ pub(crate) struct Watch {
 
 impl Watch {
     pub(crate) fn scene(view: Box<WatchView>) -> Scene {
-        Scene::Other(Box::new(Watch { view }))
+        Scene::new(Watch { view })
     }
 }
 

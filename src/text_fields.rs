@@ -83,7 +83,7 @@ impl State {
                 return Some((Field::LobbyPassword, t.clone()));
             }
         }
-        if self.scene.screen().is_some_and(|s| s.previews_remote()) && !self.on_menu() {
+        if self.scene.previews_remote() && !self.on_menu() {
             return Some((Field::BrowseSearch, self.browse.query.clone()));
         }
         if self.scene.is_select()

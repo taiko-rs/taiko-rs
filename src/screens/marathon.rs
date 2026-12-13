@@ -48,12 +48,12 @@ pub(crate) struct MarathonScreen {
 
 impl MarathonScreen {
     pub(crate) fn scene() -> Scene {
-        Scene::Other(Box::new(MarathonScreen {
+        Scene::new(MarathonScreen {
             entered: None,
             load: None,
             held: false,
             go_now: false,
-        }))
+        })
     }
 
     /// Gives up the map loading (it isn't to be played now).

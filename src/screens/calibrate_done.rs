@@ -8,13 +8,13 @@ use crate::*;
 pub(crate) struct CalibrateDone {
     pub(crate) estimate: calibrate::Estimate,
     /// Where calibrating was started from, and goes back to.
-    pub(crate) back: Box<Scene>,
+    pub(crate) back: Scene,
 }
 
 impl CalibrateDone {
     /// The result screen of a run, as a scene.
-    pub(crate) fn scene(estimate: calibrate::Estimate, back: Box<Scene>) -> Scene {
-        Scene::Other(Box::new(CalibrateDone { estimate, back }))
+    pub(crate) fn scene(estimate: calibrate::Estimate, back: Scene) -> Scene {
+        Scene::new(CalibrateDone { estimate, back })
     }
 
     /// Goes back to where calibrating was started from; with `apply`, the suggestion is taken.
@@ -26,14 +26,14 @@ impl CalibrateDone {
             state.cfg.save();
             state.toast(tr!("vsync compensation fine tune set to {:+.0} ms", "垂直同期の補正の微調整を{:+.0} msにしました", "точная компенсация vsync: {:+.0} мс"; [state.cfg.vsync_tune_ms] []));
         }
-        state.scene = *back;
+        state.scene = back;
     }
 
     /// Takes the screen apart for `leave`, leaving it empty.
     fn take(&mut self) -> CalibrateDone {
         CalibrateDone {
             estimate: self.estimate,
-            back: std::mem::replace(&mut self.back, Box::new(SongSelect::scene())),
+            back: std::mem::replace(&mut self.back, SongSelect::scene()),
         }
     }
 }
@@ -84,7 +84,7 @@ impl Screen for CalibrateDone {
             KeyCode::Escape => self.take().leave(state, false),
             KeyCode::KeyR => {
                 // Again, the same kind, going back to the same place in the end.
-                state.scene = *self.take().back;
+                state.scene = self.take().back;
                 state.start_calibration_as(true);
             }
             KeyCode::ArrowLeft | KeyCode::ArrowRight => {
