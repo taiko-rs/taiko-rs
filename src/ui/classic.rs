@@ -2,7 +2,16 @@
 //! Settings > System > Legacy menu (`Config::legacy_menu`). The list's logic is the same
 //! `Select`'s; only the drawing is 1.0's.
 
-use super::*;
+use crate::hit::{Canvas, Hit};
+use crate::library::Entry;
+use crate::render::{accent, progress, rgba};
+
+use super::draw::shared_cap;
+use super::lens::{self, Order, course_colour};
+use super::list_layout::ListLayout;
+use super::popups::SetUpdate;
+use super::select::{LIST_ANIM_MS, ListAnim, SONG_ROW_H, Select};
+use super::sort::SortMode;
 
 impl Select {
     /// `Select::draw` as it was in 1.0.
