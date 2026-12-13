@@ -1,6 +1,3 @@
-//! Drawing the interface over a play: score, combo, HP, accuracy, the hit error bar and the
-//! pause menu, each part where the player put it (`crate::hud`).
-
 use super::*;
 use crate::audio::Track;
 use crate::hit::{Canvas, Hit};
@@ -17,8 +14,6 @@ impl Play {
             && self.game.replay().is_none()
     }
 
-    /// The interface's parts where the player put them (see `hud`), then the skip hint and the
-    /// pause menu (with the map's name), which stay at fixed screen positions.
     pub fn draw_hud(&self, c: &mut Canvas) {
         self.draw_hud_with_intro(c, false);
     }
@@ -27,12 +22,10 @@ impl Play {
         let t = self.game.time();
         let w = c.width;
         if let Some(text) = &self.view.banner {
-            // Between the fps counter and the score at the top right, centred when it fits.
             let (left, right) = (64.0, w - 190.0);
             let text = &Canvas::fit(9.0, (right - left).max(160.0) - 24.0, text);
             let tw = Canvas::text_width(9.0, text);
             let bx = (w / 2.0 - tw / 2.0 - 12.0).min(right - tw - 24.0).max(left);
-            // Defense has its lives panel up there: the banner goes under it.
             let by = if self.game.defense().is_some() {
                 90.0
             } else {
@@ -52,7 +45,6 @@ impl Play {
         self.draw_defense(c, t, w);
 
         self.draw_parts(c);
-        // Overtime: he's here, over everything but the pause menu.
         if let Some(&at) = self
             .scares()
             .iter()
@@ -88,7 +80,6 @@ impl Play {
             }
         }
         if let (Some(_), Some((start, end))) = (self.game.paused(), self.game.resuming()) {
-            // Resume countdown: the playfield stays visible, lightly dimmed.
             let now = Instant::now();
             let left = end.saturating_duration_since(now).as_secs_f32();
             let total = (end - start).as_secs_f32().max(0.001);
@@ -101,7 +92,6 @@ impl Play {
             );
             let (cx, cy) = (w / 2.0, 330.0);
             c.ring(cx, cy, 26.0, rgba(0x2a2a38, 0.9), 4.0);
-            // Shrinking arc, drawn as dots around the ring.
             let n = 48;
             for k in 0..((left / total * n as f32).ceil() as usize).min(n) {
                 let a = -std::f32::consts::FRAC_PI_2 + k as f32 / n as f32 * std::f32::consts::TAU;
@@ -133,8 +123,6 @@ impl Play {
                 ),
             );
         } else if let Some(cursor) = self.game.paused().filter(|_| !self.view.watched) {
-            // The main menu's look: one panel, the options as notes on it (don and kat in turn),
-            // the chosen one bigger and lit, the selector sliding between them.
             let t = progress(self.game.paused_at(), 180.0);
             c.rect(0.0, 0.0, w, 480.0, rgba(0x0b0b10, 0.78 * t));
             let rise = (1.0 - t) * 12.0;
@@ -158,7 +146,6 @@ impl Play {
                 WHITE,
                 title,
             );
-            // The map's name lives here rather than under the lane, where moved lanes ran into it.
             let m = &self.game.map().meta;
             let rate = if (self.game.rate() - 1.0).abs() > 1e-6 {
                 format!("   {:.2}x", self.game.rate())
@@ -184,7 +171,6 @@ impl Play {
                     &format!(
                         "[{}]  OD {:.1}  HP {:.1}{rate}",
                         m.version,
-                        // As it plays: with EZ / HR / PR and at this speed.
                         crate::beatmap::od_at_rate(
                             self.game.mods().od_with(m.od, self.game.od_override()),
                             self.game.rate(),
@@ -209,7 +195,6 @@ impl Play {
                 _ => pause_item(i),
             });
             for (i, item) in items.enumerate() {
-                // Options slide up one after another.
                 let ti = progress(
                     self.game.paused_at() + std::time::Duration::from_millis(25 * i as u64),
                     180.0,
@@ -258,7 +243,6 @@ impl Play {
                 );
                 c.fade_since(row, ti, 1.0);
             }
-            // Fades in once the options have slid past it.
             let th = progress(
                 self.game.paused_at() + std::time::Duration::from_millis(220),
                 150.0,
@@ -268,7 +252,6 @@ impl Play {
                 "上下 + Enter    Esc: 続ける",
                 "Вверх/вниз + Enter    Esc: продолжить"
             );
-            // Nothing to say to a finger.
             if !phone {
                 c.text_centered(
                     w / 2.0,
@@ -292,13 +275,11 @@ impl Play {
         }
     }
 
-    /// The part's place: where the player put it, or else where it goes to begin with.
     pub(super) fn part_place(&self, c: &Canvas, part: Part) -> hud::Place {
         use hud::{Place, Target, axis, on_screen};
         self.view.hud.place(part).unwrap_or_else(|| match part {
             Part::Score => Place::new(on_screen(1.0, -18.0), on_screen(0.0, 18.0)),
             Part::Accuracy => Place::new(on_screen(1.0, -18.0), on_screen(0.0, 50.0)),
-            // On the accuracy's line, left of it.
             Part::Pp => {
                 let accuracy_here = !self.view.hidden.has(Part::Accuracy)
                     && self.view.hud.place(Part::Accuracy).is_none();
@@ -310,9 +291,6 @@ impl Play {
                 Place::new(on_screen(1.0, -18.0 - acc_w), on_screen(0.0, 50.0))
             }
             Part::Progress => Place::new(on_screen(0.0, 0.0), on_screen(0.0, 0.0)),
-            // The skin's bar where osu! has it, in the top left at its own size (some are a frame
-            // round the whole screen). Ours is under the score, accuracy and mods (the top-left
-            // corner is the FPS overlay's).
             Part::Health if skin_health(c).is_some() => {
                 Place::new(on_screen(0.0, 0.0), on_screen(0.0, 0.0))
             }
@@ -342,7 +320,6 @@ impl Play {
         })
     }
 
-    /// `boxes` at map time `t`, eased from where they were.
     pub(super) fn ease_field_boxes(&mut self, boxes: hud::FieldBoxes, t: f64) {
         let k = ease_step(t - self.view.field_at);
         let mix = |a: [f32; 4], b: [f32; 4]| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k);
@@ -354,7 +331,6 @@ impl Play {
         self.view.field_at = t;
     }
 
-    /// The lane's top and bottom on the screen in the columns from `x0` to `x1`, if it's there.
     pub(super) fn lane_column(&self, x0: f32, x1: f32, c: &Canvas) -> Option<(f32, f32)> {
         let area = self.view.hud_area;
         let (k, ox, oy) = (area.h, area.x * c.width, area.y * VIRTUAL_HEIGHT);
@@ -369,8 +345,6 @@ impl Play {
         (top <= bottom).then_some((top.max(0.0), bottom.min(VIRTUAL_HEIGHT)))
     }
 
-    /// While mods bend or move the lane: what's attached to it goes by the lane right there, and
-    /// what that puts on top of another part gives way, towards the middle of the screen.
     pub(super) fn settle_parts(&self, c: &Canvas) {
         let mut settled = [None; Part::ALL.len()];
         let now = self.game.time();
@@ -384,7 +358,6 @@ impl Play {
                         ))
             };
             let frames = self.frames(c);
-            // Each with where it'd be, for what stands close together there on purpose.
             let mut boxes: Vec<(Part, hud::Placed, bool, hud::Placed)> = Vec::new();
             for part in Part::PLACED.into_iter().filter(|&p| drawn(p)) {
                 let (place, _, mut b) = self.part_box(c, part);
@@ -405,7 +378,6 @@ impl Play {
                 a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
             };
             let middle = VIRTUAL_HEIGHT / 2.0;
-            // The top half downwards, then the bottom half upwards.
             for i in 0..boxes.len() {
                 if !boxes[i].2 || boxes[i].1.y + boxes[i].1.h / 2.0 >= middle {
                     continue;
@@ -438,19 +410,16 @@ impl Play {
         self.view.settled.set(settled);
     }
 
-    /// Where the parts can be attached to now.
     pub(super) fn frames(&self, c: &Canvas) -> hud::Frames {
         hud::Frames::new(c.width, self.view.hud_area)
             .with_field(self.view.hud_area, self.view.field_boxes)
     }
 
-    /// How big a part at `place` is in its own units.
     pub(super) fn part_size(&self, c: &Canvas, part: Part, place: &hud::Place) -> [f32; 2] {
         match part {
             Part::Score => [score_width(c, 24.0, "00000000"), 28.0],
             Part::Accuracy => [score_width(c, 14.0, "100.00%"), 16.0],
             Part::Pp => [score_width(c, 14.0, "9999pp"), 16.0],
-            // As long as what it's on.
             Part::Progress => {
                 let f = self.frames(c);
                 [f.rect(place.x.target)[2] / f.follow(place), 3.0]
@@ -476,7 +445,6 @@ impl Play {
         }
     }
 
-    /// A part's place, size in its own units and box on the screen.
     pub fn part_box(&self, c: &Canvas, part: Part) -> (hud::Place, [f32; 2], hud::Placed) {
         let place = self.part_place(c, part);
         let size = self.part_size(c, part, &place);
@@ -485,8 +453,6 @@ impl Play {
         (place, size, frames.resolve(&place, size, moved))
     }
 
-    /// Draws a part with `f` in its own box from (0, 0), which also gets the box's size and how
-    /// text lines up in it (0 left, 1 right), and puts it in its place.
     pub(super) fn in_place(
         &self,
         c: &mut Canvas,
@@ -500,7 +466,6 @@ impl Play {
         c.transform_since(start, [0.0, 0.0], b.k, b.x, y);
     }
 
-    /// Puts what `f` draws from `from`, a part drawn somewhere of its own, in its place.
     pub fn placed_from(
         &self,
         c: &mut Canvas,
@@ -534,16 +499,13 @@ impl Play {
         text
     }
 
-    /// Everything the player can place.
     pub fn draw_parts(&self, c: &mut Canvas) {
         self.settle_parts(c);
         let t = self.game.time();
         let shown = |p: Part| !self.view.hidden.has(p);
-        // Over the lane unless moved: the playfield draws those itself.
         let off_the_lane = |p: Part| self.view.hud_sample || self.view.hud.place(p).is_some();
         let chosen = |p: Part| self.view.hud.colour(p);
 
-        // Defense is a team's: one player's score says nothing, the team panel does.
         if shown(Part::Score) && self.game.defense().is_none() {
             let s = format!("{:08}", self.game.stats().score);
             self.in_place(c, Part::Score, |c, [w, _], align| {
@@ -582,8 +544,6 @@ impl Play {
                 c.rect(0.0, 0.0, w * done, h, rgba(WHITE, 0.45));
             });
         }
-        // HP: has to be at least half full at the end (the mark), like osu!taiko. Defense goes
-        // by the team's lives instead (its panel).
         if self.game.event_health().is_some()
             || (self.view.show_hp && shown(Part::Health) && self.game.defense().is_none())
         {
@@ -653,7 +613,6 @@ impl Play {
                         let count = rgba(picked.unwrap_or(WHITE), 1.0);
                         c.text(at, 0.0, COUNT_SIZE, count, &n);
                     } else {
-                        // The colour is all that says which it is.
                         c.text(x, 0.0, COUNT_SIZE, rgba(col, 1.0), &n);
                     }
                 }
@@ -673,7 +632,6 @@ impl Play {
                     None => {
                         let size = if s.len() > 3 { 12.0 } else { 16.0 };
                         let y = (h - size) / 2.0;
-                        // Dark on the drum, where the stand-in play shows it.
                         let on_drum = self.view.hud.place(Part::Combo).is_none();
                         let col = chosen(Part::Combo).unwrap_or(if on_drum {
                             0x1d1d26
@@ -705,7 +663,6 @@ impl Play {
                         Judge::Miss => Sprite::JudgeMiss,
                     };
                     if let Some([sw, sh]) = c.sprite_size(sprite) {
-                        // Fitted to the box, as tall as it can be.
                         let hh = h / 2.0;
                         let hw = hh * sw / sh.max(0.001);
                         let tint = chosen(Part::Judgements).unwrap_or(WHITE);
@@ -719,8 +676,6 @@ impl Play {
         }
     }
 
-    /// Stand-ins for the parts only a match or friends watching show. They start out in the same
-    /// spot, and never appear together in a play: their names are kept apart here.
     pub fn draw_stand_ins(&self, c: &mut Canvas) {
         for (part, y) in [(Part::Scoreboard, 124.0), (Part::Spectators, 6.0)] {
             if !self.view.hidden.has(part) {
@@ -740,11 +695,9 @@ impl Play {
         }
     }
 
-    /// The health bar in its own box, `hw` wide.
     pub(super) fn draw_health(&self, c: &mut Canvas, hw: f32) {
         let hp = self.game.hp() as f32;
         if let Some([[bg_w, bg_h], [fill_w, fill_h]]) = skin_health(c) {
-            // The fill on it 5, 16 px in, cut off at the HP.
             c.sprite_box(
                 Sprite::HealthBg,
                 bg_w / 2.0,
@@ -763,8 +716,7 @@ impl Play {
                 fill_h / 2.0,
                 rgba(WHITE, 1.0),
             );
-            // No half mark of ours on it: over a clear `scorebar-bg` with the HP at 0 (the intro)
-            // it was a stray white line on its own.
+            // No half mark on skinned health: over a transparent scorebar-bg at 0 HP it would leave a stray line.
             c.clip_since(start, fx, fy, fill_w * hp, fill_h);
         } else {
             c.round_rect(
@@ -869,7 +821,6 @@ impl Play {
                 let alpha = (1.0 - progress).clamp(0.0, 1.0);
                 let dy = -progress * 8.0;
                 let label = format!("-{pct}%");
-                // Left of the bar: the bar ends at the screen's right edge.
                 c.text_right(-5.0, dy, 7.5, rgba(0xff5575, alpha), &label);
             }
             let grace_ms = self.game.event_grace_left_ms();
@@ -900,7 +851,6 @@ impl Play {
         }
     }
 
-    /// The hit error meter around (`cx`, `my`).
     pub(crate) fn draw_hit_error(&self, c: &mut Canvas, t: f64, cx: f32, my: f32) {
         let scale = 150.0 / self.game.windows().miss as f32;
         let wnd = |ms: f64| ms as f32 * scale;
@@ -963,7 +913,6 @@ impl Play {
         c.rect(cx - 1.0, my - 14.0, 2.0, 28.0, rgba(WHITE, 0.9));
     }
 
-    /// The offset advice's line and colour, once it has something to say.
     pub(super) fn offset_hint_text(&self) -> Option<(String, [f32; 4])> {
         if !self.view.show_offset_hint {
             return None;
@@ -1003,7 +952,6 @@ impl Play {
         }
     }
 
-    /// A made-up play for the interface editor to show the parts with.
     pub fn hud_sample() -> Play {
         let track = Arc::new(Track {
             samples: Vec::new(),
@@ -1016,26 +964,19 @@ impl Play {
         p
     }
 }
-/// The HP bar's top.
 pub(super) const HP_BAR_Y: f32 = 88.0;
-/// The UR counter's text size.
 pub(super) const UR_SIZE: f32 = 11.0;
-/// The hit counter's text size and the room between its cells.
 pub(super) const COUNT_SIZE: f32 = 9.0;
 pub(super) const COUNT_GAP: f32 = 10.0;
 pub(super) const COUNT_SPACE: f32 = 4.0;
-/// One cell of the hit counter: its count, after its title if it has one.
 pub(super) fn count_cell(titles: bool) -> f32 {
     let title = Canvas::text_width(COUNT_SIZE, "MISS") + COUNT_SPACE;
     Canvas::text_width(COUNT_SIZE, "9999") + if titles { title } else { 0.0 }
 }
-/// How wide `s` comes out in the score's font.
 pub(super) fn score_width(c: &Canvas, size: f32, s: &str) -> f32 {
     c.number_width(Font::Score, size, s)
         .unwrap_or_else(|| Canvas::text_width(size, s))
 }
-/// `s` in the skin's score font if it has one, lined up by `align` in a box `w` wide.
-/// `chosen`: the player's colour, which tints the skin's digits too.
 pub(super) fn score_number(
     c: &mut Canvas,
     w: f32,
@@ -1056,18 +997,13 @@ pub(super) fn score_number(
         c.text(x, 0.0, size, rgba(chosen.unwrap_or(col), 1.0), s);
     }
 }
-/// The sizes of the skin's health bar and its fill, if it has them.
 pub(super) fn skin_health(c: &Canvas) -> Option<[[f32; 2]; 2]> {
     let k = HUD_PX * 128.0;
     let bg = c.sprite_size(Sprite::HealthBg)?;
     let fill = c.sprite_size(Sprite::HealthFill)?;
     Some([[bg[0] * k, bg[1] * k], [fill[0] * k, fill[1] * k]])
 }
-/// How long (ms) parts take to catch up with a lane that's moved: bits of a bending lane come on
-/// and off the screen all at once, which they shouldn't jump with.
 pub(super) const HUD_EASE_MS: f64 = 140.0;
-/// How far along to where it's going something eased gets in `dt` ms. A step back in time or a long
-/// way forward is a seek: it goes straight there.
 pub(super) fn ease_step(dt: f64) -> f32 {
     if dt <= 0.0 || dt > 1000.0 {
         1.0
@@ -1075,10 +1011,8 @@ pub(super) fn ease_step(dt: f64) -> f32 {
         (1.0 - (-dt / HUD_EASE_MS).exp()) as f32
     }
 }
-/// Units per SD px of osu!'s interface images: its screen is 768 px tall.
 pub(super) const HUD_PX: f32 = VIRTUAL_HEIGHT / 768.0;
 
-/// Pause menu item `i`'s name.
 pub(super) fn pause_item(i: usize) -> &'static str {
     match i {
         0 => tr!("Continue", "続ける", "Продолжить"),

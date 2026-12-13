@@ -1,9 +1,5 @@
-//! Song select as 1.0 drew it (the list, the details beside it, and Mods, Random and Play under
-//! them), for its look under Settings > System > Legacy menu (`Config::legacy_menu`).
-
 use super::*;
 
-/// Song select itself, the main menu not over it: `draw_songs` as it was in 1.0.
 pub(super) fn draw_songs_classic(state: &mut State, canvas: &mut Canvas, frame: &Frame) {
     if crate::season::is_new_year() {
         crate::season::draw_snow(
@@ -13,7 +9,6 @@ pub(super) fn draw_songs_classic(state: &mut State, canvas: &mut Canvas, frame: 
             0.72,
         );
     }
-    // DT / HT show on the Mods button instead.
     state.select.rate_label =
         if (state.cfg.rate - 1.0).abs() > 1e-6 && state.cfg.mods.rate_override().is_none() {
             format!(
@@ -28,14 +23,11 @@ pub(super) fn draw_songs_classic(state: &mut State, canvas: &mut Canvas, frame: 
         } else {
             String::new()
         };
-    // Each row's letter from the plays (worked out again only when they change), by the map
-    // hashes known: the ones not known yet are worked out off the frame.
     state.grades.refresh(&state.scores);
     state.select.clears.refresh(&state.scores);
     state.select.clear_lamps = state.cfg.clear_lamps;
     let (stars, rate) = (&state.stars, state.play_speed().0);
     let unknown = std::cell::RefCell::new(Vec::new());
-    // 1.0's song select is laid out in the screen's units.
     state.select_scale = 1.0;
     state.select_left = 0.0;
     state.select.scrubbing =
@@ -43,8 +35,6 @@ pub(super) fn draw_songs_classic(state: &mut State, canvas: &mut Canvas, frame: 
     state.select.list_share = state.cfg.song_list_share;
     state.select.banner = state.pick_to_edit || state.picking_lobby_map;
     let phone = mobile::active();
-    // Under the open sort and filter panel nothing lights up for the pointer: it's on the
-    // panel, drawn over all this.
     let pointer = canvas.mouse;
     if state.select.lens_ui.is_some() || state.select.clears_open {
         canvas.mouse = (f32::MIN, f32::MIN);
@@ -65,12 +55,10 @@ pub(super) fn draw_songs_classic(state: &mut State, canvas: &mut Canvas, frame: 
         }
     }
     let lw = Select::list_width(canvas.width, state.cfg.song_list_share);
-    // The panel beside the list: from `x`, `pw` wide, `panel_top` down to `panel_end`.
     let [x, panel_top, pw, panel_end] = if phone {
         state.mobile_select_panel(canvas.width)
     } else {
         let x = 24.0 + lw + 12.0;
-        // Level with the list's frame (the Legacy layout keeps its own).
         let [top, end] = if state.select.legacy {
             [54.0, 436.0]
         } else {
@@ -79,14 +67,12 @@ pub(super) fn draw_songs_classic(state: &mut State, canvas: &mut Canvas, frame: 
         [x, top, canvas.width - x - 24.0, end]
     };
     state.board_rect = None;
-    // Always at full size (no longer dragged smaller).
     state.preview.size = preview::PREVIEW_SIZE.1;
     let selected_stars = state
         .select
         .selected()
         .and_then(|i| state.stars.get(i, rate));
     update_preview_pp(state, rate);
-    // The map the panel shows, and whether it's marked EPIC (its pill by the status).
     let shown_path = state
         .preview_target()
         .and_then(|i| state.library.get(i))
@@ -112,17 +98,12 @@ pub(super) fn draw_songs_classic(state: &mut State, canvas: &mut Canvas, frame: 
             .preview_target()
             .and_then(|i| state.library.get(i))
             .map(|e| state.select.is_liked(e));
-        // Two pages side by side, as on a phone: the preview, and the leaderboard
-        // the button slides to.
         let t = state.mob.slide_board(canvas.dt_ms);
         let step = pw + 24.0;
-        // The page buttons sit under both pages, in what's left below the preview.
         let panel_h = preview_panel_height(panel_top, panel_end, PAGE_BUTTON_H);
         let clip = [x - 2.0, panel_top - 2.0, pw + 4.0, panel_h + 4.0];
         if t < 1.0 {
             let start = canvas.shapes.len();
-            // The way to the leaderboard is where the way back is on the board (its
-            // header's top right), so the mouse stays put going back and forth.
             let label = tr!("Leaderboard >", "ランキング >", "Рейтинг >");
             let bw = Canvas::text_width(7.0, label) + 24.0;
             state.preview.title_room = bw + 10.0;
@@ -144,8 +125,6 @@ pub(super) fn draw_songs_classic(state: &mut State, canvas: &mut Canvas, frame: 
             }
             state.preview.hide_end = false;
             state.preview.title_room = 0.0;
-            // An EPIC map: the music's spectrum round its pill, and on landing on it a
-            // glint across the panel and sparks out of the pill.
             if let Some([ex, ey]) = state.preview.epic_at {
                 let engine = state.audio.as_ref();
                 let fx = &mut state.epic_fx;
@@ -164,12 +143,9 @@ pub(super) fn draw_songs_classic(state: &mut State, canvas: &mut Canvas, frame: 
                 state.preview.epic_at,
                 render::animations(),
             );
-            // The panel as drawn: it shrinks to what it shows.
             let bottom = state.preview.panel_bottom.min(panel_top + panel_h);
             let panel = [x - t * step, panel_top, pw, bottom - panel_top];
             fx.burst.draw(canvas, panel, canvas.dt_ms);
-            // As the board's back button: 10 in from the frame, then the rows' scroll
-            // bar room (`board_tabs`, inside `pw - 28`).
             let (bx, by) = (x - t * step + pw - 18.0 - bw, panel_top + 10.0);
             let hit = hit::Hit::BoardPage;
             canvas.button(bx, by, bw, 20.0, label, 7.0, hit, false);
@@ -201,7 +177,6 @@ pub(super) fn draw_songs_classic(state: &mut State, canvas: &mut Canvas, frame: 
             format!("{}: {mods}", tr!("Mods", "Mod", "Моды"))
         };
         let random = tr!("Random", "ランダム", "Случайная");
-        // (label, hit, lit, share of the width). The Legacy layout has Mods on top.
         let mut buttons = vec![
             (
                 mods_label.as_str(),
@@ -224,8 +199,6 @@ pub(super) fn draw_songs_classic(state: &mut State, canvas: &mut Canvas, frame: 
             canvas.button(bx, by, bw, PAGE_BUTTON_H, &label, 8.0, hit, lit);
             bx += bw + 8.0;
         }
-        // The song list's right edge: the gap between the list's box (`ui`, ending
-        // at 28 + lw) and the panel (from 36 + lw), the grip in its middle.
         let dragging = matches!(state.split_drag, Some((hit::Hit::SplitList, ..)));
         if !phone {
             draw_divider(

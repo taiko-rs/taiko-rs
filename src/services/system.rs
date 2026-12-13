@@ -1,14 +1,9 @@
-//! The system around the game: the browser, the file manager, and the website's addresses.
-
 use crate::{offline, online};
 
-/// Opens a web page in the browser; false where that can't be done.
-/// Where a player's profile is on the website.
 pub(crate) fn profile_url(name: &str) -> String {
     format!("{}/u/{name}", online::WEBSITE)
 }
 
-/// A map's page on the website, by its hash.
 pub(crate) fn map_url(hash: u64) -> String {
     format!("{}/m/{hash:x}", online::WEBSITE)
 }
@@ -61,7 +56,6 @@ fn unix_url_opener(macos: bool) -> &'static str {
     if macos { "open" } else { "xdg-open" }
 }
 
-/// Opens folder `dir` in the file manager; false if none could be started.
 pub(crate) fn open_folder(dir: &std::path::Path) -> bool {
     let opener = if cfg!(windows) {
         "explorer"
@@ -78,7 +72,6 @@ pub(crate) fn open_folder(dir: &std::path::Path) -> bool {
         .is_ok()
 }
 
-/// `file://` URI for a local path.
 #[cfg(not(windows))]
 pub(crate) fn file_uri(path: &std::path::Path) -> String {
     let mut uri = String::from("file://");

@@ -1,18 +1,12 @@
-//! Loading a map to play it: the game is made when the map and its music are in.
-
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// A map on its way to being played.
 pub(crate) struct Loading {
     pub(crate) rx: Job<Loaded>,
     pub(crate) label: String,
     pub(crate) entry: usize,
-    /// The map time to start at (picked on the song select timeline), None: from the start.
     pub(crate) from: Option<f64>,
-    /// Optional practice end timestamp (picked on the song select timeline), None: to the end.
     pub(crate) to: Option<f64>,
-    /// A retry: the intro was heard already, so it's skipped.
     pub(crate) retry: bool,
 }
 
@@ -149,8 +143,6 @@ impl Screen for Loading {
     }
 }
 
-/// The game for a map that has loaded (`entry`'s chart and music), started from map time `from`
-/// or, `skip_intro`, just before its first note: the scene that plays it.
 pub(crate) fn start_game(
     state: &mut State,
     entry: usize,
@@ -161,7 +153,6 @@ pub(crate) fn start_game(
     track: Arc<Track>,
 ) -> Scene {
     let mods = std::mem::take(&mut state.pending_mods);
-    // Random: the replay's colouring, otherwise the configured repeatable seed.
     let seed = match &state.pending_replay {
         Some(r) => r.seed,
         None if mods.has(mods::Mod::Random) => state.cfg.random_seed,
@@ -209,13 +200,11 @@ pub(crate) fn start_game(
             game.view.banner = Some(format!("REPLAY  -  {}", r.player));
             game.set_replay(Some((r.inputs, 0)));
         }
-        // A test play from the editor keeps nothing.
         None if state.editor_back.is_some() => {
             game.set_record(false);
             game.view.test_play = true;
             game.view.banner = Some(State::test_banner(state.test_auto));
         }
-        // Full plays (not autoplay, not practice slice) are kept.
         None => {
             game.set_record(
                 (!state.auto || std::env::var_os("TAIKO_RECORD_AUTO").is_some())
@@ -226,7 +215,6 @@ pub(crate) fn start_game(
             if mods.has(mods::Mod::Autoplay) {
                 game.view.banner = Some("AUTOPLAY".into());
             }
-            // A marathon goes on past a fail.
             if state.cfg.fail_restart && state.journey.marathon.is_none() {
                 game.set_fail_linger(FAIL_RESTART_LINGER);
             }

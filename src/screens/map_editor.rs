@@ -1,30 +1,17 @@
-//! The map editor, editing one difficulty (`editor::view::View`).
-
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// What the editor's frame asks for, done once the frame is drawn.
 #[derive(Default)]
 pub(crate) struct Out {
-    /// Its music again at another speed: the map and the speed.
     pub(crate) reload: Option<(usize, f64)>,
-    /// A test play of the map, from a map time.
     pub(crate) test: Option<(usize, Option<f64>)>,
-    /// Its folder opened.
     pub(crate) folder: Option<PathBuf>,
-    /// A file renamed: from, to.
     pub(crate) renamed: Option<(PathBuf, PathBuf)>,
-    /// Maps that came into its folder or left it.
     pub(crate) folder_news: Option<folder_watch::Changes>,
-    /// A new difficulty of the set from the map at this path (of this library entry): with its
-    /// notes, or empty.
     pub(crate) new_diff: Option<(PathBuf, usize, bool)>,
-    /// Another difficulty of the set to open (of this library entry's set), with the upload
-    /// window's note to show there.
     pub(crate) open: Option<(PathBuf, usize, Option<String>)>,
 }
 
-/// The map editor.
 pub(crate) struct MapEditor {
     pub(crate) view: Box<editor::view::View>,
     pub(crate) out: Out,
@@ -86,7 +73,6 @@ impl Screen for MapEditor {
         true
     }
 
-    /// A name, a chat line or a text block's words: the input method (IME) is let in for them.
     fn typing(&self) -> bool {
         self.view.wants_text()
     }
@@ -100,7 +86,6 @@ impl Screen for MapEditor {
             ..
         } = key;
         let view = &mut self.view;
-        // A text block's words come as text; Enter, Esc and Backspace still as keys.
         if view.wants_text()
             && let Some(t) = text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control))
         {
@@ -126,7 +111,6 @@ impl Screen for MapEditor {
 
     fn draw(&mut self, state: &mut State, canvas: &mut Canvas, frame: &Frame) -> Option<Scene> {
         let view = &mut self.view;
-        // Uploading needs the game's account on our own server.
         let token = (online::is_official(&state.cfg.online_server)
             && !state.cfg.online_token.is_empty())
         .then_some(&state.cfg.online_token);
@@ -174,7 +158,6 @@ impl Screen for MapEditor {
         }
         self.out.folder = view.take_folder_request();
         self.out.renamed = view.take_renamed();
-        // Maps dropped into its folder (or taken out) join the list as they come.
         if let Some(dir) = view.ed.path.parent() {
             if state.folder_watch.as_ref().map(|w| w.folder()) != Some(dir) {
                 state.folder_watch = Some(folder_watch::Watch::new(dir, frame.now));
@@ -191,7 +174,6 @@ impl Screen for MapEditor {
             if let Some(dir) = view.ed.path.parent().map(Path::to_path_buf) {
                 state.left_editor_folder(&dir);
             }
-            // It may have been sent just frame.now: ask which sets are custom again.
             state.custom_asked = None;
             return Some(SongSelect::scene());
         }

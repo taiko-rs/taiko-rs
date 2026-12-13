@@ -1,16 +1,8 @@
-//! Crash reports: the panic hook, Windows' native crashes, the crash window, and sending
-//! last time's report in.
-
 #[allow(unused_imports)]
 use crate::*;
 
-/// The latest crash's report, kept until the next start has offered to copy it.
 pub(super) const CRASH_REPORT: &str = "crash-report.txt";
 
-/// A crash leaves `crash.log` next to the scores (release builds on Windows have no console to
-/// print it to), and the report on its own for the next start to offer (`crash_report`). On
-/// Windows the report also goes on the clipboard and a message box says to send it in, since
-/// the game just vanishes otherwise.
 pub(super) fn log_crashes() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -27,8 +19,6 @@ pub(super) fn log_crashes() {
             std::backtrace::Backtrace::force_capture(),
             crash_context(),
         );
-        // A release build's backtrace has no names on Windows: where each frame is, for
-        // finding them with that build's .pdb (docs/ci.md).
         #[cfg(windows)]
         let text = format!("{text}{}", native_crashes::frames());
         if let Some(dir) = config::data_dir() {
@@ -45,7 +35,6 @@ pub(super) fn log_crashes() {
             }
         }
         default(info);
-        // Only where a panic ends the game (release builds): a debug build's caught one isn't a crash.
         #[cfg(all(windows, panic = "abort"))]
         {
             // A clipboard of its own: the game's may be what was held when it crashed.
@@ -67,12 +56,6 @@ pub(super) fn log_crashes() {
     }));
 }
 
-/// Windows crashes that aren't panics: an access violation (often in a graphics or audio driver),
-/// a stack overflow, an abort. The panic hook never sees those, and a release build has no
-/// console, so the game just vanished with nothing left behind. Now what it printed goes to
-/// `game.log` (the last run's is kept as `game-prev.log`), and an unhandled exception leaves the
-/// same `crash.log` entry and next-start report a panic does, with the exception's code, where
-/// it happened (which module) and the end of the log.
 #[cfg(windows)]
 pub(crate) mod native_crashes {
     use std::ffi::c_void;
@@ -121,8 +104,7 @@ pub(crate) mod native_crashes {
         let _ = std::fs::rename(&log, dir.join("game-prev.log"));
         if let Ok(file) = std::fs::File::create(&log) {
             use std::os::windows::io::IntoRawHandle;
-            // std looks the handle up on every write, so eprintln! lands in the file from here
-            // on, and so does std's own last word on a stack overflow or an abort.
+            // std queries STD_ERROR_HANDLE on every write, so this redirects eprintln! and std abort output.
             // SAFETY: the handle is a file we own and never close (it lives as long as the game).
             unsafe {
                 SetStdHandle(STD_ERROR_HANDLE, file.into_raw_handle());
@@ -133,7 +115,6 @@ pub(crate) mod native_crashes {
         unsafe {
             SetUnhandledExceptionFilter(Some(filter));
         }
-        // To see this work: a crash of the kind a driver has.
         if std::env::var_os("TAIKO_TEST_NATIVE_CRASH").is_some() {
             eprintln!("crashing on purpose (TAIKO_TEST_NATIVE_CRASH)");
             // SAFETY: not safe at all, on purpose: it's the access violation being tested.
@@ -164,8 +145,6 @@ pub(crate) mod native_crashes {
         ) -> u16;
     }
 
-    /// This thread's stack as `frames: taiko-rs.exe+0x1a2b3c ...` (the module and offset of
-    /// each return address): files and lines with the build's .pdb (docs/ci.md).
     pub fn frames() -> String {
         let mut frames = [std::ptr::null_mut::<c_void>(); 62];
         // SAFETY: the buffer holds the 62 frames asked for.
@@ -186,7 +165,6 @@ pub(crate) mod native_crashes {
         out
     }
 
-    /// The DLL or exe `address` is in, and how far into it.
     fn module_of(address: *const c_void) -> String {
         let mut module = std::ptr::null_mut();
         // SAFETY: plain lookups with a valid out pointer and buffer.
@@ -242,7 +220,6 @@ pub(crate) mod native_crashes {
         if to_dx12 {
             crate::app::gpu::gpu_start::hook_crashed();
         }
-        // What the game printed last: the screen, the audio device, the map...
         if let Ok(log) = std::fs::read_to_string(dir.join("game.log")) {
             let lines: Vec<&str> = log.lines().collect();
             text.push_str("last lines of game.log:\n");
@@ -280,12 +257,10 @@ pub(crate) mod native_crashes {
             what(record.code),
             record.code
         ));
-        // Windows' own handling goes on (its error report, and the end of the process).
         CONTINUE_SEARCH
     }
 }
 
-/// A message box (Windows), there even without a window of the game's.
 #[cfg(windows)]
 pub(super) fn crash_box(text: &str) {
     #[link(name = "user32")]
@@ -316,16 +291,11 @@ pub(super) fn crash_box(text: &str) {
     }
 }
 
-/// Whether a crash's report goes to the server on the next start (`Config::send_crash_reports`),
-/// for the crash handlers, which can't reach the config.
 pub(crate) static SEND_CRASH_REPORTS: AtomicBool = AtomicBool::new(true);
 
-/// What the game is running on (the graphics card and API), for crash reports: set once the
-/// graphics have started.
 pub(super) static CRASH_CONTEXT: OnceLock<String> = OnceLock::new();
 
-/// The screen (and map and mods) when it crashed: set as screens change, never under the
-/// state's lock (the crashing thread may hold that one).
+// Never taken under the state lock, since the crashing thread may hold it.
 pub(crate) static CRASH_SCENE: Mutex<String> = Mutex::new(String::new());
 
 pub(super) fn crash_context() -> String {
@@ -342,8 +312,6 @@ pub(super) fn crash_context() -> String {
     out
 }
 
-/// The crash window's words on what happens to the report: `otherwise` is how to send it in
-/// by hand, when the game doesn't.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn crash_box_words(otherwise: &str) -> String {
     if SEND_CRASH_REPORTS.load(Ordering::Relaxed) {
@@ -364,11 +332,8 @@ fn trim_report(text: String) -> String {
     format!("{}{SEPARATOR}{}", &text[..head], &text[tail..])
 }
 
-/// Sends last time's crash report to the server in the background: true when it's on its way.
-/// The player's folder names and system user name are taken out first (`scrub_report`).
 pub(crate) fn send_crash_report(server: &str, report: &str) -> bool {
     if update::BUILD.is_none() {
-        // A local build's crashes are the developer's own, seen already.
         return false;
     }
     let text = trim_report(scrub_report(report, &system_user_name()));
@@ -387,13 +352,10 @@ pub(crate) fn send_crash_report(server: &str, report: &str) -> bool {
     true
 }
 
-/// A crash report as it may leave the computer: no user folders in its paths
-/// (`online::scrub_paths`) and no system user name (`user`) anywhere else.
 pub(crate) fn scrub_report(report: &str, user: &str) -> String {
     online::scrub_user_name(&online::scrub_paths(report), user)
 }
 
-/// Who is logged in to the system: `USERNAME` on Windows, `USER` or `LOGNAME` elsewhere.
 fn system_user_name() -> String {
     ["USERNAME", "USER", "LOGNAME"]
         .iter()
@@ -401,7 +363,6 @@ fn system_user_name() -> String {
         .unwrap_or_default()
 }
 
-/// The report of a crash last time that hasn't been offered yet (and forgets it).
 pub(super) fn crash_report() -> Option<String> {
     let file = config::data_dir()?.join(CRASH_REPORT);
     let text = std::fs::read_to_string(&file).ok()?;
@@ -409,9 +370,6 @@ pub(super) fn crash_report() -> Option<String> {
     Some(text).filter(|t| !t.trim().is_empty())
 }
 
-/// Writes one log line to `stderr` without panicking on I/O errors such as a closed pipe
-/// (`EPIPE`, os error 32 on Linux/macOS when a launcher closes its read end) or a disconnected
-/// terminal (`EIO`).
 pub(crate) fn write_stderr_line(args: std::fmt::Arguments<'_>) {
     let mut err = std::io::stderr().lock();
     write_line_ignoring_errors(&mut err, args);
@@ -442,7 +400,6 @@ mod stderr_tests {
         let mut fds = [0 as libc::c_int; 2];
         // SAFETY: `fds` is a valid 2-element array for `pipe(2)`.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-        // Close the read end so writes to `fds[1]` fail with EPIPE.
         // SAFETY: `fds[0]` is an open descriptor owned by this test.
         assert_eq!(unsafe { libc::close(fds[0]) }, 0);
         // SAFETY: `fds[1]` is an open descriptor exclusively owned by `writer`.

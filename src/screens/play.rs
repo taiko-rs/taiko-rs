@@ -1,13 +1,8 @@
-//! A song played on its own (`PlayScreen`), and drawing around a play: the replay bar and its
-//! pause button, watching everyone, and the quick restarts after a fail.
-
 use super::results::{ResultsScreen, map_gives_pp, results_job, results_title, submit_score};
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 use std::sync::mpsc::{self, Receiver};
 
-/// The Discord status line for a map played from Journey says so: loading, playing and its
-/// results read "Journey: ..." so friends see the session, not a lone map.
 pub(crate) fn journey_presence(state: &State, doing: String) -> String {
     if state.playing_journey() {
         tr!("Journey: {doing}", "ジャーニー: {doing}", "Journey: {doing}"; [] [doing])
@@ -16,7 +11,6 @@ pub(crate) fn journey_presence(state: &State, doing: String) -> String {
     }
 }
 
-/// A pause button's label, `held` or going.
 pub(crate) fn pause_label(held: bool) -> &'static str {
     if held {
         tr!("Play", "再生", "Играть")
@@ -25,16 +19,11 @@ pub(crate) fn pause_label(held: bool) -> &'static str {
     }
 }
 
-/// A pause button's width: the same with either label, so nothing moves when it's pressed.
 pub(crate) fn pause_width() -> f32 {
     Canvas::text_width(7.0, pause_label(true)).max(Canvas::text_width(7.0, pause_label(false)))
         + 12.0
 }
 
-/// Replays: a timeline along the bottom of the screen to click or drag through, over the
-/// map's difficulty with the replay's misses marked. Returns the bar's rect (virtual units) for
-/// `replay_seek_at`.
-/// `grow`: how far it has grown towards its hovered height (0 to 1), kept between frames.
 pub(crate) fn draw_replay_bar(
     c: &mut Canvas,
     game: &Game,
@@ -46,7 +35,6 @@ pub(crate) fn draw_replay_bar(
     let (start, end) = game.span();
     let label = format!("{} / {}", fmt_time(game.time()), fmt_time(end));
     let y = 456.0;
-    // Its buttons, then the time and the timeline.
     let mut left = 18.0;
     for (text, bw, hit) in [
         (pause_label(game.held()), pause_width(), KeyCode::Space),
@@ -68,11 +56,8 @@ pub(crate) fn draw_replay_bar(
     let shown = format!("{speed:.2}x");
     c.text(left + 2.0, y - 3.5, 7.0, rgba(0xc8c8d8, 1.0), &shown);
     left += Canvas::text_width(7.0, "0.00x") + 12.0;
-    // Sized for the longest label so the bar doesn't twitch as the time changes.
     let lw = Canvas::text_width(7.0, &format!("{} / {}", fmt_time(end), fmt_time(end)));
     let (x, bw) = (left + lw + 10.0, w - 18.0 - (left + lw + 10.0));
-    // The strip: difficulty bars standing on `base`, misses over them. Hovered or dragged, it
-    // grows upwards to show more.
     let base = y + 1.0;
     let hover_at = |gh: f32| [x, base - gh, bw, gh + 2.0];
     let now_rect = hover_at(17.0 + *grow * 13.0);
@@ -100,7 +85,6 @@ pub(crate) fn draw_replay_bar(
         1.0,
     );
     if let Some((graph, misses)) = game.replay_timeline() {
-        // Kiai tinted, as on song select's graph.
         for &(s, e) in &graph.kiai {
             let (kx0, kx1) = (x_of(s), x_of(e));
             c.rect(kx0, top, (kx1 - kx0).max(1.0), gh, rgba(0xff8a3d, 0.12));
@@ -119,8 +103,6 @@ pub(crate) fn draw_replay_bar(
             let colour = rgba(preview::strain_colour(v), if played { 1.0 } else { 0.55 });
             c.rect(bx, base - 1.0 - bh, (bar_w - 0.5).max(0.5), bh, colour);
         }
-        // Each miss: a glowing dot on the strip's top edge and a fine line down to the bars;
-        // the ones still ahead are dimmed, like the bars.
         const MISS: u32 = 0xff4d6a;
         for &t in misses {
             let mx = x_of(t);
@@ -148,16 +130,11 @@ pub(crate) fn draw_replay_bar(
             "Влево/вправо или тяните: перемотка   Пробел: пауза   Вверх/вниз: скорость"
         ),
     );
-    // The playhead: a white line a little taller than the strip.
     let hx = x + bw * f;
     c.rect(hx - 0.75, top - 2.0, 1.5, gh + 4.0, rgba(0xffffff, 0.95));
     rect
 }
 
-/// Every spectated player at once: one lane per player, stacked, with their numbers.
-/// Each player's strip shows where they play: the lane, or wherever the mods take it (rails,
-/// Multiverse's playfield in focus...), fitted in and followed smoothly. `zones` keeps what each
-/// strip shows between frames; `dt` is the time since the last one (s).
 pub(crate) fn draw_spectate_all(
     c: &mut Canvas,
     games: &mut [(u32, Box<Play>)],
@@ -233,8 +210,7 @@ pub(crate) fn draw_spectate_lane(
     let start = c.shapes.len();
     let camera_width = width * band_h / height;
     c.width = camera_width / zoom;
-    // Widening the viewport also speeds up osu! scroll. Keep the original note spacing so
-    // shrinking the lane shows more of the chart ahead.
+    // Rescale osu! scroll so widening the viewport does not change note spacing.
     let scroll = scroll * (game::osu_speed_scale(camera_width) / game::osu_speed_scale(c.width));
     game.draw_playfield(c, scroll);
     let plain = [0.0, band_top, c.width, band_h];
@@ -264,35 +240,24 @@ pub(crate) fn draw_spectate_lane(
     c.clip_since(start, x, y, width, height - 2.0);
 }
 
-/// Seconds the FAILED sign shows before a Sudden Death / Perfect fail starts the map over.
 pub(crate) const FAIL_RESTART_LINGER: f64 = 0.6;
 
-/// Whether a play that just ended starts over instead of showing results: one of the player's own
-/// (not a replay) failed by Sudden Death / Perfect, with `Config::fail_restart` on.
 pub(crate) fn fail_restarts(cfg: &Config, game: &Game) -> bool {
     cfg.fail_restart && game.failed_early() && game.replay().is_none()
 }
 
-/// What a play's frame asks for, done once the frame is drawn.
 #[derive(Default)]
 pub(crate) struct Out {
-    /// A screenshot of this frame, by name.
     pub(crate) capture: Option<String>,
-    /// A test play from the editor is over: back to the editor.
     pub(crate) test_over: bool,
-    /// A failed play starts over at once.
     pub(crate) fail_restart: bool,
 }
 
-/// A song played on its own (by the player, a replay or autoplay); its game is `State::play`.
-/// How long a marathon lets a song go on past its last note.
 const MARATHON_OUTRO_MS: f64 = 1000.0;
 
 pub(crate) struct PlayScreen {
     pub(crate) entry: usize,
-    /// Where the play started (map time), None: from the start.
     pub(crate) from: Option<f64>,
-    /// Optional practice end timestamp (map time), None: to the end.
     pub(crate) to: Option<f64>,
     pub(crate) out: Out,
 }
@@ -408,7 +373,6 @@ impl Screen for PlayScreen {
                 }
                 return;
             }
-            // Drum keys never come here: `State::key_inner` gives them to the game first.
             if watching && matches!(code, KeyCode::ArrowUp | KeyCode::ArrowDown) {
                 state.step_replay_speed(if code == KeyCode::ArrowUp { 1 } else { -1 });
                 return;
@@ -452,8 +416,6 @@ impl Screen for PlayScreen {
                     return;
                 };
                 match code {
-                    // After the last note there's nothing left to pause: straight to the
-                    // results.
                     KeyCode::Escape if game.skip_outro() => {}
                     KeyCode::Escape => game.pause(sound(&state.audio)),
                     KeyCode::Space if watching => game.toggle_held(sound(&state.audio)),
@@ -478,8 +440,6 @@ impl Screen for PlayScreen {
                     state.restart_map();
                 }
             }
-            // Journey's Non-stop / Marathon: veto the map up next, only while the up-next card is
-            // actually visible (during breaks or near the end of the map).
             KeyCode::KeyN
                 if state.playing_journey()
                     && state.cfg.journey_flow != crate::config::JourneyFlow::Off
@@ -500,8 +460,6 @@ impl Screen for PlayScreen {
         let area_backdrop = state.area_backdrop(state.bg_brightness > 0.0);
         let marathon = state.journey.marathon.is_some() && state.journey.in_play;
         if marathon {
-            // The maps after this one keep coming in (and downloading) meanwhile, and the next
-            // one loads towards the end of this one.
             state.journey_tick_quiet();
             let near = state
                 .play
@@ -515,14 +473,12 @@ impl Screen for PlayScreen {
                 state.marathon_preload(time, last);
             }
         }
-        // The speed the map after this one plays at, for its "Up next" card.
         let up_next_speed = state.journey_play_speed(1).0;
         let watching = state
             .play
             .as_deref()
             .is_some_and(|g| state.watching_play(g));
         let game = state.play.as_deref_mut()?;
-        // A marathon doesn't wait out a song past its last note.
         if marathon
             && game.replay().is_none()
             && game.can_skip_outro()
@@ -541,7 +497,7 @@ impl Screen for PlayScreen {
         }
         if let Some(sm) = &mut state.smooth {
             if game.paused().is_some() {
-                // A frozen clock isn't jitter; restart the frame-to-frame comparison on resume.
+                // Frozen clock is not jitter; reset frame-to-frame comparison on resume.
                 sm.break_sequence();
             } else {
                 let wall = frame.now.duration_since(state.started).as_secs_f64() * 1000.0;
@@ -560,7 +516,6 @@ impl Screen for PlayScreen {
                 );
             }
         }
-        // Offset advice is for live play (and its line would sit on the replay timeline).
         game.view.show_offset_hint =
             state.cfg.show_offset_hint && state.cfg.show_map_info && !watching;
         game.view.replaying = watching;
@@ -617,8 +572,6 @@ impl Screen for PlayScreen {
             let next = state.journey.queue.get(1).map(|q| &q.item);
             crate::screens::journey::draw_up_next(canvas, next, up_next_speed, up_next_alpha);
         }
-        // A marathon's combo goes on from map to map. Keep the chip steadily visible during live
-        // play (even at x0 after a miss) so it never flickers in and out.
         if marathon && let Some(m) = &mut state.journey.marathon {
             let st = game.stats();
             let own = game.replay().is_none()
@@ -672,15 +625,11 @@ impl Screen for PlayScreen {
         }
         let game = state.play.as_deref_mut()?;
         if done && state.editor_back.is_some() {
-            // A test play has no results: back to the editor.
             self.out.test_over = true;
         } else if done && !marathon && fail_restarts(&state.cfg, game) {
-            // Failed plays aren't kept anyway: straight into the next try.
             self.out.fail_restart = true;
         } else if done {
-            // Auto-save a cached Marathon map before recording the replay and spawning background
-            // jobs (results_job, submit_score) so every path points to the permanent library folder
-            // with no race on the temporary cache directory.
+            // Save cached Marathon map before recording replay or spawning background jobs to avoid cache-dir races.
             let mut marathon_auto_saved = false;
             if marathon && state.cfg.journey_marathon_save && state.journey.playing_cached.is_some()
             {
@@ -701,12 +650,10 @@ impl Screen for PlayScreen {
             results.seed = Some(game.seed());
             results.watched = game.replay_of().clone();
             results.failed = failed;
-            // The player's own play, logged in: they can say whether the map is for them.
             let own = game.replay().is_none()
                 && !state.auto
                 && !game.mods().has(mods::Mod::Autoplay)
                 && state.editor_back.is_none();
-            // TJA charts stay on this computer: nobody to tell.
             if own && !state.cfg.online_token.is_empty() && !state.library[self.entry].is_tja() {
                 let e = &state.library[self.entry];
                 results.vote_on = Some(online::PlayedMap {
@@ -715,8 +662,6 @@ impl Screen for PlayScreen {
                     set_id: e.set_id(),
                 });
             }
-            // The song plays on under the results (not after a fail that stopped it),
-            // from the preview point again once it ends.
             if !game.failed_early() && state.audio.is_some() {
                 let preview = game.map().meta.preview_time;
                 let again = if preview >= 0.0 {
@@ -772,8 +717,6 @@ impl Screen for PlayScreen {
                     let e = &state.library[self.entry];
                     let replay =
                         build_replay(&state.cfg.mp_name, state.cfg.rate_keep_pitch, e, game);
-                    // Only until the next fail, unless the player keeps it: a failed play never
-                    // ranks or goes online.
                     match scores::save_last_failed(&replay) {
                         Ok(file) => {
                             results.replay = Some(file);
@@ -802,7 +745,6 @@ impl Screen for PlayScreen {
                     }
                 }
             }
-            // A marathon has no results: on to the next map.
             if marathon {
                 let game = state.play.as_deref()?;
                 let st = game.stats();
@@ -837,7 +779,6 @@ impl Screen for PlayScreen {
     }
 }
 
-/// Outcome of keeping and optionally submitting a passed play.
 pub(crate) struct SettledPlay {
     pub(crate) pp: Option<f64>,
     pub(crate) replay_file: Option<PathBuf>,
@@ -845,7 +786,6 @@ pub(crate) struct SettledPlay {
     pub(crate) submit_key: Option<String>,
 }
 
-/// Starts background play-mark and pp preparation for an eligible play, or clears any stale ones.
 pub(crate) fn prepare_score_work(state: &mut State, entry: usize, game: &Play, eligible: bool) {
     state.play_mark = (eligible
         && state.play_marks
@@ -879,7 +819,6 @@ pub(crate) fn prepare_score_work(state: &mut State, entry: usize, game: &Play, e
     };
 }
 
-/// None when the server didn't answer with one.
 fn request_play_mark(
     server: String,
     token: String,
@@ -897,7 +836,6 @@ fn request_play_mark(
     rx
 }
 
-/// Records the clear lamp for `State::play` on `entry` when its mods are clear-eligible.
 pub(crate) fn record_clear_lamp(state: &mut State, entry: usize) {
     let Some(game) = state.play.as_deref() else {
         return;
@@ -947,8 +885,6 @@ fn build_replay(player: &str, keep_pitch: bool, e: &Entry, game: &mut Game) -> s
     }
 }
 
-/// Saves a passed play's local replay, calculates its pp, and submits it online when ranked and
-/// logged in.
 pub(crate) fn settle_passed_play(
     state: &mut State,
     entry: usize,
@@ -989,8 +925,6 @@ pub(crate) fn settle_passed_play(
     if ranked_play {
         crate::ura::whole_play(&state.cfg, replay.accuracy);
     }
-    // Whole plays go to the online leaderboards too, when logged in; TJA charts'
-    // only to a server with TJA boards, else they stay on this computer.
     let submitted =
         ranked_play && !state.cfg.online_token.is_empty() && (!is_tja || state.tja_boards);
     let submit_key = if submitted {
@@ -1077,7 +1011,6 @@ pub(crate) fn settle_passed_play(
             waiting_mark,
             false,
         ));
-        // Counted with the play itself.
         state.playing = None;
         state
             .online_boards

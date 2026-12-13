@@ -1,6 +1,3 @@
-//! The settings screen, and what it shows and parses: the words of its values and choices,
-//! its folder paths, and what a typed setting means.
-
 use std::path::PathBuf;
 
 use winit::keyboard::KeyCode;
@@ -9,7 +6,6 @@ use super::screen::{Frame, Key, Screen};
 use crate::config;
 use crate::*;
 
-/// A setting that's on.
 pub(crate) fn on_text() -> &'static str {
     tr!("on", "オン", "вкл")
 }
@@ -18,7 +14,6 @@ pub(crate) fn off_text() -> &'static str {
     tr!("off", "オフ", "выкл")
 }
 
-/// No key, no choice.
 pub(crate) fn none_text() -> &'static str {
     tr!("none", "なし", "нет")
 }
@@ -31,7 +26,6 @@ pub(crate) fn enter_to_start() -> &'static str {
     tr!("Enter to start", "Enterで開始", "Enter — начать")
 }
 
-/// taiko.rs's own skin.
 pub(crate) fn built_in_text() -> &'static str {
     tr!("built-in", "内蔵", "встроенный")
 }
@@ -44,17 +38,14 @@ pub(crate) fn scroll_in_select() -> &'static str {
     )
 }
 
-/// The list's choice to type a folder's path.
 pub(crate) fn type_path() -> String {
     tr!("Type a path", "パスを入力", "Ввести путь").into()
 }
 
-/// The list's choice to pick a folder in the system's dialog.
 pub(crate) fn browse_text() -> String {
     tr!("Browse...", "参照...", "Обзор...").into()
 }
 
-/// A path for a settings row: its last two folders.
 pub(crate) fn short_path(dir: &std::path::Path) -> String {
     let parts: Vec<_> = dir.components().collect();
     if parts.len() <= 3 {
@@ -64,7 +55,6 @@ pub(crate) fn short_path(dir: &std::path::Path) -> String {
     format!("...{}{}", std::path::MAIN_SEPARATOR, tail.display())
 }
 
-/// A character typed into a playfield size: a digit, or `x` between width and height.
 pub(crate) fn size_char(code: KeyCode) -> Option<char> {
     use KeyCode::*;
     let digits = [
@@ -79,8 +69,6 @@ pub(crate) fn size_char(code: KeyCode) -> Option<char> {
     matches!(code, KeyX | Space | NumpadMultiply).then_some('x')
 }
 
-/// A typed setting value as a number: units after it ("ms", "%", "x") are fine, a comma works
-/// as the decimal point, and "off" / "unlimited" are 0.
 pub(crate) fn parse_number(text: &str) -> Option<f64> {
     let t = text.trim().to_lowercase();
     if ["off", "unlimited", "none", "выкл", "нет", "オフ"].contains(&t.as_str()) {
@@ -94,7 +82,6 @@ pub(crate) fn parse_number(text: &str) -> Option<f64> {
     num.parse().ok().filter(|n: &f64| n.is_finite())
 }
 
-/// What the offset scale setting shows for `scale`.
 pub(crate) fn offset_scale_name(scale: config::OffsetScale) -> &'static str {
     match scale {
         config::OffsetScale::Osu => "osu!",
@@ -102,8 +89,6 @@ pub(crate) fn offset_scale_name(scale: config::OffsetScale) -> &'static str {
     }
 }
 
-/// The settings screen; the scene it was opened over is `State::behind`, where code that asks
-/// about it (a song paused behind it, the menu it came from) finds it while it runs.
 pub(crate) struct SettingsScreen;
 
 impl SettingsScreen {

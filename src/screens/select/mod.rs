@@ -1,5 +1,3 @@
-//! The song select.
-
 pub(crate) mod collections;
 pub(crate) mod delete;
 pub(crate) mod leaderboard;

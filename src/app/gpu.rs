@@ -1,14 +1,6 @@
-//! Which graphics API the game draws with, what a crashed start of them leaves behind, and
-//! the programs that hook into the drawing (and crash there).
-
 #[allow(unused_imports)]
 use crate::*;
 
-/// The graphics APIs to draw with, from the `graphics_api` setting. "auto" is DX12 on Windows
-/// (whatever the card: Vulkan drivers there have crashed on start, Intel's igvk64.dll on a UHD
-/// 630 among them) unless no card has it, and wgpu's choice (Vulkan first) elsewhere. After a
-/// Windows start that never got going (`gpu_start`), the setting steps through
-/// `startup_crash_fallback` (`auto`/`dx12` -> `vulkan` -> `gl`).
 pub fn graphics_backends(api: &str) -> wgpu::Backends {
     match api {
         "vulkan" => wgpu::Backends::VULKAN,
@@ -42,10 +34,6 @@ pub(super) fn auto_backends() -> wgpu::Backends {
     wgpu::Backends::all()
 }
 
-/// Next graphics API to try on Windows after the last start crashed in the graphics driver
-/// (`gpu_start::failed_last_time`): `auto` (DX12) -> `vulkan` -> `gl`, and explicit
-/// `dx12` -> `vulkan` -> `gl`. Returns `None` once the chain is exhausted (`gl` or unknown)
-/// so a machine where every backend fails does not cycle back to an earlier crashing one.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn startup_crash_fallback(api: &str) -> Option<&'static str> {
     match api {
@@ -55,13 +43,8 @@ pub(super) fn startup_crash_fallback(api: &str) -> Option<&'static str> {
     }
 }
 
-/// A start of the graphics that crashes (in the driver, where nothing of ours runs) leaves its
-/// mark behind: `gpu-start` in the data folder, written before the graphics start and removed
-/// once frames have been going for a few seconds. The next start finds it and steps to the next
-/// backend (`startup_crash_fallback`).
 pub(crate) mod gpu_start {
     const FILE: &str = "gpu-start";
-    /// Frames drawn before the start counts as having worked.
     pub const FRAMES: u32 = 180;
 
     fn path() -> Option<std::path::PathBuf> {
@@ -89,8 +72,6 @@ pub(crate) mod gpu_start {
         }
     }
 
-    /// The mark of a crash in an overlay or capture hook while drawing with Vulkan on "auto"
-    /// (`native_crashes`): the next start takes DX12.
     const HOOK_FILE: &str = "vulkan-hook-crash";
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -103,17 +84,12 @@ pub(crate) mod gpu_start {
         }
     }
 
-    /// Whether the last run ended that way (and forgets it).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn hook_crashed_last_time() -> bool {
         crate::config::data_dir().is_some_and(|d| std::fs::remove_file(d.join(HOOK_FILE)).is_ok())
     }
 }
 
-/// Programs that put their own code into the game's drawing (game capture, overlays) and
-/// sometimes crash there, as (module, what it is). OBS's game capture crashed a game drawing
-/// with Vulkan: graphics-hook64.dll, hooked into the present, made a D3D11 device for its shared
-/// texture and dxcore.dll read 0xffffffffffffffff.
 pub(super) const DRAWING_HOOKS: [(&str, &str); 4] = [
     ("graphics-hook64.dll", "OBS's game capture"),
     ("gameoverlayrenderer64.dll", "the Steam overlay"),
@@ -121,7 +97,6 @@ pub(super) const DRAWING_HOOKS: [(&str, &str); 4] = [
     ("rtsshooks64.dll", "RivaTuner (RTSS)"),
 ];
 
-/// The first of `DRAWING_HOOKS` in a crash's `frames:` line.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn drawing_hook(frames: &str) -> Option<(&'static str, &'static str)> {
     let frames = frames.to_ascii_lowercase();
@@ -133,7 +108,6 @@ pub(super) fn drawing_hook(frames: &str) -> Option<(&'static str, &'static str)>
     })
 }
 
-/// What the crash window says to do about a crash in `who`.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn drawing_hook_advice(who: &str, dll: &str, to_dx12: bool, vulkan: bool) -> String {
     let mut out = format!(
@@ -154,11 +128,8 @@ pub(super) fn drawing_hook_advice(who: &str, dll: &str, to_dx12: bool, vulkan: b
     out
 }
 
-/// Drawing with Vulkan because `graphics_api` is "auto": a crash in a hook then moves the next
-/// start to DX12.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) static VULKAN_ON_AUTO: AtomicBool = AtomicBool::new(false);
-/// Drawing with Vulkan at all (for the crash window's advice).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) static VULKAN: AtomicBool = AtomicBool::new(false);
 
@@ -215,7 +186,6 @@ mod drawing_hook_tests {
         assert_eq!(startup_crash_fallback("metal"), None);
         assert_eq!(startup_crash_fallback(""), None);
 
-        // Consecutive driver crashes on Windows walk auto -> vulkan -> gl and never cycle back.
         let mut api = "auto";
         let mut chain = Vec::new();
         while let Some(next) = startup_crash_fallback(api) {

@@ -1,6 +1,3 @@
-//! Watching a multiplayer match in progress, `SPECTATE_DELAY` behind it: one game per player,
-//! fed with their presses.
-
 use super::event_chat::EventChat;
 use super::lobby::Lobby;
 use super::mp_results::MpResults;
@@ -11,9 +8,7 @@ use crate::multiplayer::map_label;
 use crate::*;
 use taiko_proto::last_man::Standing;
 
-/// How far behind the live match spectators watch, so players' presses arrive in time.
 pub(crate) const SPECTATE_DELAY: Duration = Duration::from_millis(1500);
-/// How long a Last Man round that stopped may still play out for its watchers.
 const LAST_MAN_LINGER: Duration = Duration::from_secs(8);
 
 enum WatchTile<'a> {
@@ -74,38 +69,25 @@ impl WatchGrid {
 pub(crate) struct SpectateView {
     pub(crate) rx: Job<Loaded>,
     pub(crate) loaded: Option<(Beatmap, Arc<Track>)>,
-    /// When the match started (local clock), its start point and speed.
     pub(crate) start: Instant,
     pub(crate) from: Option<f64>,
     pub(crate) rate: f64,
     pub(crate) mods: Mods,
-    /// The match's map as the room named it, with the host's mod settings.
     pub(crate) map: net::MapInfo,
     pub(crate) players: Vec<(u32, String)>,
-    /// One game per player, fed with their presses.
     pub(crate) games: Vec<(u32, Box<Play>)>,
-    /// The player shown, or None for everyone at once.
     pub(crate) focus: Option<u32>,
-    /// Presses that arrived before the games existed.
     pub(crate) pending: std::collections::HashMap<u32, Vec<(f64, u8)>>,
-    /// Players who skipped the intro; once all have, so does the view.
     pub(crate) skipped: std::collections::HashSet<u32>,
     pub(crate) skip_done: bool,
-    /// When the server says the intro was skipped (local clock); None: as it happens.
     pub(crate) skipped_at: Option<Instant>,
-    /// Watching everyone: what each player's strip shows (see `draw_spectate_all`), and when it
-    /// was last drawn.
     pub(crate) zones: Vec<[f32; 4]>,
     pub(crate) zones_at: Option<Instant>,
-    /// The match is over (the results came); we're `SPECTATE_DELAY` behind, so the last seconds
-    /// are still to be watched.
     pub(crate) ended: Option<Instant>,
-    /// The Last Man round that stopped while we watched, whose results follow once we have.
     pub(crate) finale: Option<u8>,
 }
 
 impl SpectateView {
-    /// When every player has skipped the intro, skips it too, staying `SPECTATE_DELAY` behind.
     pub(crate) fn follow_skip(&mut self, audio: Option<&audio::Engine>, offset: f64, now: Instant) {
         if self.skip_done
             || self.games.is_empty()
@@ -114,7 +96,6 @@ impl SpectateView {
             return;
         }
         self.skip_done = true;
-        // The players jumped to the skip target then and have played on since.
         let since = self
             .skipped_at
             .map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
@@ -242,7 +223,6 @@ impl SpectateView {
     }
 }
 
-/// A match being watched.
 pub(crate) struct Spectate {
     pub(crate) view: Box<SpectateView>,
     pub(crate) chat: EventChat,
@@ -413,8 +393,6 @@ impl Screen for Spectate {
             v.ended.get_or_insert(frame.now);
         }
         let last_man = last_man.is_some();
-        // The players finish the chart SPECTATE_DELAY ahead of us, and the event stops the round
-        // as soon as they all have: we play out what's left before the results take over.
         let played_out = v
             .games
             .iter()
@@ -447,8 +425,6 @@ impl Screen for Spectate {
                 Lobby::scene()
             });
         }
-        // Start once the map is ready and the delay has passed: the music where the
-        // players were SPECTATE_DELAY ago, every player's game snapping to it.
         if v.games.is_empty()
             && frame.now >= v.start + SPECTATE_DELAY
             && let Some((map, track)) = v.loaded.take()
@@ -470,7 +446,6 @@ impl Screen for Spectate {
                 .as_ref()
                 .is_some_and(|room| room.last_man.is_some());
             for (k, (id, name)) in v.players.iter().enumerate() {
-                // The lobby's speed mods, and the player's own others.
                 let own = state
                     .mp
                     .as_ref()
@@ -483,8 +458,7 @@ impl Screen for Spectate {
                     v.mods.shared().plus(own)
                 };
                 if last_man && mods.has(mods::Mod::ActiveHealth) {
-                    // The event's standings own HP and elimination. An input replay alone
-                    // cannot recover the strikes, respawns or grace that the contestants had.
+                    // Event standings own HP/elimination; input replays cannot reconstruct strikes, respawns, or grace.
                     mods = mods.flip(mods::Mod::ActiveHealth);
                 }
                 if v.map.defense.is_some_and(|d| d.maze) && !mods.has(mods::Mod::Maze) {
@@ -501,8 +475,6 @@ impl Screen for Spectate {
                     .with_settings(&crate::game::settings()),
                 );
                 use_mod_settings(&mut g, &v.map);
-                // Defense: each player's game takes only their turns' notes, as theirs did
-                // (the team in the order the players have it: by id).
                 if let Some(d) = v.map.defense {
                     let mut team = v.players.clone();
                     team.sort_by_key(|p| p.0);
@@ -518,7 +490,6 @@ impl Screen for Spectate {
                     let time = g.speed().map(first_ms + behind - state.play_offset);
                     g.seek(time, None, state.play_offset);
                 }
-                // The count first: a long name is what gets cut on a narrow window.
                 g.view.banner = Some(format!(
                     "{}  ({}/{})  -  {name}",
                     tr!("SPECTATING"),
@@ -572,7 +543,6 @@ impl Screen for Spectate {
             g.set_visual_offset(frame.visual_offset);
             g.update(frame.now, sound(&state.audio), state.play_offset);
         }
-        // Defense: the team's lives and gold, as the room has them.
         if let Some(team) = state.mp.as_ref().and_then(|s| s.team) {
             for (_, g) in v.games.iter_mut() {
                 g.set_team(team);

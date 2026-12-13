@@ -1,10 +1,6 @@
-//! Watching a friend's play as it goes, a couple of seconds behind (`WatchView` keeps the
-//! stream, its game and the map being fetched).
-
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// A friend's play being watched.
 pub(crate) struct Watch {
     pub(crate) view: Box<WatchView>,
 }
@@ -133,7 +129,6 @@ impl Screen for Watch {
                 }
             }
             None => {
-                // The map they're playing, on its way.
                 let got = v
                     .play
                     .as_ref()

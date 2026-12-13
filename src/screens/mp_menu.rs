@@ -1,13 +1,8 @@
-//! The multiplayer menu: the server, the account and the rooms to join or make. Its form is
-//! `State::mp_menu`, which other screens read too (the account's name).
-
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// Where the multiplayer tab sits in the top bar.
 pub(super) const MULTIPLAYER_TAB: usize = 2;
 
-/// The multiplayer menu up.
 pub(crate) struct MpMenu;
 
 impl MpMenu {
@@ -73,7 +68,6 @@ impl Screen for MpMenu {
             window,
             ..
         } = key;
-        // The form takes typed text, so only function keys act as shortcuts here.
         let function_key = matches!(
             code,
             KeyCode::F1

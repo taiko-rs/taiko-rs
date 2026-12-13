@@ -1,14 +1,8 @@
-//! The download tab: searches the mirrors (osu! and taiko.rs) for sets, previews their maps
-//! through song select's preview, and downloads them into the Songs folder. Its state is
-//! `State::browse` and `State::downloads`, which go on while other screens are up.
-
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// Where the download tab sits in the top bar (songs, settings, multiplayer, downloads).
 pub(crate) const DOWNLOAD_TAB: usize = 3;
 
-/// The download tab up.
 pub(crate) struct Download;
 
 impl Download {
@@ -202,16 +196,13 @@ impl Screen for Download {
                 .browse
                 .draw(canvas, &state.downloads, &is_installed, &dir, lw);
         }
-        // The selected set's preview, like song select's.
         let x = 24.0 + lw + 12.0;
         let pw = if phone { 0.0 } else { canvas.width - x - 24.0 };
         let stars = state.browse.selected_stars();
-        // Song select's pp (its full-combo chips, the simulator's) is of its own map: a set to
-        // download has none here. The simulator stays open for song select, out of sight.
+        // Clear song-select potential without touching the background simulator.
         state.preview.potential = None;
         state.preview.sim_pp = None;
         let sim = state.preview.sim.take();
-        // Song select's flag doesn't carry over: the mark of the set selected here.
         state.preview.epic = state
             .browse
             .selected()

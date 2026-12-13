@@ -1,7 +1,3 @@
-//! A Journey marathon between two maps: a wheel of maps turns from the one just played to the
-//! next, which loads meanwhile and starts by itself; and once the marathon is over, what it came
-//! to.
-
 use super::screen::{Frame, Key, Screen};
 use crate::config::MarathonGap;
 use crate::journey::{
@@ -9,18 +5,12 @@ use crate::journey::{
 };
 use crate::*;
 
-/// The shortest time between two maps: the wheel turns and the next map's name can be read.
 pub(crate) const MARATHON_GAP: Duration = Duration::from_millis(2200);
-/// The time between two maps with a short wheel (`MarathonGap::Short`).
 const SHORT_GAP: Duration = Duration::from_millis(800);
-/// How long before the last note of a map the next one starts loading.
 const PRELOAD_LEAD_MS: f64 = 30_000.0;
-/// How long the last map's song takes to fade out under the next one's, and the next one's to
-/// fade in.
 const CROSSFADE_OUT_MS: f64 = 1500.0;
 const CROSSFADE_IN_MS: f64 = 400.0;
 
-/// The time between two maps: none when seamless, the next map starting once it has loaded.
 fn gap(cfg: &Config) -> Duration {
     match cfg.journey_gap {
         MarathonGap::Wheel => MARATHON_GAP,
@@ -29,20 +19,13 @@ fn gap(cfg: &Config) -> Duration {
     }
 }
 
-/// How long the wheel takes to turn by a map.
 const WHEEL_MS: f32 = 650.0;
-/// How long the star rating takes to roll from the last map's to the next one's.
 const STARS_MS: f32 = 1000.0;
 
-/// Between two maps of a marathon, or after it.
 pub(crate) struct MarathonScreen {
-    /// When the wheel started turning (the first frame).
     entered: Option<Instant>,
-    /// The next map loading, and its library index.
     load: Option<(Job<Loaded>, usize)>,
-    /// Space: the marathon waits here until Space again.
     pub(crate) held: bool,
-    /// Enter: the next map starts as soon as it has loaded.
     go_now: bool,
 }
 
@@ -56,7 +39,6 @@ impl MarathonScreen {
         })
     }
 
-    /// Gives up the map loading (it isn't to be played now).
     fn drop_load(&mut self, state: &mut State) {
         if self.load.take().is_some() {
             state.journey.in_play = false;
@@ -140,7 +122,6 @@ impl Screen for MarathonScreen {
                 self.held = false;
             }
             KeyCode::Space => self.held = !self.held,
-            // Another map in place of the one coming up.
             KeyCode::Tab => {
                 self.drop_load(state);
                 if state.journey_skip_quiet(0.0) {
@@ -166,7 +147,6 @@ impl Screen for MarathonScreen {
             draw_summary(state, m, canvas, now);
             return None;
         }
-        // The next map loads as soon as it's here.
         if self.load.is_none() && !self.held {
             if state.journey.current().is_some() {
                 if let Some(entry) = state.journey_current_entry(true) {
@@ -219,9 +199,6 @@ impl Screen for MarathonScreen {
     }
 }
 
-/// A marathon's combo in a play's bottom-right corner. Always stays anchored during live play
-/// (showing muted `x0` after a miss) with a stable minimum width and smooth vertical lift when
-/// the "Up next" card slides in underneath (`up_next_alpha` 0..=1).
 pub(crate) fn draw_combo_chip(c: &mut Canvas, combo: u32, up_next_alpha: f32) {
     let text = format!("x{combo}");
     let label = tr!("MARATHON", "マラソン", "МАРАФОН");
@@ -260,7 +237,6 @@ pub(crate) fn draw_combo_chip(c: &mut Canvas, combo: u32, up_next_alpha: f32) {
     );
 }
 
-/// The wheel's buttons: hold, and the way out.
 const PAUSE_ICON: style::Icon = [
     "................",
     "................",
@@ -298,7 +274,6 @@ const CROSS_ICON: style::Icon = [
     "................",
 ];
 
-/// The wheel's row of buttons, each doing what its key does (the key named on it).
 fn draw_buttons(c: &mut Canvas, held: bool) {
     let size = 8.0;
     let hold = if held {
@@ -368,7 +343,6 @@ fn ease(ms: f32, over: f32) -> f32 {
     style::motion::out_quint((ms / over).clamp(0.0, 1.0))
 }
 
-/// "12:34", or "1:02:34" past an hour.
 fn clock(d: Duration) -> String {
     let s = d.as_secs();
     if s >= 3600 {
@@ -395,7 +369,6 @@ struct SideCard<'a> {
     alpha: f32,
 }
 
-/// Side card on the marathon carousel (last played map on the left, map after next on the right).
 fn draw_side_card(c: &mut Canvas, [x, y, w, h]: [f32; 4], card: &SideCard<'_>) {
     if card.alpha <= 0.01 {
         return;
@@ -472,7 +445,6 @@ fn draw_side_card(c: &mut Canvas, [x, y, w, h]: [f32; 4], card: &SideCard<'_>) {
     c.fade_since(start, card.alpha, 1.0);
 }
 
-/// What became of a map: its card's line.
 fn outcome_line(play: &MarathonPlay) -> (String, u32) {
     let acc = format!("{:.2}%", play.accuracy * 100.0);
     let mut line = match play.outcome {
@@ -499,7 +471,6 @@ fn outcome_line(play: &MarathonPlay) -> (String, u32) {
     (line, col)
 }
 
-/// Where the map coming up is: its card's line.
 fn source_line(source: &MapSource, loading: bool) -> (String, u32) {
     match source {
         MapSource::Pending => (
@@ -525,7 +496,6 @@ fn source_line(source: &MapSource, loading: bool) -> (String, u32) {
     }
 }
 
-/// Background image path for a queued Journey map if its files are already on disk.
 fn queued_background(state: &State, q: &crate::journey::QueuedMap) -> Option<std::path::PathBuf> {
     match &q.source {
         MapSource::Cached { entry, .. } => crate::preview::background_path(entry),
@@ -538,8 +508,6 @@ fn queued_background(state: &State, q: &crate::journey::QueuedMap) -> Option<std
     }
 }
 
-/// The marathon intermission screen: top status bar, focused hero card for the upcoming map
-/// flanked by compact previous/upcoming cards, countdown bar, and action buttons.
 fn draw_wheel(
     state: &State,
     c: &mut Canvas,
@@ -557,8 +525,7 @@ fn draw_wheel(
     let current = state.journey.current();
     let wait_gap = gap(&state.cfg);
 
-    // Seamless first-map launch: avoid flashing the full wheel for a few frames while the first
-    // map loads synchronously from disk.
+    // Avoid flashing the wheel while the first map loads synchronously.
     if wait_gap.is_zero()
         && last.is_none()
         && !held
@@ -588,7 +555,6 @@ fn draw_wheel(
         return;
     }
 
-    // 1. Top status strip (styled like Journey's top lane).
     let bar_x = 24.0;
     let bar_y = 22.0;
     let bar_w = w - 48.0;
@@ -678,7 +644,6 @@ fn draw_wheel(
         &Canvas::fit(8.5, (bar_w - 24.0 - right_used).max(60.0), &so_far),
     );
 
-    // 2. Center carousel: Hero card for the upcoming map + compact dimmed side cards.
     let ms = since.as_secs_f32() * 1000.0;
     let turn = ease(ms, WHEEL_MS);
     let hero_w = (w * 0.48).clamp(320.0, 440.0);
@@ -691,7 +656,6 @@ fn draw_wheel(
     let slide = (1.0 - turn) * (side_w + gap_x);
     let hero_x = (w - hero_w) / 2.0 + slide;
 
-    // Left side card: previous map & outcome.
     if let Some(play) = last {
         let (line, col) = outcome_line(play);
         let mut foot = String::new();
@@ -723,7 +687,6 @@ fn draw_wheel(
         );
     }
 
-    // Center Hero card: the next map (or outage / searching state).
     let (eyebrow, eyebrow_col) = if held {
         (
             tr!(
@@ -762,8 +725,6 @@ fn draw_wheel(
             1.2,
         );
 
-        // Artwork banner covering the upper 126px (title/artist/diff sit over its bottom fade,
-        // matching Journey's own card with no hollow gap when artwork is absent).
         let banner_h = 126.0;
         let has_bg = queued_background(state, q).is_some_and(|bg| {
             let drawn = c.picture_cover_round_top(
@@ -804,7 +765,6 @@ fn draw_wheel(
             0.0,
         );
 
-        // Top row of hero banner: role pill + eyebrow on left, rolling star_chip on right.
         let pad = 14.0;
         let stars_opt = (shown_stars > 0.05).then_some(shown_stars as f32);
         let star_w = style::star_chip(
@@ -844,7 +804,6 @@ fn draw_wheel(
             ),
         );
 
-        // Title + artist + diff anchored at bottom of banner (consistent with Journey card).
         let title_y = hero_y + banner_h - 62.0;
         let inner_w = hero_w - pad * 2.0;
         let title = Canvas::fit(15.0, inner_w, &q.item.title);
@@ -867,7 +826,6 @@ fn draw_wheel(
 
         style::rule(c, hero_x + 1.0, hero_y + banner_h, hero_w - 2.0);
 
-        // Metadata row: LENGTH & BPM on left, honest ready/loading/downloading status on right.
         let meta_y = hero_y + banner_h + 18.0;
         let speed = state.journey_play_speed(0).0;
         let (bpm, len_ms) = super::journey::item_bpm_len_at(&q.item, speed);
@@ -913,7 +871,6 @@ fn draw_wheel(
         }
         c.text_right(hero_x + hero_w - pad, meta_y, 8.0, rgba(scol, 1.0), &status);
 
-        // Countdown / progress bar inset inside the bottom edge of the hero card.
         let bar_y_bot = hero_y + hero_h - 11.0;
         let track_w = inner_w;
         c.round_rect(
@@ -947,7 +904,6 @@ fn draw_wheel(
             0.0,
         );
     } else {
-        // Queue is empty: either fetching next batch or server outage.
         let outage = state.journey.outage(now) && !state.journey.local_mode;
         style::cold_panel(c, [hero_x, hero_y, hero_w, hero_h]);
         c.round_rect(
@@ -1025,7 +981,6 @@ fn draw_wheel(
         }
     }
 
-    // Right side card: map after next.
     if let Some(q) = state.journey.queue.get(1) {
         let speed = state.journey_play_speed(1).0;
         let mut len_s = format_len(super::journey::item_bpm_len_at(&q.item, speed).1);
@@ -1050,7 +1005,6 @@ fn draw_wheel(
         );
     }
 
-    // 3. Bottom controls & hints.
     draw_buttons(c, held);
 
     let mut hints = String::from(tr!(
@@ -1077,12 +1031,9 @@ fn draw_wheel(
     );
 }
 
-/// What the marathon came to: solid modal card with KPI tiles, full-width Best Play row,
-/// run outcome dot strip, and Play again / Back to Journey buttons.
 fn draw_summary(state: &State, m: &Marathon, c: &mut Canvas, now: Instant) {
     let w = c.width;
     let h = c.height;
-    // Full-screen dark scrim so background art never competes with the summary.
     c.rect(0.0, 0.0, w, h, rgba(0x080a12, 0.80));
 
     let pw = 472.0_f32.min(w - 28.0);
@@ -1134,7 +1085,6 @@ fn draw_summary(state: &State, m: &Marathon, c: &mut Canvas, now: Instant) {
     let tw = Canvas::text_width(13.0, heading);
     style::title(c, x + (pw - tw) / 2.0, y + 16.0, 13.0, title_col, heading);
 
-    // Subtitle: elapsed time + active modifiers.
     let mut sub = clock(m.duration(now));
     if state.cfg.journey_hardcore {
         sub.push_str(tr!("  ·  Hardcore", "  ·  ハードコア", "  ·  Хардкор"));
@@ -1156,7 +1106,6 @@ fn draw_summary(state: &State, m: &Marathon, c: &mut Canvas, now: Instant) {
     let inner_w = pw - pad * 2.0;
     style::rule(c, x + pad, y + 52.0, inner_w);
 
-    // 2x2 KPI tile grid (labels above values: zero collisions in any language).
     let (played, passed, failed, skipped) = (m.played(), m.passed, m.failed, m.skipped);
     let tile_gap = 10.0;
     let tile_w = (inner_w - tile_gap) / 2.0;
@@ -1260,7 +1209,6 @@ fn draw_summary(state: &State, m: &Marathon, c: &mut Canvas, now: Instant) {
         Some(streak_sub),
     );
 
-    // Full-width Best Play tile.
     let bp_y = gy + tile_h * 2.0 + tile_gap * 2.0;
     let bp_h = 44.0;
     style::tile(
@@ -1300,7 +1248,6 @@ fn draw_summary(state: &State, m: &Marathon, c: &mut Canvas, now: Instant) {
         }
     }
 
-    // Run history dot strip (green pass, red fail, gray skip).
     let mut next_y = bp_y + bp_h + 10.0;
     if has_outcomes {
         let shown: &[MarathonOutcome] = if m.outcomes.len() > 28 {
@@ -1330,7 +1277,6 @@ fn draw_summary(state: &State, m: &Marathon, c: &mut Canvas, now: Instant) {
         next_y += 18.0;
     }
 
-    // Clickable footer buttons: Play again (R) and Back to Journey (Enter).
     let again_lbl = tr!("Play again", "もう一度", "Ещё раз");
     let back_lbl = tr!("Back to Journey", "ジャーニーに戻る", "Назад в Journey");
     let aw = style::icon_button_width(again_lbl, Some("R"), 8.0);
@@ -1364,7 +1310,6 @@ fn draw_summary(state: &State, m: &Marathon, c: &mut Canvas, now: Instant) {
 }
 
 impl State {
-    /// Starts a marathon from the Journey screen: its first map comes up on the wheel.
     pub(crate) fn marathon_start(&mut self) {
         self.journey.settings = None;
         self.journey.marathon = Some(Marathon::new(Instant::now()));
@@ -1372,8 +1317,6 @@ impl State {
         self.scene = MarathonScreen::scene();
     }
 
-    /// A marathon's map played to its end (`play`, None when its item was gone): counted, and
-    /// on to the next one, or the end of a hardcore marathon on a fail.
     pub(crate) fn marathon_after_play(
         &mut self,
         play: Option<MarathonPlay>,
@@ -1406,8 +1349,6 @@ impl State {
         MarathonScreen::scene()
     }
 
-    /// The next map, already loaded when the last one ends: it starts at once (seamless).
-    /// None when it isn't ready, for the wheel to wait for it.
     fn marathon_seamless_next(&mut self) -> Option<Scene> {
         if self.journey.marathon.as_ref()?.ended.is_some() {
             return None;
@@ -1421,20 +1362,16 @@ impl State {
                 self.pending_mods = p.mods;
                 Some(self.marathon_start_map(entry, map, track))
             }
-            // Still loading: the wheel waits for it.
             None => {
                 if let Some(m) = &mut self.journey.marathon {
                     m.preload = Some(p);
                 }
                 None
             }
-            // It can't be: the wheel loads it again, and says so.
             Some(_) => None,
         }
     }
 
-    /// A marathon's next map, loaded: it starts (past its intro, if so set), its song fading in
-    /// over the last one's.
     fn marathon_start_map(&mut self, entry: usize, map: Beatmap, track: Arc<Track>) -> Scene {
         if let Some(a) = &self.audio {
             a.crossfade_next(CROSSFADE_OUT_MS, CROSSFADE_IN_MS);
@@ -1443,8 +1380,6 @@ impl State {
         super::loading::start_game(self, entry, None, None, skip_intro, map, track)
     }
 
-    /// In a marathon's play at map time `time`, its last note at `last_note`: once the end is
-    /// near, the map up next starts loading, to start the moment this one ends.
     pub(crate) fn marathon_preload(&mut self, time: f64, last_note: f64) {
         if time < last_note - PRELOAD_LEAD_MS {
             return;
@@ -1476,7 +1411,6 @@ impl State {
         }
     }
 
-    /// The chart of the map up after the one played now, when it's here to be read.
     fn marathon_upcoming_path(&self) -> Option<std::path::PathBuf> {
         let q = self.journey.queue.get(1)?;
         match &q.source {
@@ -1486,7 +1420,6 @@ impl State {
         }
     }
 
-    /// The map loaded ahead of time, if it is `entry`'s, for the mods and speed set now.
     fn marathon_take_preload(&mut self, entry: usize) -> Option<Preload> {
         let p = self.journey.marathon.as_mut()?.preload.take()?;
         let same = self.library.get(entry).is_some_and(|e| e.path == p.path)
@@ -1496,8 +1429,6 @@ impl State {
         same.then_some(p)
     }
 
-    /// The pause menu's Skip: the map being played is left (no score), the server hears of it
-    /// as a skip, and the wheel turns to the next (or ends a hardcore marathon).
     pub(crate) fn marathon_skip_map(&mut self) {
         let seen_secs = self
             .play
@@ -1532,8 +1463,6 @@ impl State {
         self.scene = MarathonScreen::scene();
     }
 
-    /// Ends the marathon (from its pause menu, its wheel, or anything leaving a play): what it
-    /// came to is shown. A map left partway stays up in Journey, uncounted.
     pub(crate) fn marathon_end(&mut self) {
         let Some(m) = &mut self.journey.marathon else {
             return;
@@ -1548,7 +1477,6 @@ impl State {
         self.scene = MarathonScreen::scene();
     }
 
-    /// From the marathon's summary back to the Journey screen.
     pub(crate) fn marathon_close(&mut self) {
         self.journey.marathon = None;
         self.journey.shown_at = Instant::now();
@@ -1557,8 +1485,6 @@ impl State {
         self.journey_preview_current();
     }
 
-    /// Likes or dislikes the marathon's last map (again: takes it back); liked, it's saved when
-    /// Journey saves liked maps.
     pub(crate) fn marathon_vote(&mut self, vote: online::MapVote) {
         let Some(play) = self.journey.marathon.as_mut().and_then(|m| m.last.as_mut()) else {
             return;
@@ -1574,7 +1500,6 @@ impl State {
         }
     }
 
-    /// Saves the marathon's last map from Journey's cache to the library.
     pub(crate) fn marathon_save_last(&mut self) {
         let Some(cached) = self
             .journey
@@ -1585,7 +1510,6 @@ impl State {
         else {
             return;
         };
-        // Saved the way a map is from its results: as the map just played.
         let next = self.journey.playing_cached.replace(cached);
         self.journey_save_current();
         let saved = self.journey.playing_cached.is_none();

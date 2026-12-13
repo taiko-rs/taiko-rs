@@ -1,9 +1,6 @@
-//! What the song select draws around the map's preview: its chrome and the analysis panel.
-
 #[allow(unused_imports)]
 use crate::*;
 
-/// The maps being analysed, top right: how far it's got. In a song it waits, and this isn't shown.
 pub(crate) fn draw_analysis(c: &mut Canvas, done: usize, total: usize) {
     const BAR: f32 = 54.0;
     let text = tr!("analysing maps {done} / {total}", "譜面を分析中 {done} / {total}", "анализ карт {done} / {total}"; [] [done, total]);
@@ -42,8 +39,6 @@ pub(crate) fn draw_analysis(c: &mut Canvas, done: usize, total: usize) {
     }
 }
 
-/// Marks the fullscreen preview as a preview: a blue frame and badge on the playfield area, and
-/// a header with the map and the controls.
 pub(crate) fn draw_preview_chrome(
     c: &mut Canvas,
     cfg: &Config,
@@ -70,7 +65,6 @@ pub(crate) fn draw_preview_chrome(
     );
     let badge = tr!("AUTOPLAY PREVIEW", "オートのプレビュー", "ПРЕВЬЮ АВТОПЛЕЯ");
     let bw = Canvas::text_width(7.0, badge) + 16.0;
-    // Below the header when the area reaches the top of the screen.
     let by = (ay + 8.0).max(52.0);
     c.round_rect(
         [ax + 8.0, by],
@@ -82,7 +76,6 @@ pub(crate) fn draw_preview_chrome(
     );
     c.text(ax + 16.0, by + 4.5, 7.0, rgba(0x0c1a28, 1.0), badge);
 
-    // A phone's bar: the way back, the map and its stars.
     if mobile::active() {
         let back = if lobby {
             tr!("< LOBBY", "< ロビー", "< ЛОББИ")
@@ -139,8 +132,6 @@ pub(crate) fn draw_preview_chrome(
         hit::Hit::Key(KeyCode::Escape),
         false,
     );
-    // Right to left: the size button, the hints and the title share what's left. On a narrow
-    // screen the hints go first, then the size button gets shorter, so the title keeps TITLE_MIN.
     const TITLE_MIN: f32 = 120.0;
     let title_x = 32.0 + tag_w + 10.0;
     let short_size = size_label.split(" (").next().unwrap_or(size_label);

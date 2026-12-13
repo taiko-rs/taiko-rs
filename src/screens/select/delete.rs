@@ -1,8 +1,3 @@
-//! Deleting a map in the song select: one difficulty or its whole set, from the row's
-//! right-click menu or the Delete key (Shift+Delete: the whole set). It's asked first, then the
-//! files go to the recycle bin (`map_trash`), never for good, and the list goes on without them
-//! at once: no rescan. Scores, replays and pp are kept by the map's content, so they stay.
-
 #[allow(unused_imports)]
 use crate::*;
 
@@ -10,13 +5,10 @@ use crate::map_trash::{self, Binned, Failure};
 use crate::ui::DeleteAsk;
 
 impl State {
-    /// Asks whether to delete map `entry` (library index), or its whole set (`set`), unless it
-    /// can't be deleted now: then says why.
     pub(crate) fn ask_delete(&mut self, entry: usize, set: bool) {
         let Some(e) = self.library.get(entry) else {
             return;
         };
-        // A TJA chart's courses are one file: none goes alone.
         let set = set || e.is_tja();
         let Some(folder) = e.path.parent().map(Path::to_path_buf) else {
             return;
@@ -37,7 +29,6 @@ impl State {
             return;
         }
         let e = &self.library[entry];
-        // The folder goes with the set, or with its last chart: never a Songs folder itself.
         let set_folder = self.is_set_folder(&folder);
         let others = charts_in(&folder)
             .iter()
@@ -48,7 +39,6 @@ impl State {
             e.shown_label()
         };
         self.select.deleting = Some(DeleteAsk {
-            // An osu! set is its folder; a TJA song may share its folder with others.
             whole: set_folder && (!others || (set && !e.is_tja())),
             set,
             osu: in_osu_songs(&e.path),
@@ -60,7 +50,6 @@ impl State {
         });
     }
 
-    /// Why the maps `maps` (library indices) in `folder` can't be deleted now, if they can't.
     fn delete_blocker(&mut self, maps: &[usize], folder: &Path) -> Option<String> {
         let editing = self
             .scene
@@ -125,7 +114,6 @@ impl State {
                 .into(),
             );
         }
-        // Read out of an .osz in the Songs folder: it would only be unpacked again.
         if folder.starts_with(library::extracted_dir()) {
             return Some(
                 tr!(
@@ -139,17 +127,12 @@ impl State {
         None
     }
 
-    /// Whether `folder` is a set's own folder: inside a folder of maps being scanned, not one
-    /// of them (a map lying loose in the Songs folder has the Songs folder for its folder).
     fn is_set_folder(&self, folder: &Path) -> bool {
         let mut roots: Vec<PathBuf> = self.song_dirs.clone();
         roots.push(self.songs_dir.clone());
         roots.extend(self.cfg.songs.iter().cloned());
         roots.extend(library::song_inputs(&self.cfg));
-        // taiko.rs's own maps folder is one too: a map lying loose in it never takes it along.
         roots.push(self.custom_dir.clone());
-        // And the TJA folder: a song alone in its folder takes it along, a pack's never goes
-        // (`charts_in` finds its other songs).
         roots.extend(self.tja_dir.clone());
         let inside = roots
             .iter()
@@ -158,8 +141,6 @@ impl State {
         inside && !holds_one
     }
 
-    /// Keys while asked: Left / Right (or Tab) move between Cancel and Delete, Enter or Space
-    /// does the one picked (Cancel at first), Esc cancels.
     pub(crate) fn delete_ask_key(&mut self, code: KeyCode, repeat: bool) {
         let Some(ask) = &mut self.select.deleting else {
             return;
@@ -183,12 +164,10 @@ impl State {
         }
     }
 
-    /// The confirmation's Delete: the files go to the recycle bin and the maps leave the list.
     pub(crate) fn confirm_delete(&mut self) {
         let Some(ask) = self.select.deleting.take() else {
             return;
         };
-        // Things may have changed while it was asked.
         if let Some(why) = self.delete_blocker(&ask.maps, &ask.folder) {
             self.toast(why);
             return;
@@ -210,7 +189,6 @@ impl State {
             match map_trash::throw(&self.map_bin, t) {
                 Ok(Binned::System) => {}
                 Ok(Binned::Folder(_)) => own = true,
-                // Gone already (deleted by hand meanwhile): it leaves the list all the same.
                 Err(Failure::Missing) => {}
                 Err(Failure::Stayed(why)) => failed = Some(why),
             }
@@ -220,7 +198,6 @@ impl State {
             .filter(|p| std::fs::symlink_metadata(tja_maps::file_of(p)).is_err())
             .cloned()
             .collect();
-        // A custom set's difficulty: the website still having it doesn't make the set outdated.
         if !ask.whole {
             for (p, &hash) in paths.iter().zip(&hashes) {
                 if gone.contains(p) {
@@ -239,9 +216,6 @@ impl State {
         });
     }
 
-    /// Maps deleted from disk (`gone`, of the set in `folder`): out of the list, the library
-    /// cache and everything that knew them by their path. Scores, replays and pp stay, kept by
-    /// the maps' content.
     fn forget_deleted(&mut self, gone: &[PathBuf], folder: &Path) {
         self.select.forget_maps(gone, &self.library);
         let indices: Vec<usize> = self
@@ -251,7 +225,6 @@ impl State {
             .filter(|(_, e)| gone.contains(&e.path))
             .map(|(i, _)| i)
             .collect();
-        // Collections keep them, as missing (osu! does the same).
         for c in &mut self.select.collections {
             for i in &indices {
                 if c.maps.remove(i) {
@@ -269,7 +242,6 @@ impl State {
             self.cfg.save();
         }
         store::with(|s| s.forget_plays(gone));
-        // What's kept by the song (its folder's name and music): only once none of it is left.
         let left = |library: &[Entry], gone_too: &std::collections::HashSet<PathBuf>, key: &str| {
             library.iter().any(|e| {
                 !gone_too.contains(&e.path)
@@ -300,7 +272,6 @@ impl State {
                 config::save_map_skins_off(&self.select.map_skins_off);
             }
         }
-        // The download tab may offer the set again.
         self.library_indices.invalidate_installed();
         let gone = gone.to_vec();
         let folder = (!folder.exists()).then(|| folder.to_path_buf());
@@ -312,15 +283,12 @@ impl State {
     }
 }
 
-/// The chart files in a set's folder as the library reads them: `.osu` and `.tko` in it and
-/// in its subfolders, `.tja` at any depth (a pack keeps its songs in folders below).
 fn charts_in(folder: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     charts_below(folder, 0, &mut out);
     out
 }
 
-/// How many folders down `charts_in` looks for `.tja` files: as deep as the library does.
 const TJA_DEPTH: u32 = 12;
 
 fn charts_below(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
@@ -339,9 +307,6 @@ fn charts_below(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// What deleting the maps at `paths` (of the set in `folder`) takes off the disk: each map's
-/// file, a TJA chart's once for all its courses, with the music and pictures it names that no
-/// chart left in the folder names too (a pack can keep many songs in one folder).
 fn files_to_bin(paths: &[PathBuf], folder: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = Vec::new();
     for p in paths {
@@ -362,11 +327,10 @@ fn files_to_bin(paths: &[PathBuf], folder: &Path) -> Vec<PathBuf> {
         .into_iter()
         .filter(|c| !files.contains(c))
         .collect();
-    // An osu! chart beside them may play the same music: then it all stays.
     if left.iter().any(|c| !tja_maps::is_tja_file(c)) {
         return files;
     }
-    // Told apart whatever their case: on Windows "Song.ogg" and "song.ogg" are one file.
+    // Compare case-insensitively because Windows treats "Song.ogg" and "song.ogg" as one file.
     let key = |p: &Path| p.to_string_lossy().to_lowercase();
     let needed: std::collections::HashSet<String> = left
         .iter()
@@ -383,8 +347,6 @@ fn files_to_bin(paths: &[PathBuf], folder: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Whether the map at `path` is in an osu! install's Songs folder (osu!.db or osu!.exe a few
-/// folders up): osu! loses it too.
 pub(crate) fn in_osu_songs(path: &Path) -> bool {
     path.ancestors()
         .skip(1)
@@ -392,8 +354,6 @@ pub(crate) fn in_osu_songs(path: &Path) -> bool {
         .any(|d| d.join("osu!.db").is_file() || d.join("osu!.exe").is_file())
 }
 
-/// The confirmation over the song select: what goes, where to, and Cancel (picked at first)
-/// beside a red Delete.
 pub(crate) fn draw_delete_ask(c: &mut Canvas, ask: &DeleteAsk) {
     c.hits.clear();
     let w = c.width;
@@ -459,7 +419,6 @@ pub(crate) fn draw_delete_ask(c: &mut Canvas, ask: &DeleteAsk) {
             tr!("Its {n} difficulties go: the folder they're in stays.", "{n}個の難易度が消えます。入っているフォルダは残ります。", "Удаляются {n} {word}: папка, где они лежат, остаётся."; [] [n, word])
         }
     };
-    // Shrunk to fit rather than cut: the end says what stays.
     let line = |c: &mut Canvas, y: f32, colour: u32, text: &str| {
         let size = Canvas::fit_size(7.0, 5.0, inner, text);
         c.text_centered(

@@ -1,9 +1,6 @@
-//! Mod presets in the song select: naming one, deleting one, and their keys.
-
 #[allow(unused_imports)]
 use crate::*;
 
-/// The mod preset (0-8) a digit key 1-9 (top row or keypad) picks in the mod select.
 pub(crate) fn preset_key(code: KeyCode) -> Option<usize> {
     use KeyCode::*;
     [
@@ -21,7 +18,6 @@ pub(crate) fn preset_key(code: KeyCode) -> Option<usize> {
     .position(|&(a, b)| code == a || code == b)
 }
 
-/// Over the mod select: is preset `k` (named `name`) to be deleted?
 pub(crate) fn draw_preset_deleting(c: &mut Canvas, k: usize, name: &str) {
     c.hits.clear();
     let w = c.width;
@@ -83,7 +79,6 @@ pub(crate) fn draw_preset_deleting(c: &mut Canvas, k: usize, name: &str) {
     );
 }
 
-/// Over the mod select: the name a new mod preset gets, being typed.
 pub(crate) fn draw_preset_naming(c: &mut Canvas, name: &str) {
     c.hits.clear();
     let w = c.width;

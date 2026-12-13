@@ -8,8 +8,6 @@ use taiko_logic::sim::testing::{self, play_all};
 
 #[test]
 fn the_play_itself_reaches_for_nothing_that_draws() {
-    // game.rs is the simulation (judging, scoring, HP, replays); drawing lives in game/field.rs and
-    // game/hud_draw.rs. Keeping the drawing layers out of it is what lets it become taiko-logic.
     let sim = include_str!("../../crates/taiko-logic/src/sim.rs");
     for layer in [
         "render", "hit", "hud", "layout", "style", "skin", "medals", "audio",
@@ -21,7 +19,6 @@ fn the_play_itself_reaches_for_nothing_that_draws() {
         );
     }
     assert!(!sim.contains("Canvas"), "game.rs draws");
-    // What drawing keeps is held next to the play (`Play`), not in it.
     for held in ["View::", ": View", ".view."] {
         assert!(!sim.contains(held), "game.rs holds drawing state ({held})");
     }
@@ -36,7 +33,6 @@ fn lifted_shapes_leave_a_hole_where_they_were_and_nothing_moves() {
     for x in [10.0, 20.0, 30.0, 40.0] {
         c.circle(x, 5.0, 3.0, [1.0; 4], [1.0; 4], 1.0);
     }
-    // Two notes of a shape each.
     let lifted = lift_shapes(&mut c, &[1..2, 2..3]);
     assert_eq!(lifted.len(), 2);
     assert_eq!(lifted[0].center[0], 20.0, "copies, as they were drawn");
@@ -51,13 +47,10 @@ fn lifted_shapes_leave_a_hole_where_they_were_and_nothing_moves() {
     );
 }
 
-/// The left end of the HP bar, which ends 18 from the right.
 fn hp_bar_x(w: f32) -> f32 {
     w - 18.0 - (w * 0.25).min(180.0)
 }
 
-/// A game with `m` on, drawn at map time `t`: where a part under the lane comes out, and the
-/// lane's box.
 fn part_under_the_lane(m: Option<Mod>, t: f64) -> (hud::Placed, [f32; 4]) {
     let mods = m.map_or(Mods::NONE, |m| Mods::parse(m.acronym()));
     let map = beatmap::calibration_map(500.0, 0, 64);
@@ -90,7 +83,6 @@ fn without_mods_the_parts_on_the_lane_stay_where_the_lane_always_is() {
 
 #[test]
 fn a_part_under_a_bent_lane_goes_by_the_lane_right_above_it() {
-    // The left of these lanes runs straight: the counter on it stays just under it.
     let straight = part_under_the_lane(None, 3000.0).0;
     let drop = RailShape::Loop.drop();
     let (part, _) = part_under_the_lane(Some(Mod::Loop), 3000.0);
@@ -267,11 +259,8 @@ fn block_culling_preserves_the_original_draw_for_every_mod() {
         });
         let mut optimized = Play::new(Game::with_seed(map.clone(), track.clone(), None, mods, 42));
         let mut reference = Play::new(Game::with_seed(map.clone(), track, None, mods, 42));
-        // Multiverse's universes are process-wide too: its own for each, not whatever
-        // another test has just set.
         optimized.use_mod_settings(Some(multiverse::classic()), None);
         reference.use_mod_settings(Some(multiverse::classic()), None);
-        // One special block disables the new bounds, reproducing the original scan.
         reference.view.note_blocks = vec![NoteBlock {
             range: 0..reference.map().notes.len(),
             min_velocity: 1e-6,
@@ -302,8 +291,6 @@ fn game() -> Play {
     Play::new(testing::game())
 }
 
-/// A map of `rolls` drumrolls with ticks a hair apart, on screen together: the kind of gimmick
-/// that once asked the graphics card for more shapes in a frame than it can hold.
 fn map_of_dense_rolls(rolls: usize) -> Play {
     let mut map = beatmap::calibration_map(500.0, 0, 64);
     let template = map.notes[0].clone();
@@ -329,7 +316,6 @@ fn map_of_dense_rolls(rolls: usize) -> Play {
 fn roll_bodies_stacked_on_a_bent_lane_dont_flood_the_frame() {
     let mut map = beatmap::calibration_map(500.0, 0, 64);
     let template = map.notes[0].clone();
-    // As Kikuo - Gakkou o Yasunda Hi no Koto [Aspire]: long rolls, all at once, on the Maze.
     map.notes = (0..400)
         .map(|i| beatmap::Note {
             kind: Kind::Roll,
@@ -364,7 +350,6 @@ fn ticks_too_close_to_tell_apart_dont_flood_the_frame() {
 
 #[test]
 fn notes_stay_on_screen_as_long_as_in_osu() {
-    // A 180 BPM map at SV 1 and SliderMultiplier 1.4 (taiko's 1.4x on top).
     let v = 1.4 * 1.4 * 100.0 / (60_000.0 / 180.0);
     for (aspect, osu_aspect) in [
         (16.0 / 9.0, 16.0 / 9.0),
@@ -378,7 +363,6 @@ fn notes_stay_on_screen_as_long_as_in_osu() {
     }
 }
 
-/// A sound that only writes down what the play asked of it.
 #[derive(Default)]
 struct Heard(std::cell::RefCell<Vec<String>>);
 
@@ -411,7 +395,6 @@ impl Audio for Heard {
 
 #[test]
 fn the_play_reaches_its_sound_through_the_audio_port() {
-    // Any sound will do (the client's is audio::Engine): pausing and going on reach it, once.
     let heard = Heard::default();
     let mut g = modded("");
     g.pause(Some(&heard));
@@ -428,8 +411,6 @@ fn the_play_reaches_its_sound_through_the_audio_port() {
 
 #[test]
 fn drawing_multiverse_leaves_the_play_s_mods_alone() {
-    // Each universe is drawn with its own mods on top of the play's, passed to the drawing, not
-    // set on the play (which judging reads).
     draw_with_defaults();
     let mut g = modded("MV");
     g.use_mod_settings(Some(multiverse::defaults()), None);
@@ -451,7 +432,6 @@ fn modded(mods: &str) -> Play {
 #[test]
 fn tact_notes_are_in_the_hit_circle_on_time_and_never_go_back() {
     let mods = Mods::parse("TC");
-    // Bars of 2000 ms from 0 on.
     let start = |x: f64| (x / 2000.0).floor() * 2000.0;
     for note in [2500.0, 3999.0, 4000.0, 7321.0] {
         let mut last = f32::INFINITY;
@@ -504,12 +484,9 @@ fn a_shared_scroll_freezes_and_reverses_notes_and_they_still_land_on_time() {
         };
         s.x(4000.0, 0.5)
     };
-    // Frozen: the note holds still; backwards: it moves away from the drum.
     assert_eq!(at(1200.0), at(1800.0));
     assert!(at(2400.0) > at(2100.0));
-    // At its hit it is on the drum, whatever the scroll did on the way.
     assert!((at(4000.0) - HIT_X).abs() < 1e-3);
-    // The map's own slider velocity still counts: a note twice as fast is twice as far.
     let s = Scroll {
         t: 3000.0,
         speed: osu_speed_scale(640.0 + HIT_X),
@@ -525,7 +502,6 @@ fn a_shared_scroll_freezes_and_reverses_notes_and_they_still_land_on_time() {
 
 #[test]
 fn pulse_and_stutter_never_pull_notes_back_on_sv_heavy_maps() {
-    // A red line, then green lines off the beat every 130 ms (as on SV-heavy maps).
     let red = beatmap::ControlPoint {
         time: 0.0,
         beat_origin: 0.0,
@@ -565,8 +541,6 @@ fn pulse_and_stutter_never_pull_notes_back_on_sv_heavy_maps() {
 
 #[test]
 fn multiverse_breathes_without_a_jump_on_the_beat() {
-    // From 300 BPM to 60 BPM, a 60 fps frame never moves the breath more than a third of
-    // the way (it used to jump all the way on every beat).
     for beat in [200.0, 300.0, 500.0, 1000.0] {
         let mut last = breath(0.0, beat);
         let mut t = 16.7;
@@ -598,7 +572,6 @@ fn visual_offset_moves_the_lane_not_the_judging() {
         ));
         g.view.visual_offset = 30.0;
         g.set_time(2000.0);
-        // Real milliseconds: at 1.5x, 30 ms of song is 45 ms of map.
         assert!(
             (g.visual_time() - (2000.0 + 30.0 * rate)).abs() < 1e-6,
             "{rate}x: {}",
@@ -635,14 +608,12 @@ fn a_paused_lane_holds_still_however_the_vsync_lead_moves() {
     assert!((g.visual_time() - (2000.0 + 31.2)).abs() < 1e-6);
 }
 
-/// The calibration map with a kiai from 8 s, for the mods that wait for one.
 fn kiai_game(mods: &str) -> Play {
     Play::new(testing::kiai_game(mods))
 }
 
 #[test]
 fn in_kiai_each_fake_slider_under_a_note_adds_its_own_flash() {
-    // Lights drawn with `stack` fake sliders under the note at 10 s, at map time `at`.
     let lights = |stack: usize, at: f64| {
         let mut map = beatmap::calibration_map(500.0, 0, 64);
         let cp = map.control_points[0];
@@ -682,14 +653,12 @@ fn in_kiai_each_fake_slider_under_a_note_adds_its_own_flash() {
         g.draw_playfield(&mut c, 1.0);
         c.shapes.iter().filter(|s| s.params[2] < -0.5).count()
     };
-    // On a kiai beat, the deeper the pile the more light; outside kiai, none at all.
     assert_eq!(lights(3, 9510.0) - lights(0, 9510.0), 3);
     assert_eq!(lights(3, 5010.0), 0);
 }
 
 #[test]
 fn the_kiai_flash_is_stables_three_quarter_beat_on_the_first_red_lines_beats() {
-    // 500 ms beats from 0; green lines toggle kiai at `kiai`, a 6 ms red line from 20.1 s.
     let game = |kiai: &[(f64, bool)]| {
         let mut map = beatmap::calibration_map(500.0, 0, 64);
         let cp = map.control_points[0];
@@ -718,30 +687,21 @@ fn the_kiai_flash_is_stables_three_quarter_beat_on_the_first_red_lines_beats() {
         ))
     };
     let inf = f64::INFINITY;
-    // An object at `t` itself, so always within reach.
     let at = |g: &Play, t: f64, end: f64| g.kiai_flash(t, t, end);
-    // Kiai 8100..8700, off the beat: nothing until the red line's beat at 8500.
     let g = game(&[(8100.0, true), (8700.0, false)]);
     assert_eq!(at(&g, 8100.0, inf), 0.0);
     assert_eq!(at(&g, 8500.0, inf), 1.0);
-    // Linear over int(375) ms, then dark for the last quarter.
     assert!((at(&g, 8687.5, inf) - 0.5).abs() < 1e-6);
-    // The kiai ends at 8700, mid-flash: the flash finishes anyway.
     assert!((at(&g, 8800.0, inf) - 0.2).abs() < 1e-6);
     assert_eq!(at(&g, 8875.0, inf), 0.0);
     assert_eq!(at(&g, 9000.0, inf), 0.0);
-    // A note's flash stops at the note: fading over the 50 ms left to it.
     assert!((at(&g, 8525.0, 8550.0) - 0.5).abs() < 1e-6);
     assert_eq!(at(&g, 8560.0, 8550.0), 0.0);
-    // Only objects up to 2.625 first-line beats past the beat take it.
     assert_eq!(g.kiai_flash(8500.0, 9812.0, inf), 1.0);
     assert_eq!(g.kiai_flash(8500.0, 9813.0, inf), 0.0);
-    // A kiai with no beat in it never flashes.
     let g = game(&[(8100.0, true), (8300.0, false), (19000.0, true)]);
     assert!((8000..9000).all(|t| at(&g, t as f64, inf) == 0.0));
-    // A gimmick red line keeps the first line's beats: 20000's flash, 100 ms in.
     assert!((at(&g, 20100.0, inf) - (1.0 - 100.0 / 375.0)).abs() < 1e-6);
-    // Colours: don and kat brightened by 25 each.
     assert_eq!(
         (kiai_brighten(DON), kiai_brighten(KAT)),
         (0xFF5E45, 0x5CA7C6)
@@ -751,7 +711,6 @@ fn the_kiai_flash_is_stables_three_quarter_beat_on_the_first_red_lines_beats() {
 #[test]
 fn a_pop_up_fake_slider_stands_by_its_length_and_fades_in() {
     let head = beatmap::calibration_map(387.0, 0, 4).notes[0].clone();
-    // On a 1 ms red line (velocity ~302), lengths -300, -450 and -510, at 1000.
     let fake = |len: f64, velocity: f64| beatmap::Note {
         time: 1000.0,
         kind: Kind::Roll,
@@ -764,7 +723,6 @@ fn a_pop_up_fake_slider_stands_by_its_length_and_fades_in() {
     let lane = 640.0;
     let at = |len: f64, vt: f64| popup(&fake(len, 302.0), vt, lane, 1.0, 387.0, 1.8, 1.0);
     let s = |len: f64| at(len, 950.0).unwrap().0 / lane;
-    // Stable: -300 at ~17% of the lane, the farthest well inside its first 75%.
     assert!(
         (s(300.0) - 0.17).abs() < 0.01 && s(510.0) < 0.75,
         "{} {}",
@@ -772,14 +730,11 @@ fn a_pop_up_fake_slider_stands_by_its_length_and_fades_in() {
         s(510.0)
     );
     assert!((s(450.0) - s(300.0) - 150.0 / 30.0 * 95.0 / 1560.0).abs() < 1e-4);
-    // Shown 300 / 180 beats before (645 ms), -510 2.83 beats (1097 ms), fading in over
-    // 666 ms; gone at its time, no fade out (stable).
     assert_eq!(at(300.0, 1000.0 - 650.0).unwrap().2, 0.0);
     assert!(at(300.0, 1000.0 - 600.0).unwrap().2 > 0.0);
     assert!(at(510.0, 1000.0 - 1050.0).unwrap().2 > 0.0);
     assert_eq!(at(510.0, 1000.0 - 400.0).unwrap().2, 1.0);
     assert!(at(300.0, 1000.0).is_none());
-    // At an ordinary speed it's the usual fake slider.
     assert!(popup(&fake(300.0, 0.78), 950.0, lane, 1.0, 387.0, 1.8, 1.0).is_none());
 }
 
@@ -804,8 +759,6 @@ fn autoplay_sounds_are_heard_with_the_music_at_the_pcm_note_time() {
     assert!((got[0].0 - 1023.0).abs() < 1e-9, "{}", got[0].0);
 }
 
-/// The playfield of `map` drawn at map time `t`, with a skin's `sliderscorepoint` (so ticks
-/// are sprites, tinted as the game tints them).
 fn drawn(map: beatmap::Beatmap, t: f64) -> Canvas {
     let mut g = Play::new(Game::new(
         map,
@@ -830,13 +783,8 @@ fn is_sprite(sh: &Shape, sprite: Sprite) -> bool {
     sh.params[3] == 10.0 + sprite as usize as f32
 }
 
-// Base mechanics the gimmick fixes broke once (owner, 2026-10-30): these keep them as stable
-// has them.
-
 #[test]
 fn roll_ticks_stay_on_the_body_in_sliderscorepoints_own_colour() {
-    // 100 BPM (1/8 ticks, 75 ms apart) and 180 BPM (1/4): each roll 7.6 ticks long, so its
-    // last tick is rounded half a tick past its end.
     for beat in [600.0, 333.3] {
         let mut map = beatmap::calibration_map(beat, 0, 16);
         let spacing = if beat > 480.0 { beat / 8.0 } else { beat / 4.0 };
@@ -866,7 +814,6 @@ fn roll_ticks_stay_on_the_body_in_sliderscorepoints_own_colour() {
             .iter()
             .filter(|sh| is_sprite(sh, Sprite::RollTick))
             .collect();
-        // k = 0 is under the head, k = 8 past the end: 1..=7 drawn.
         assert_eq!(ticks.len(), 7, "beat {beat}");
         for t in ticks {
             assert!(
@@ -883,7 +830,6 @@ fn roll_ticks_stay_on_the_body_in_sliderscorepoints_own_colour() {
     }
 }
 
-/// A map: `first` SV from the start, a 333 ms beat, SV `later` from 2000 on, a swell at 4000.
 fn swell_map(first: f64, later: f64) -> beatmap::Beatmap {
     let sv = |x: f64| -100.0 / x;
     beatmap::parse_raw(&format!(
@@ -895,7 +841,6 @@ fn swell_map(first: f64, later: f64) -> beatmap::Beatmap {
 
 #[test]
 fn stables_preempt_comes_from_the_first_timing_point() {
-    // 1.4 x 1.4 x 100 / 333.33 = 0.588 osu!px per ms at 1x: 1000 px in 1700 ms.
     for (first, later, preempt) in [
         (1.0, 1.0, 1700.0),
         (1.0, 0.5, 1700.0),
@@ -909,7 +854,6 @@ fn stables_preempt_comes_from_the_first_timing_point() {
             preempt,
             "SV {first} then {later}"
         );
-        // The swell itself scrolls at its own SV.
         let (head, swell) = (&map.notes[0], &map.notes[2]);
         assert_eq!(swell.kind, Kind::Swell);
         assert!((swell.velocity / head.velocity - later / first).abs() < 1e-9);
@@ -934,17 +878,13 @@ fn when_a_swell_shows_depends_on_the_first_sv_not_its_own() {
             .map(|sh| sh.fill[3])
             .fold(0.0, f32::max)
     };
-    // Starting at 10x: PreEmpt 170 ms, so a 0.5x swell 400 ms out (well on the lane) is still
-    // hidden, and only fully there 102 ms before.
     assert_eq!(swell_alpha(&drawn(swell_map(10.0, 0.5), 3600.0)), 0.0);
     assert!(swell_alpha(&drawn(swell_map(10.0, 0.5), 3920.0)) > 0.99);
-    // Starting at 1x, the same swell is fully there 1 s out.
     assert!(swell_alpha(&drawn(swell_map(1.0, 0.5), 3000.0)) > 0.99);
 }
 
 #[test]
 fn a_barline_slower_than_every_note_sizes_the_lookahead() {
-    // An anti-barline wall / scenery bar scrolling a tenth of the notes' speed.
     let mut map = beatmap::calibration_map(500.0, 0, 64);
     let slow = map.notes[0].velocity / 10.0;
     map.barlines.push(beatmap::Barline {
@@ -962,8 +902,6 @@ fn a_barline_slower_than_every_note_sizes_the_lookahead() {
     ));
     assert_eq!(g.view.min_velocity, slow);
 
-    // A fake slider at SV 0.02 (120 BPM): ~0.008, under the old 0.01 floor, so it was looked
-    // for only once it was already well onto the lane.
     let mut map = beatmap::calibration_map(500.0, 0, 64);
     let crawl = map.notes[0].velocity * 0.02;
     map.notes[10].velocity = crawl;
@@ -982,21 +920,16 @@ fn a_barline_slower_than_every_note_sizes_the_lookahead() {
 
 #[test]
 fn radar_lights_notes_as_the_beam_passes_them() {
-    // The beam leaves the drum every other beat and crosses the lane in two, in kiai in one.
     assert_eq!(radar_sweep(0.5, false), 0.25);
     assert_eq!(radar_sweep(3.0, false), 0.5);
     assert_eq!(radar_sweep(4.5, true), 0.5);
     let (len, u) = (600.0, 100.0);
-    // A note 300 along lights up as the beam gets there and is gone by the next one.
     assert!(radar_light(300.0, u, len, 0.5) > 0.99);
     assert!(radar_light(300.0, u, len, 0.75) > radar_light(300.0, u, len, 0.95));
     assert!(radar_light(300.0, u, len, 0.499) < 1e-3);
-    // By the drum it's always lit.
     assert_eq!(radar_light(50.0, u, len, 0.9), 1.0);
-    // One that came on screen after the beam went by stays dark till the next one.
     assert_eq!(radar_age(590.0, u, len, 0.3), None);
     assert_eq!(radar_light(590.0, u, len, 0.3), 0.0);
-    // Hidden decides when far notes show too: picking it switches Radar off.
     assert!(!Mods::parse("RA,HD").has(Mod::Radar));
 }
 
@@ -1018,8 +951,6 @@ fn echo_shows_the_next_bar_in_colour_and_the_lane_in_grey() {
         None,
         Mods::parse("EC"),
     ));
-    // Bars are 2 s: in the one from 2 s, the one from 4 s shows; before the first barline,
-    // the first bar.
     assert_eq!(
         g.echo_bars(2500.0),
         Some([(2000.0, 2000.0), (4000.0, 2000.0)])
@@ -1060,7 +991,6 @@ fn echo_shows_the_next_bar_in_colour_and_the_lane_in_grey() {
 fn every_mod_draws_a_sane_playfield_and_judges_the_same() {
     let all: Vec<&str> = crate::mods::ALL.iter().map(|m| m.acronym()).collect();
     let mut sets: Vec<String> = all.iter().map(|a| a.to_string()).collect();
-    // And every one at once, as far as conflicts let them.
     sets.push(all.join(","));
     for mods in &sets {
         let mut g = kiai_game(mods);
@@ -1079,7 +1009,6 @@ fn every_mod_draws_a_sane_playfield_and_judges_the_same() {
                 );
             }
         }
-        // Judging doesn't care how notes are drawn.
         if ["AT", "HA", "SW", "RD"].contains(&mods.as_str()) || mods.contains(',') {
             continue;
         }
@@ -1100,24 +1029,20 @@ fn baked_speeds_bend_the_maps_own() {
             .collect::<Vec<_>>()
     };
     let plain = v("");
-    // One speed throughout: Anti-SV and Hyper SV leave it, Crescendo ramps it up.
     assert_eq!(v("AS"), plain);
     assert_eq!(v("HS"), plain);
     let c = v("CC");
     assert!(c[0] < plain[0] && c[63] > plain[63] && c.windows(2).all(|p| p[1] >= p[0]));
-    // Leapfrog alternates; Drop speeds up the kiai.
     let l = v("LF");
     assert!(l[0] > plain[0] && l[1] < plain[1]);
     let d = v("DR");
     assert!(d[0] == plain[0] && d[63] > plain[63]);
-    // Roulette changes every 4 bars, and never to the same speed.
     let g = kiai_game("RL");
     assert!(
         g.view.sections.len() > 2
             && g.view.sections[0].1 == 1.0
             && g.view.sections.windows(2).all(|p| p[0].1 != p[1].1)
     );
-    // Even: evenly spaced notes keep their speed.
     assert_eq!(v("EV"), plain);
 }
 
@@ -1125,7 +1050,6 @@ fn baked_speeds_bend_the_maps_own() {
 fn drop_freezes_far_notes_and_releases_them_by_the_kiai() {
     let g = kiai_game("DR");
     let cp = g.map().control_points[0];
-    // Held from two beats before (8000 - 1000) for a beat and a half, back to 0 at the kiai.
     assert_eq!(g.extra_warp(6900.0, &cp, g.mods()), 0.0);
     assert!((g.extra_warp(7500.0, &cp, g.mods()) - 500.0).abs() < 1e-9);
     assert!(g.extra_warp(7999.0, &cp, g.mods()) < 1.0);
@@ -1155,7 +1079,6 @@ fn multiverse_universes_draw_with_their_own_mods_only_while_drawn() {
         assert_eq!(g.mods(), Mods::parse("MV,HD"));
         assert!(!c.shapes.is_empty());
     }
-    // Sudden in a universe would hide every note with the play's Hidden: it's left out.
     assert_eq!(
         Mods::parse("HD").plus(Mods::parse("SU,SK")),
         Mods::parse("HD,SK")
@@ -1164,7 +1087,6 @@ fn multiverse_universes_draw_with_their_own_mods_only_while_drawn() {
 
 #[test]
 fn a_crawling_note_at_the_end_of_the_map_is_looked_for_from_the_start() {
-    // Ten minutes out, slow enough to be on the lane already: no lookahead cap hides it.
     let mut map = beatmap::calibration_map(500.0, 0, 64);
     let last = map.notes.len() - 1;
     map.notes[last].time = 600_000.0;
@@ -1207,14 +1129,12 @@ fn a_faster_universe_shows_its_notes_further_out() {
         g.draw_field(&mut c, 1.0, Focus::FULL, &uni, g.mods());
         far.push(g.view.visible.len());
     }
-    // Faster notes cross the lane sooner: fewer of the map's are on it at once.
     assert!(far[1] < far[0], "notes on the lane at 1x and 1.5x: {far:?}");
 }
 
 #[test]
 fn multiverse_calls_the_next_playfield_and_moves_the_focus_on_bars() {
     let g = kiai_game("MV");
-    // 2 s bars, kiai from 8 s: every 2 bars before it, every bar in it.
     let times: Vec<f64> = g.view.focus_switches.iter().map(|s| s.at).collect();
     let want: Vec<f64> = std::iter::once(4000.0)
         .chain((4..16).map(|i| i as f64 * 2000.0))
@@ -1222,7 +1142,6 @@ fn multiverse_calls_the_next_playfield_and_moves_the_focus_on_bars() {
     assert_eq!(times, want);
     let mut focus = FIRST_FOCUS;
     for s in &g.view.focus_switches {
-        // Well above or below, so neither hides the other.
         assert!(s.field < FIELD_COUNT && (parked(s.field).1 - parked(focus).1).abs() >= 80.0);
         focus = s.field;
     }
@@ -1234,25 +1153,21 @@ fn multiverse_calls_the_next_playfield_and_moves_the_focus_on_bars() {
     let calm = at(2000.0);
     assert!(calm[FIRST_FOCUS].focus == 1.0 && calm[FIRST_FOCUS].settle == 1.0);
     assert!(calm[next].settle == 0.0 && calm[next].aim == 0.0);
-    // Called over the two beats before: it parks, lights up and pings on each beat.
     let called = at(3510.0);
     assert!(called[next].aim == 1.0 && called[next].call > 0.9 && called[next].settle > 0.5);
     assert!(called[other].aim == 0.0 && called[other].settle == 0.0);
     assert!(at(3625.0)[next].settle == 1.0);
-    // Its notes are in colour a beat before the focus lands; the one in focus keeps its own.
     assert!(
         at(2990.0)[next].colour == 0.0
             && at(3500.0)[next].colour == 1.0
             && at(3500.0)[next].focus == 0.0
     );
     assert!(at(3600.0)[FIRST_FOCUS].colour == 1.0);
-    // The focus slides across over the last 375 ms and lands on the bar.
     let mid = at(3812.5);
     assert!((mid[next].focus - 0.5).abs() < 1e-6 && (mid[FIRST_FOCUS].focus - 0.5).abs() < 1e-6);
     let done = at(4000.0);
     assert!(done[next].focus == 1.0 && done[next].aim == 0.0 && done[next].burst == Some(0.0));
     assert!(done[FIRST_FOCUS].focus == 0.0 && done[FIRST_FOCUS].settle == 0.0);
-    // It overshoots its size on the way in and settles.
     assert!(at(3950.0)[next].grow > 1.0 && (done[next].grow - 1.0).abs() < 1e-6);
 }
 
@@ -1280,7 +1195,6 @@ fn multiverse_fewer_fields_balances_switches_spacing_and_draw_count() {
             );
             cur = s.field;
         }
-        // Fewer fields accelerate switches relative to the 8-field baseline.
         if count <= 5 {
             assert!(
                 sw.len() > base.view.focus_switches.len(),
@@ -1289,14 +1203,12 @@ fn multiverse_fewer_fields_balances_switches_spacing_and_draw_count() {
                 base.view.focus_switches.len()
             );
         }
-        // Verify drawing works cleanly at every field count.
         let mut c = Canvas::default();
         c.clear(853.3);
         play.draw_playfield(&mut c, 1.0);
         assert!(!c.shapes.is_empty());
     }
 
-    // 2 fields draws significantly fewer shapes than 8 fields.
     let mut g2 = kiai_game("MV").game;
     g2.set_universe_count(Some(2));
     let mut p2 = Play::new(g2);
@@ -1313,7 +1225,6 @@ fn multiverse_fewer_fields_balances_switches_spacing_and_draw_count() {
     assert!(c2.shapes.len() < c8.shapes.len());
 }
 
-/// `TAIKO_MOD_SHOTS=<dir>`: a few frames of every mod as PNGs (drawn on the CPU), to look at.
 #[test]
 fn mod_shots() {
     let Some(dir) = std::env::var_os("TAIKO_MOD_SHOTS") else {
@@ -1334,11 +1245,9 @@ fn mod_shots() {
             crate::debug::write_png(&dir.join(format!("{}-{t}.png", m.acronym())), w, h, &rgb)
                 .unwrap();
         }
-        // Streams and triplets, for the mods that go by rhythm.
         if ["SK", "PY", "LI", "DY", "SH", "SR", "CR"].contains(&m.acronym()) {
             let mut g = rhythm_game(m.acronym());
             for t in [2000.0, 5600.0, 7400.0] {
-                // Every note so far hit on time (Crumble breaks the lane by them).
                 let times: Vec<f64> = g
                     .map()
                     .notes
@@ -1371,9 +1280,6 @@ fn mod_shots() {
             crate::debug::write_png(&dir.join("scare.png"), w, h, &rgb).unwrap();
         }
     }
-    // Defense: a team of three on the Maze, 2-bar turns, ours second (4-8 s), on dons and
-    // kats in turn. auneu's don tower shoots through our turn, quass spots for us and builds
-    // a kat tower after it; we slow the lane.
     let mut map = beatmap::calibration_map(500.0, 0, 64);
     for (k, n) in map.notes.iter_mut().enumerate() {
         if k % 2 == 1 {
@@ -1447,7 +1353,6 @@ fn mod_shots() {
             let (w, h, rgb) = crate::debug::rasterize(&c, 1.0);
             let name = format!("defense-{}-{t}.png", lang.code());
             crate::debug::write_png(&dir.join(name), w, h, &rgb).unwrap();
-            // The text of the HUD alone, audited: nothing off screen, cut off or over other text.
             for width in [640.0, 853.3, 1100.0] {
                 let mut a = Canvas {
                     audit: true,
@@ -1467,8 +1372,6 @@ fn mod_shots() {
 #[test]
 fn the_maze_fits_between_the_hud_and_the_meter_and_never_runs_alongside_itself() {
     let shape = RailShape::Maze;
-    // The last stretch into the drum reads like an ordinary lane: straight, level, and
-    // nothing else of the maze beside it there (the towers stand on either side).
     let rail = Rail::build(|s| shape.bend(s), shape.length(853.3));
     for s in 0..500 {
         let (_, y, a) = rail.at(s as f32);
@@ -1494,24 +1397,20 @@ fn the_maze_fits_between_the_hud_and_the_meter_and_never_runs_alongside_itself()
                 LANE_Y + drop + zoom * (y - LANE_Y),
             )
         };
-        // Up to the corner where it heads off the right of the screen.
         let body = len - MAZE_EXIT - std::f32::consts::PI / 2.0 * MAZE_R;
         let mut s = 0.0;
         while s < body {
             for side in [-LANE_H / 2.0, 0.0, LANE_H / 2.0] {
                 let (x, y) = at(s, side);
                 assert!(x < w - 4.0, "{w}: off the right at {s} ({x}, {y})");
-                // Under the Defense panel (to 42), over the hit error meter (from 415).
                 assert!((42.0..415.0).contains(&y), "{w}: at {s} ({x}, {y})");
                 if w > 800.0 {
-                    // Clear of the score, accuracy and HP in the top right.
                     let hud = x > hp_bar_x(w) - 4.0 && y < HP_BAR_Y + 8.0;
                     assert!(!hud, "under the score at {s} ({x}, {y})");
                 }
             }
             s += 2.0;
         }
-        // Bits of the lane far apart along it are at least a lane and a gap apart on screen.
         let pts: Vec<(f32, f32, f32)> = (0..(body / 8.0) as usize)
             .map(|k| k as f32 * 8.0)
             .map(|s| (s, rail.at(s).0, rail.at(s).1))
@@ -1527,14 +1426,10 @@ fn the_maze_fits_between_the_hud_and_the_meter_and_never_runs_alongside_itself()
     }
 }
 
-/// A Defense game of the calibration map (a don every 500 ms, a bar every 2 s), 4-bar turns,
-/// with us second of `team`.
 fn defense_game(team: usize) -> Play {
     Play::new(testing::defense_game(team))
 }
 
-/// A Defense team of two playing one mod: everyone gets the host's mods, so both games have
-/// to agree on the notes and whose they are, and between them take every one.
 fn defense_with(mods: Mods, me: usize) -> Play {
     let map = beatmap::calibration_map(500.0, 0, 64);
     let track = Arc::new(Track {
@@ -1591,7 +1486,6 @@ fn every_mod_a_defense_team_can_have_plays_the_same_notes_for_both_players() {
         if da.owner != db.owner {
             bad.push(format!("{}: the turns differ", m.acronym()));
         }
-        // Between them they take every note that can be hit, once.
         for i in 0..a.map().notes.len() {
             if !matches!(a.map().notes[i].kind, Kind::Don | Kind::Kat) || da.map_unhittable[i] {
                 continue;
@@ -1603,7 +1497,6 @@ fn every_mod_a_defense_team_can_have_plays_the_same_notes_for_both_players() {
                 break;
             }
         }
-        // Autoplay them both through the map: nothing panics, nothing of theirs gets through.
         for g in [&mut a, &mut b] {
             let mut t = -2000.0;
             while t < 34_000.0 {
@@ -1641,7 +1534,6 @@ fn every_mod_a_defense_team_can_have_plays_the_same_notes_for_both_players() {
 
 #[test]
 fn the_camera_zooms_in_on_our_turn_and_back_out() {
-    // Us second of two, 4-bar turns: bars 4-7 (8-16 s) are ours.
     let g = defense_game(2);
     let f = |t: f64| g.defense_focus(t);
     assert_eq!((f(1000.0), f(6500.0)), (0.0, 0.0));
@@ -1680,12 +1572,10 @@ fn slows_halve_the_lane_for_a_while() {
 #[test]
 fn the_loop_is_full_size_on_screen_and_crosses_the_lane_at_an_angle() {
     let shape = RailShape::Loop;
-    // As big as the other rails: on 16:9 nothing shrinks.
     assert_eq!(shape.zoom(853.3), 1.0);
     for w in [853.3, 600.0] {
         let (len, zoom, drop) = (shape.length(w), shape.zoom(w), shape.drop());
         let rail = Rail::build(|s| shape.bend(s), len);
-        // Where `s` along, `side` off the middle, ends up on screen.
         let at = |s: f32, side: f32| {
             let (x, y, a) = rail.at(s);
             let (x, y) = (x - a.sin() * side, y - a.cos() * side);
@@ -1698,20 +1588,17 @@ fn the_loop_is_full_size_on_screen_and_crosses_the_lane_at_an_angle() {
         while s < len {
             for side in [-62.0, 0.0, 62.0] {
                 let (x, y) = at(s, side);
-                // The lane in leaves by the bottom right.
                 if x > w || y > VIRTUAL_HEIGHT {
                     continue;
                 }
                 assert!(y > 4.0, "{w}: off the top at {s} ({x}, {y})");
                 if w > 800.0 {
-                    // Its error ticks reach up to 419.
                     let meter = (x - w / 2.0).abs() < 158.0 && y > 415.0;
                     assert!(!meter, "over the hit error meter at {s} ({x}, {y})");
                 }
             }
             s += 2.0;
         }
-        // The lane into the loop comes up across the straight, not along it.
         let after = rail.at(LOOP_AT + LOOP_TURN * LOOP_R + 10.0).2;
         assert!((after - LOOP_TURN).abs() < 0.05, "{w}: heading {after}");
     }
@@ -1719,8 +1606,6 @@ fn the_loop_is_full_size_on_screen_and_crosses_the_lane_at_an_angle() {
 
 #[test]
 fn rails_bend_the_lane_without_speeding_notes_up() {
-    // Along the lane, notes go as on a plain one (as many to a stretch of it), whatever the
-    // shape, its length, and how much the playfield shrinks to fit it.
     for w in [853.3, 660.0, 600.0] {
         for mods in ["ZZ", "UT", "SI", "LP", "EB", "SS"] {
             let g = kiai_game(mods);
@@ -1730,7 +1615,6 @@ fn rails_bend_the_lane_without_speeding_notes_up() {
                 assert_eq!(lane_stretch(rail.is_some(), len, w), 1.0, "{mods} at {w}");
             }
         }
-        // Plain lanes are as they were.
         assert_eq!(lane_stretch(false, w - HIT_X, w), 1.0);
     }
 }
@@ -1747,7 +1631,6 @@ fn a_tko_lane_clip_bends_the_lane_over_the_players_own_and_keeps_note_speed() {
             assert_eq!(lane_stretch(true, len, w), 1.0, "shape {k} at {u}");
         }
     }
-    // The map's spiral goes before the player's zigzag.
     let zz = kiai_game("ZZ");
     let theirs = zz.rail_at(0.0, w, None, zz.mods()).1;
     let map = zz.rail_at(0.0, w, Some((2, 1.0)), zz.mods()).1;
@@ -1761,7 +1644,6 @@ fn portal_keeps_the_drum_and_jumps_at_the_entry() {
     assert_eq!(through_portal(0.0, p).0, 0.0);
     assert_eq!(through_portal(-30.0, p).0, -30.0);
     assert_eq!(through_portal(500.0, p), (500.0, 1.0));
-    // Just past the entry it is at the exit, small; halfway in, halfway to the drum.
     let (s, size) = through_portal(399.9, p);
     assert!((s - 150.0).abs() < 0.1 && size < 0.2);
     assert!((through_portal(200.0, p).0 - 75.0).abs() < 1e-3);
@@ -1789,7 +1671,6 @@ fn a_skins_overtime_frames_play_through_the_scare_instead_of_the_bear() {
     for i in 0..3 {
         c.sprites[Sprite::Overtime0 as usize + i] = Some([4.0, 3.0]);
     }
-    // 0.5 of 900 ms in: frame 4 of a 100 ms loop of three, the second.
     draw_scare(&mut c, 0.5, 0.0);
     assert_eq!(drawn(&c), vec![Sprite::Overtime1 as usize]);
     assert_eq!(c.shapes.len(), 2, "the backdrop and the picture");
@@ -1822,7 +1703,6 @@ fn a_skins_health_bar_is_only_its_own_images() {
     );
 }
 
-/// 1/4s from 0 ms, triplets from 2880 ms and 1/6s from 6720 ms, at 125 BPM.
 fn rhythm_game(mods: &str) -> Play {
     let mut map = beatmap::calibration_map(480.0, 0, 64);
     for (k, n) in map.notes.iter_mut().enumerate() {
@@ -1857,11 +1737,9 @@ fn snaps_and_liar() {
     assert_eq!(&snaps[..4], &[1, 4, 2, 4]);
     assert_eq!(&snaps[24..27], &[1, 3, 3]);
     assert_eq!(&snaps[48..51], &[1, 6, 3]);
-    // A 1/3 pretends to be the 1/4 next to it; 1/4s and notes on the beat tell the truth.
     assert_eq!(g.view.lies[25], 3000.0);
     assert_eq!(g.view.lies[1], g.map().notes[1].time);
     assert_eq!(g.view.lies[24], g.map().notes[24].time);
-    // Snap Speed: triplets slower, 1/6s faster.
     let v = rhythm_game("SR")
         .map()
         .notes
@@ -1910,7 +1788,6 @@ fn decoys_get_into_streams_but_never_twice_running() {
 
 #[test]
 fn a_tiny_positive_roll_is_gone_at_the_drum() {
-    // Lunatic Rough Party!!'s first object: drawn just before 1000, not after.
     let osu = "osu file format v14\n\n[General]\nMode: 1\n\n[Difficulty]\nSliderMultiplier:1.4\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n136,208,1000,6,2,L|224:200,1,0.0001\n";
     let map = beatmap::parse_raw(osu);
     assert!(map.notes[0].tiny && map.notes[0].fake_len == 0.0);
@@ -1942,17 +1819,12 @@ fn a_tiny_positive_roll_is_gone_at_the_drum() {
 
 #[test]
 fn a_fake_slider_stops_200_of_length_after_its_cap_lands() {
-    // 120 BPM, SM 1.4, 3x: -200 is 238 ms of cap ahead of its head at 2000, -100 half that.
     let osu = "osu file format v14\n\n[General]\nMode: 1\n\n[Difficulty]\nSliderMultiplier:1.4\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n0,-33.3333333333333,4,1,0,100,0,0\n\n[HitObjects]\n256,192,2000,2,0,L|356:192,1,-200\n256,192,5000,2,0,L|356:192,1,-100\n";
     let map = beatmap::parse_raw(osu);
     let (long, short) = (&map.notes[0], &map.notes[1]);
     assert!((long.fake_len - 238.095).abs() < 0.01);
-    // -200's cap lands at ~1762 and it stops 238 ms on: at its head's time, its body's
-    // left end just at the drum (owner's screenshot).
     assert_eq!(fake_freeze(long, 2000.0), 0.0);
     assert!((fake_freeze(long, 2100.0) - 100.0).abs() < 0.01);
-    // -100 lands at ~4881 and stops at the same ~238 ms on: 119 ms past its head's time, its
-    // body's right end at the drum.
     assert!((fake_freeze(short, 5119.05 + 50.0) - 50.0).abs() < 0.05);
 }
 
@@ -1980,8 +1852,6 @@ fn a_new_speed_carries_on_from_the_same_place_in_the_map() {
     assert_eq!(g.rate(), 1.0, "what the play was, for its results");
 }
 
-/// A calibration map with a `.tko` gimmick: rotation and scroll on the field, and the notes at
-/// `grouped` hidden and shrunk.
 fn tko_game(gimmick: Option<crate::tko::gimmick::Gimmick>, mods: Mods) -> Play {
     let mut map = beatmap::calibration_map(500.0, 0, 64);
     map.gimmick = gimmick.map(Arc::new);
@@ -1993,9 +1863,6 @@ fn tko_game(gimmick: Option<crate::tko::gimmick::Gimmick>, mods: Mods) -> Play {
     Play::new(Game::with_seed(map, track, None, mods, 42))
 }
 
-/// A .tko map's drum moved right: a note that passed it unhit goes on left of it to the panel,
-/// like it does past a drum in its home place, rather than vanishing in the open lane where the
-/// home place's cut would have been.
 #[test]
 fn a_moved_drum_lets_passed_notes_go_on_to_the_left() {
     use crate::tko::gimmick::FieldProp;
@@ -2010,8 +1877,6 @@ fn a_moved_drum_lets_passed_notes_go_on_to_the_left() {
         },
     );
     let mut g = tko_game(Some(gm), Mods::NONE);
-    // The calibration map's notes go 0.392 units a ms: the one at 4000, unhit, is 250 units past
-    // the drum at 4637.8 (191 is where a drum in its home place cuts notes off).
     g.put_at(4637.8);
     let mut c = Canvas::default();
     c.clear(853.3);
@@ -2061,8 +1926,6 @@ fn some_gimmick() -> crate::tko::gimmick::Gimmick {
     g
 }
 
-/// These draws are compared: the default theme and look, without animations, whatever
-/// other tests' frames are drawn with.
 fn draw_with_defaults() {
     crate::render::set_frame_theme(Some(crate::render::Theme {
         animations: false,
@@ -2101,7 +1964,6 @@ fn a_gimmick_changes_what_is_drawn() {
     let mut plain = tko_game(None, Mods::NONE);
     let mut moved = tko_game(Some(some_gimmick()), Mods::NONE);
     assert!(frame_bytes(&mut plain, 9000.0) != frame_bytes(&mut moved, 9000.0));
-    // Before its keys have done anything the first frame is the same.
     let a = frame_bytes(&mut plain, 0.0).len();
     let b = frame_bytes(&mut moved, 0.0).len();
     assert!(a > 0 && b > 0);
@@ -2152,7 +2014,6 @@ fn a_maps_text_and_pictures_are_drawn_while_their_clips_last() {
     assert_eq!(c.shapes.len(), base + 5, "a quad per letter of HELLO");
     let c = draw(&mut with, 4000.0, true);
     assert_eq!(c.shapes.len(), base + 6, "and once loaded, the picture");
-    // Behind the notes: drawn first.
     assert_eq!(c.shapes[0].params[3], -1003.0);
     assert_eq!(c.shapes[0].half, [36.0, 18.0], "as wide as its shape says");
 }
@@ -2182,7 +2043,6 @@ fn tko_clip_pictures_preload_before_their_timestamp_in_timeline_order() {
         clip.layer.as_deref_mut().unwrap().show = Show::Picture { file: file.into() };
         clip
     };
-    // Deliberately unsorted in the vec to verify timeline ordering.
     let g = crate::tko::gimmick::Gimmick {
         clips: vec![
             pic_clip("Third.png", 3000.0, 5000.0, false),
@@ -2196,8 +2056,6 @@ fn tko_clip_pictures_preload_before_their_timestamp_in_timeline_order() {
     let mut game = tko_game(Some(g), Mods::NONE);
     let mut plain = tko_game(None, Mods::NONE);
 
-    // At t = 1000 ms (before First/Second/Third start, after Old ended, while Kept persists):
-    // draw_playfield requests upcoming pictures in timeline order via `pictures_preload`.
     game.put_at(1000.0);
     let mut pre = Canvas::default();
     pre.clear(853.3);
@@ -2213,7 +2071,6 @@ fn tko_clip_pictures_preload_before_their_timestamp_in_timeline_order() {
         "active/kept and upcoming clips preloaded in exact timeline order; finished clips excluded"
     );
 
-    // Pictures decodes and uploads them off-thread before any of First/Second/Third starts.
     let mut pics = crate::pictures::Pictures::default();
     let mut budget = crate::UPLOAD_BUDGET;
     for _ in 0..400 {
@@ -2237,7 +2094,6 @@ fn tko_clip_pictures_preload_before_their_timestamp_in_timeline_order() {
         "all upcoming pictures ready in GPU slots before their timestamps"
     );
 
-    // On the very first frame each clip starts, its picture renders immediately in exact order.
     let mut count_extra_shapes = |t: f64| {
         game.put_at(t);
         plain.put_at(t);
@@ -2262,7 +2118,6 @@ fn tko_clip_pictures_preload_before_their_timestamp_in_timeline_order() {
         "kept + first + second + third on frame 1"
     );
 
-    // Leaving the map releases all map picture slots.
     pics.update_within(None, &[], &[], &[], &[], &mut budget);
     assert!(pics.slots().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
@@ -2279,7 +2134,6 @@ fn an_animated_picture_plays_from_the_start_of_its_layer() {
         clip.layer.as_deref_mut().unwrap().show = Show::Picture { file: file.into() };
         clip
     };
-    // The same picture twice: the first layer drawn sets where it is.
     g.clips = vec![
         layer("FX.gif", 2000.0, 6000.0, true),
         layer("fx.gif", 3000.0, 6000.0, false),
@@ -2301,14 +2155,11 @@ fn an_animated_picture_plays_from_the_start_of_its_layer() {
     let fx = at.iter().find(|(n, _)| n == "fx.gif").unwrap().1;
     assert!((fx - 2500.0).abs() < 1.0, "{at:?}");
     assert_eq!(at.iter().filter(|(n, _)| n == "fx.gif").count(), 1);
-    // Kept past its end, it plays on.
     let at = times(&mut game, 8000.0);
     let fx = at.iter().find(|(n, _)| n == "fx.gif").unwrap().1;
     assert!((fx - 6000.0).abs() < 1.0, "{at:?}");
 }
 
-/// A map's text and pictures are placed on the editor's 16:9 frame, from its middle: in a play
-/// area of another shape their sideways offset scales with its width, so they stay inside.
 #[test]
 fn a_maps_layers_scale_sideways_with_a_resized_play_area_and_stay_inside() {
     use crate::layout::{Area, draw_game_area};
@@ -2353,7 +2204,6 @@ fn a_maps_layers_scale_sideways_with_a_resized_play_area_and_stay_inside() {
         );
         c
     };
-    // What the play with the layers draws that the one without doesn't.
     let added = |x: f64, area: Area| {
         let mut with = tko_game(Some(layers(x)), Mods::NONE);
         let mut plain = tko_game(None, Mods::NONE);
@@ -2376,7 +2226,6 @@ fn a_maps_layers_scale_sideways_with_a_resized_play_area_and_stay_inside() {
     };
     let full = added(380.0, Area::FULL);
     assert_eq!(full.len(), 6, "a quad per letter of HELLO and the picture");
-    // A narrower area than 16:9 (the area is 0.5 x 0.6 of a 16:9 screen).
     let narrow = Area {
         x: 0.25,
         y: 0.2,
@@ -2385,8 +2234,6 @@ fn a_maps_layers_scale_sideways_with_a_resized_play_area_and_stay_inside() {
     };
     let small = added(380.0, narrow);
     assert_eq!(small.len(), 6);
-    // Near the frame's edge a letter's own width may reach over: the text's middle (the mean of
-    // its letters) and the picture's are what must be in.
     let middle = |v: &[crate::render::Shape]| -> [f32; 2] {
         let text = &v[..5];
         [
@@ -2399,19 +2246,15 @@ fn a_maps_layers_scale_sideways_with_a_resized_play_area_and_stay_inside() {
     assert!(m[0] >= ax && m[0] <= ax + aw, "the text is at {m:?}");
     let pic = small[5].center[0];
     assert!(pic >= ax && pic <= ax + aw, "the picture is at {pic}");
-    // And a layer well inside the frame is wholly inside the area.
     let snug = added(300.0, narrow);
     assert_eq!(snug.len(), 6);
     for s in &snug {
         assert!(inside(s, narrow), "{:?} / {:?}", s.center, s.half);
     }
-    // The layers keep their place on the area's width as on the editor's frame (a letter's own
-    // size goes by the height, so it's the text's middle and the picture that are compared).
     let fraction = |x: f32, area: Area| (x - area.x * screen) / (area.w * screen);
     let (full_text, small_text) = (middle(&full)[0], middle(&small)[0]);
     assert!((fraction(full_text, Area::FULL) - fraction(small_text, narrow)).abs() < 0.01);
     assert!((fraction(full[5].center[0], Area::FULL) - fraction(pic, narrow)).abs() < 0.01);
-    // A wider area than 16:9 keeps the same places on its width too.
     let wide = Area {
         x: 0.0,
         y: 0.25,
@@ -2427,8 +2270,6 @@ fn a_maps_layers_scale_sideways_with_a_resized_play_area_and_stay_inside() {
     );
 }
 
-/// The whole point of version 1: the gimmick is only ever drawn. The same hits give the same
-/// judgements, score and combo, with or without it.
 #[test]
 fn a_gimmick_never_changes_judging() {
     draw_with_defaults();
@@ -2514,7 +2355,6 @@ fn a_notes_tko_motion_moves_everything_drawn_for_it_alike() {
     let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01;
     let plain = NoteFx::default();
     assert!(near(tko_moved(&plain, lane.0, lane.1, drum), lane));
-    // On a path: from the drum, or half way there at half weight.
     let on = NoteFx {
         path: Some([0.0, -100.0, 1.0]),
         ..NoteFx::default()
@@ -2531,7 +2371,6 @@ fn a_notes_tko_motion_moves_everything_drawn_for_it_alike() {
         tko_moved(&half, lane.0, lane.1, drum),
         (HIT_X + 150.0, LANE_Y - 50.0)
     ));
-    // Shifted, then turned a quarter about the drum.
     let turned = NoteFx {
         dx: -200.0,
         swirl: 90.0,
@@ -2543,7 +2382,6 @@ fn a_notes_tko_motion_moves_everything_drawn_for_it_alike() {
     ));
 }
 
-/// Every screen effect at once, steady.
 fn effects_gimmick() -> crate::tko::gimmick::Gimmick {
     use crate::tko::gimmick::{FieldProp, Group, NoteProp};
     use crate::tko::track::{Ease, Key};
@@ -2596,7 +2434,6 @@ fn screen_effects_add_to_the_picture_and_never_change_judging() {
         "copies, slices and overlays were drawn: {a} vs {b}"
     );
     assert!(frame_bytes(&mut plain, 9000.0) != frame_bytes(&mut wild, 9000.0));
-    // The same frame twice is the same (a replay looks like the play).
     assert!(frame_bytes(&mut wild, 9000.0) == frame_bytes(&mut wild, 9000.0));
     let run = |gimmick: Option<crate::tko::gimmick::Gimmick>| {
         let mut g = tko_game(gimmick, Mods::NONE);
@@ -2628,7 +2465,6 @@ fn the_lane_turns_see_through_however_far_the_playfield_is_zoomed_out() {
     use crate::tko::gimmick::FieldProp;
     use crate::tko::track::{Ease, Key};
     draw_with_defaults();
-    // The widest shape left to see: the lane while it shows, a note once it's gone.
     let widest = |zoom: f64, lane_fade: f64, flip: f64| {
         let mut gimmick = crate::tko::gimmick::Gimmick::default();
         for (p, v) in [
@@ -2664,12 +2500,10 @@ fn the_lane_turns_see_through_however_far_the_playfield_is_zoomed_out() {
             "zoom {zoom}: the lane still shows ({gone} of {shown})"
         );
     }
-    // Turning over (a flip under way squeezes it) keeps it see-through too.
     let shown = widest(1.0, 0.0, 0.4);
     assert!(widest(1.0, 1.0, 0.4) < shown * 0.5);
 }
 
-/// Beats, hits and combos wired to motion.
 fn graph_gimmick() -> crate::tko::gimmick::Gimmick {
     use crate::tko::gimmick::{FieldProp, Group, NoteProp};
     use crate::tko::graph::{Kind, Target};
@@ -2768,7 +2602,6 @@ fn a_hidden_group_is_not_drawn_but_the_notes_stay_hittable() {
     draw_with_defaults();
     let mut g = Gimmick::default();
     g.groups.push(Group {
-        // The chart's own times: the game's clock is `OSU_TIMING_MS` ahead of them.
         notes: (0..64)
             .map(|b| b as f64 * 500.0 - beatmap::OSU_TIMING_MS)
             .collect(),
@@ -2799,25 +2632,19 @@ fn a_hidden_group_is_not_drawn_but_the_notes_stay_hittable() {
 
 #[test]
 fn the_play_takes_its_rules_from_taiko_logic() {
-    // The play is taiko-logic's (`taiko_logic::sim`), which can't name anything of the client:
-    // Cargo keeps the window, the GPU, the sound and the network out of it. This module only draws
-    // it, and keeps no play of its own.
     let client = include_str!("../game.rs");
     assert!(client.contains("pub use taiko_logic::sim::*;"));
     for own in ["struct Game", "struct Stats", "fn judge", "impl Game"] {
         assert!(!client.contains(own), "the client's game module has {own}");
     }
-    // Words are the drawing's: the play keeps what happened, in no language.
     let sim = include_str!("../../crates/taiko-logic/src/sim.rs");
     assert!(!sim.contains("tr!("), "the play puts something in words");
-    // Nor does the rest of the crate: `tr!` and the language live in `taiko_proto::lang`.
     let logic = include_str!("../../crates/taiko-logic/src/lib.rs");
     assert!(!logic.contains("mod lang"), "taiko-logic has a language");
 }
 
 #[test]
 fn the_team_s_feed_keeps_what_was_done_and_the_drawing_says_it() {
-    // The play keeps the act; the words come when it's drawn, in the language drawn in.
     let mut g = Play::new(Game::with_mods(
         beatmap::calibration_map(500.0, 0, 64),
         Arc::new(Track {
@@ -2890,7 +2717,6 @@ fn notes_draw_latest_first_and_a_fake_slider_after_the_note_under_it() {
     use super::field::{DrawOrder, back_to_front};
     let mut map = beatmap::calibration_map(500.0, 0, 64);
     for (i, n) in map.notes.iter_mut().enumerate() {
-        // Three notes to a time, one of them a roll, so most times tie.
         n.time = (i / 3) as f64 * 10.0;
         n.kind = if i % 3 == 1 { Kind::Roll } else { Kind::Don };
     }
@@ -2946,7 +2772,6 @@ fn the_mods_line_is_the_acronyms_in_order_one_space_apart() {
 fn a_skins_oversized_hit_target_is_shrunk_to_the_notes_and_a_small_one_kept() {
     use taiko_logic::sim::{BIG_R, NOTE_R};
     let mut c = Canvas::default();
-    // A 384 px approach circle (made for osu!'s approach) and a 64 x 48 px big circle.
     c.sprites[Sprite::HitTarget as usize] = Some([3.0, 3.0]);
     c.sprites[Sprite::HitTargetBig as usize] = Some([0.5, 0.375]);
     super::field::draw_hit_target(&mut c);
@@ -2962,7 +2787,6 @@ fn a_skins_oversized_hit_target_is_shrunk_to_the_notes_and_a_small_one_kept() {
         Some([BIG_R * 0.5, BIG_R * 0.375])
     );
 
-    // Wider than tall: fitted by its long side, its shape kept.
     let mut c = Canvas::default();
     c.sprites[Sprite::HitTarget as usize] = Some([2.0, 1.0]);
     super::field::draw_hit_target(&mut c);
@@ -3008,7 +2832,6 @@ fn hit_fly_pose_distinguishes_all_styles_and_durations() {
         super::field::hit_fly_pose(HitFlyStyle::Linear, 0.25, true, 853.3).unwrap();
     assert_eq!(big_r, BIG_R);
 
-    // RightArc: arcs upward and right toward the gauge across 4:3, 16:9, 21:9, and narrow widths.
     let (r0x, r0y, r0r, r0a) =
         super::field::hit_fly_pose(HitFlyStyle::RightArc, 0.0, false, 853.3).unwrap();
     assert_eq!((r0x, r0y, r0r, r0a), (HIT_X, LANE_Y, NOTE_R, 1.0));
@@ -3049,7 +2872,6 @@ fn hit_fly_pose_distinguishes_all_styles_and_durations() {
         super::field::hit_fly_pose(HitFlyStyle::RightArc, 1.0, true, 853.3).unwrap();
     assert!((big_right_r - BIG_R * 0.85).abs() < 1e-4);
 
-    // Drop: drifts left, rises in the first third, then drops below LANE_Y under gravity.
     let (d0x, d0y, d0r, d0a) =
         super::field::hit_fly_pose(HitFlyStyle::Drop, 0.0, false, 853.3).unwrap();
     assert_eq!((d0x, d0y, d0r, d0a), (HIT_X, LANE_Y, NOTE_R, 1.0));
@@ -3075,7 +2897,6 @@ fn hit_fly_pose_distinguishes_all_styles_and_durations() {
     assert!((d_end_r - NOTE_R * 0.8).abs() < 1e-4);
     assert!(d_end_a.abs() < 1e-5);
 
-    // Pop: stays on the drum, expands, and fades quadratically.
     let (px, py, pr, pa) = super::field::hit_fly_pose(HitFlyStyle::Pop, 0.5, false, 853.3).unwrap();
     assert_eq!((px, py), (HIT_X, LANE_Y));
     assert!((pr - NOTE_R * 1.275).abs() < 1e-4);
@@ -3130,7 +2951,6 @@ fn hit_fly_style_controls_drawn_flying_notes_in_playfield() {
         })
     };
 
-    // 80 ms after hit: halfway through 160 ms Arc, 4/9 through 180 ms Pop, 2/9 through 360 ms Linear.
     let arc = draw_at(&mut play, 1080.0, HitFlyStyle::Arc, 853.3);
     let linear = draw_at(&mut play, 1180.0, HitFlyStyle::Linear, 853.3);
     let pop = draw_at(&mut play, 1080.0, HitFlyStyle::Pop, 853.3);
@@ -3159,7 +2979,6 @@ fn hit_fly_style_controls_drawn_flying_notes_in_playfield() {
         "Off should emit fewer shapes than active styles"
     );
 
-    // 230 ms after hit: Arc/Pop have finished, Linear (360 ms) and RightArc (460 ms) are still active.
     let off_late = draw_at(&mut play, 1230.0, HitFlyStyle::Off, 853.3);
     let arc_late = draw_at(&mut play, 1230.0, HitFlyStyle::Arc, 853.3);
     let linear_late = draw_at(&mut play, 1230.0, HitFlyStyle::Linear, 853.3);
@@ -3184,7 +3003,6 @@ fn hit_fly_style_controls_drawn_flying_notes_in_playfield() {
         "RightArc should adapt horizontal reach to wider playfields"
     );
 
-    // Drop (600 ms): rises above LANE_Y at 200 ms (p = 1/3), then drops below LANE_Y at 500 ms (p = 5/6).
     let drop_peak = draw_at(&mut play, 1200.0, HitFlyStyle::Drop, 853.3);
     assert!(
         has_circle_at(

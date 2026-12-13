@@ -1,6 +1,3 @@
-//! The song select's leaderboard: local and online scores of the picked map, its tabs, rows
-//! and scrollbar.
-
 #[allow(unused_imports)]
 use crate::*;
 
@@ -8,15 +5,12 @@ fn score_video_label() -> &'static str {
     tr!("video", "動画", "видео")
 }
 
-/// How wide a leaderboard row's video button is.
 fn score_video_width() -> f32 {
     Canvas::text_width(6.0, score_video_label()) + 12.0
 }
 
-/// Where a leaderboard's rows start under its buttons.
 pub(crate) const BOARD_HEAD: f32 = 28.0;
 
-/// Short label for the active mod filter chip (`NM` when no mods are selected).
 pub(crate) fn mod_filter_label(mods: mods::Mods) -> String {
     if mods.is_empty() {
         "NM".to_string()
@@ -25,7 +19,6 @@ pub(crate) fn mod_filter_label(mods: mods::Mods) -> String {
     }
 }
 
-/// Parses a score row's mod string (either comma-separated `"HD,HR"` or concatenated `"HDHR"`).
 pub(crate) fn parse_row_mods(s: &str) -> mods::Mods {
     let trimmed = s.trim();
     if trimmed.is_empty() {
@@ -49,19 +42,15 @@ pub(crate) fn parse_row_mods(s: &str) -> mods::Mods {
     mods::Mods::parse(trimmed)
 }
 
-/// Whether a score's mod string matches the active leaderboard mod filter (`None` = show all).
 pub(crate) fn matches_mod_filter(row_mods: &str, filter: Option<mods::Mods>) -> bool {
     filter.is_none_or(|want| parse_row_mods(row_mods) == want)
 }
 
-/// Which scores the leaderboard lists, picked in its dropdown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum BoardScope {
     #[default]
     All,
-    /// Only plays with exactly the mods picked now (none picked: plays without mods).
     Mods,
-    /// Only the friends' plays and the player's own; online only (every local play is theirs).
     Friends,
 }
 
@@ -69,7 +58,6 @@ impl BoardScope {
     pub(crate) const ALL: [BoardScope; 3] =
         [BoardScope::All, BoardScope::Mods, BoardScope::Friends];
 
-    /// The scope a board shows: Friends means nothing on the local board, which lists all.
     pub(crate) fn on(self, online: bool) -> Self {
         if self == BoardScope::Friends && !online {
             BoardScope::All
@@ -78,7 +66,6 @@ impl BoardScope {
         }
     }
 
-    /// The scopes a board offers: the local one has no friends.
     pub(crate) fn offered(online: bool) -> &'static [BoardScope] {
         if online { &Self::ALL } else { &Self::ALL[..2] }
     }
@@ -94,8 +81,6 @@ impl BoardScope {
     }
 }
 
-/// The leaderboard's scope as its dropdown shows it: the scope (already `BoardScope::on` the
-/// board), the mods picked now, whether its list is open.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ScopeView {
     pub(crate) scope: BoardScope,
@@ -108,15 +93,12 @@ impl ScopeView {
         (self.scope == BoardScope::Mods).then_some(self.mods)
     }
 
-    /// Whether a play by `player` with `row_mods` is listed; `friends`: lowercased names of
-    /// the friends and the player.
     pub(crate) fn keeps(&self, player: &str, row_mods: &str, friends: &[String]) -> bool {
         matches_mod_filter(row_mods, self.mod_filter())
             && (self.scope != BoardScope::Friends
                 || friends.iter().any(|f| f.eq_ignore_ascii_case(player)))
     }
 
-    /// What an empty board says when its scope left nothing (None for all scores).
     pub(crate) fn empty_note(
         &self,
         online: bool,
@@ -169,8 +151,6 @@ impl ScopeView {
     }
 }
 
-/// The scope's dropdown button in `[x, y]`, `h` tall and at most `max_w` wide (text `size`);
-/// None where there's no room for it. Returns where it is, for its list.
 fn scope_button(
     c: &mut Canvas,
     [x, y, max_w, h]: [f32; 4],
@@ -219,8 +199,6 @@ fn scope_button(
     Some([x, y, w, h])
 }
 
-/// The scope dropdown's open list under its button `at`: the scopes the board offers, the one
-/// shown ticked. A click anywhere else closes it.
 pub(crate) fn draw_scope_menu(c: &mut Canvas, at: [f32; 4], online: bool, view: &ScopeView) {
     use crate::style::{ink, radius, tone};
     const ROW: f32 = 18.0;
@@ -285,9 +263,6 @@ pub(crate) fn draw_scope_menu(c: &mut Canvas, at: [f32; 4], online: bool, view: 
     }
 }
 
-/// The leaderboard's Local / Online buttons from `x`, and the way back to the preview and the
-/// map's website ending at `right`;
-/// returns the free span between them, for a hint.
 fn board_tabs(
     c: &mut Canvas,
     x: f32,
@@ -315,7 +290,6 @@ fn board_tabs(
         );
         tx += tw + 6.0;
     }
-    // With Relax on, these are its scores, which count apart.
     if relax {
         let label = "RELAX";
         let tw = Canvas::text_width(7.0, label) + 14.0;
@@ -330,7 +304,6 @@ fn board_tabs(
         c.text_centered(tx + tw / 2.0, y + 10.0, 7.0, rgba(0xFFD34D, 1.0), label);
         tx += tw + 6.0;
     }
-    // Back to the preview at the far right, the website left of it.
     let back = tr!("< Preview", "< プレビュー", "< Превью");
     let bw = Canvas::text_width(7.0, back) + 24.0;
     c.button(
@@ -368,7 +341,6 @@ fn board_tabs(
     ([tx + 4.0, right - tw - 10.0], button)
 }
 
-/// A leaderboard's message in place of its rows, centred under its buttons.
 fn board_note(c: &mut Canvas, x: f32, y: f32, w: f32, note: &str) {
     for (k, line) in mobile::wrap(7.0, w - 16.0, note, 3).iter().enumerate() {
         let ly = y + BOARD_HEAD + 14.0 + k as f32 * 14.0;
@@ -376,7 +348,6 @@ fn board_note(c: &mut Canvas, x: f32, y: f32, w: f32, note: &str) {
     }
 }
 
-/// The server's scores for the selected map: each player's best (`board` None while loading).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_online_leaderboard(
     c: &mut Canvas,
@@ -454,10 +425,8 @@ pub(crate) fn draw_online_leaderboard(
     button
 }
 
-/// A leaderboard row's height, the gap under it included.
 pub(crate) const BOARD_ROW: f32 = 34.0;
 
-/// What a leaderboard row shows, local or online.
 pub(crate) struct BoardLine<'a> {
     pub(crate) place: usize,
     pub(crate) player: &'a str,
@@ -473,7 +442,6 @@ pub(crate) struct BoardLine<'a> {
 }
 
 impl<'a> BoardLine<'a> {
-    /// A local play at `place`.
     pub(crate) fn local(place: usize, r: &'a scores::ScoreRow) -> Self {
         BoardLine {
             place,
@@ -490,7 +458,6 @@ impl<'a> BoardLine<'a> {
         }
     }
 
-    /// A play on the server at `place`, `me` the player logged in.
     pub(crate) fn online(place: usize, r: &'a online::OnlineScore, me: &str) -> Self {
         BoardLine {
             place,
@@ -508,38 +475,24 @@ impl<'a> BoardLine<'a> {
     }
 }
 
-/// What song select's embedded leaderboard has to show.
 pub(crate) enum BoardShown<'a> {
-    /// The rows from place `first` on (as many as fit), of `total`, and the player's own best
-    /// pinned under them.
     Rows {
         rows: Vec<BoardLine<'a>>,
         first: usize,
         total: usize,
         best: Option<BoardLine<'a>>,
     },
-    /// Nothing yet: why, said quietly.
     Note(String),
-    /// The local board without a play.
     NoLocal,
 }
 
-/// The embedded leaderboard's parts (in the interface's own units): its tabs' row, a row, and
-/// the pinned best's row; the room round them.
 pub(crate) const SECTION_ROW: f32 = 34.0;
-/// The right column's row of tabs over its body (`draw_column_tabs`): how tall it is.
 pub(crate) const COLUMN_TAB_H: f32 = 24.0;
 const SECTION_PAD: f32 = 8.0;
-/// How far in from the section's sides its tabs and rows are: as far as the details and the
-/// preview's lane above and under it.
 const SECTION_INSET: f32 = 14.0;
-/// Between two of the column's tabs.
 const SECTION_TAB_GAP: f32 = 8.0;
-/// The gap under a row (in `SECTION_ROW`).
 const SECTION_ROW_GAP: f32 = 3.0;
 
-/// Where the embedded leaderboard in `[x, y, w, h]` lists its rows (`best`: with the player's
-/// best pinned under them), and how many fit.
 pub(crate) fn section_rows([x, y, w, h]: [f32; 4], best: bool) -> ([f32; 4], usize) {
     let top = y + SECTION_PAD;
     let pinned = if best { SECTION_ROW + 6.0 } else { 0.0 };
@@ -554,8 +507,6 @@ pub(crate) fn section_rows([x, y, w, h]: [f32; 4], best: bool) -> ([f32; 4], usi
     (rows, fits)
 }
 
-/// What the right column's body shows (the main menu's look): the map's preview, or its local or
-/// online leaderboard. One at a time, picked on the row of tabs over it (`draw_column_tabs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ColumnTab {
     Preview,
@@ -563,10 +514,6 @@ pub(crate) enum ColumnTab {
     Online,
 }
 
-/// The right column's row of tabs in `[x, y, w, h]`: Preview, Local and Online as words, the one
-/// shown bright with a bar of the accent under it, the others muted (brighter under the pointer);
-/// with Relax on and a board shown, a RELAX badge after them (its scores count apart); the way to
-/// the map's website at the right.
 pub(crate) fn draw_column_tabs(
     c: &mut Canvas,
     [x, y, w, h]: [f32; 4],
@@ -594,7 +541,6 @@ pub(crate) fn draw_column_tabs(
         ),
     ];
     let mut tx = crate::style::tab_row(c, [x + SECTION_INSET, y, h], SECTION_TAB_GAP, &tabs);
-    // With Relax on, the boards are its scores, which count apart.
     if relax && tab != ColumnTab::Preview {
         let label = "RELAX";
         let tw = Canvas::text_width(6.0, label) + 12.0;
@@ -609,7 +555,6 @@ pub(crate) fn draw_column_tabs(
         );
         tx += tw + 8.0;
     }
-    // The map's website at the right.
     let label = tr!("Website", "ウェブ", "Сайт");
     let ww = Canvas::text_width(6.5, label) + 12.0;
     let web_x = x + w - SECTION_INSET - ww;
@@ -638,11 +583,6 @@ pub(crate) fn draw_column_tabs(
     button
 }
 
-/// Song select's leaderboard as the right column's body in `rect` (the main menu's look, its
-/// tabs over it: `draw_column_tabs`): the plays as dense two-line
-/// rows (the place, the player's picture and name, the mods and the pp; under it accuracy,
-/// combo, misses, the speed and when), a scroll bar, and the player's best pinned at the bottom.
-/// `video`: the local board, whose rows can be exported (under the pointer).
 pub(crate) fn draw_board_section(c: &mut Canvas, rect: [f32; 4], online: bool, shown: &BoardShown) {
     use crate::style::{Surface, ink, radius, surface};
     let [x, y, w, h] = rect;
@@ -669,7 +609,6 @@ pub(crate) fn draw_board_section(c: &mut Canvas, rect: [f32; 4], online: bool, s
                 let video = (!online).then_some(hit::Hit::ScoreVideo(k));
                 dense_row(c, at, line, hit, video, false);
             }
-            // The scroll bar right of the rows.
             if *total > fits && fits > 0 {
                 let bh = fits as f32 * SECTION_ROW - SECTION_ROW_GAP;
                 let thumb = (bh * fits as f32 / *total as f32).max(10.0);
@@ -693,7 +632,6 @@ pub(crate) fn draw_board_section(c: &mut Canvas, rect: [f32; 4], online: bool, s
                     0.0,
                 );
             }
-            // The player's best, pinned under a line at the bottom.
             if let Some(best) = best {
                 let by = y + h - SECTION_PAD - (SECTION_ROW - SECTION_ROW_GAP);
                 crate::style::rule(c, rx, by - 4.0, rw);
@@ -716,7 +654,6 @@ pub(crate) fn draw_board_section(c: &mut Canvas, rect: [f32; 4], online: bool, s
         }
         BoardShown::Note(note) => section_note(c, rect, note),
         BoardShown::NoLocal => {
-            // Calm: a line saying so, and the way to the online board.
             let mid = y + h / 2.0 - 16.0;
             let none = tr!(
                 "No plays on this map yet",
@@ -759,7 +696,6 @@ pub(crate) fn draw_board_section(c: &mut Canvas, rect: [f32; 4], online: bool, s
     }
 }
 
-/// A leaderboard section's message in place of its rows, in their middle.
 fn section_note(c: &mut Canvas, [x, y, w, h]: [f32; 4], note: &str) {
     let lines = mobile::wrap(7.0, w - 32.0, note, 3);
     let step = Canvas::text_height(7.0) + 4.0;
@@ -770,10 +706,6 @@ fn section_note(c: &mut Canvas, [x, y, w, h]: [f32; 4], note: &str) {
     }
 }
 
-/// One play as a dense two-line row in `[x, y, w, h]`, as the profile's best performances are:
-/// the place, the player's picture, their name and the mods, the pp at the right; under it how
-/// it went and when. `video`: the export button, under the pointer. `pinned`: the player's best
-/// pinned under the rows, marked PB in the place's stead (the place goes under it).
 fn dense_row(
     c: &mut Canvas,
     [x, y, w, h]: [f32; 4],
@@ -784,20 +716,16 @@ fn dense_row(
 ) {
     use crate::style::{Surface, ink, radius, tile};
     let hover = c.hovered(x, y, w, h);
-    // A tile of a tone a step lighter than the panel's, no line round it; lifted under the
-    // pointer, and the pinned best on the lifted one.
     let level = if hover || pinned {
         Surface::Lifted
     } else {
         Surface::Raised
     };
     tile(c, [x, y, w, h], radius::SMALL, level);
-    // The player's own play: a bar of the accent down its left edge.
     if l.mine {
         c.rect(x, y + 3.0, 2.0, h - 6.0, rgba(accent(), 1.0));
     }
     c.hit(x, y, w, h, hit);
-    // The podium in gold, silver and bronze.
     let medal = match l.place {
         1 => Some(0xFFD34D),
         2 => Some(0xC8D2E6),
@@ -826,14 +754,10 @@ fn dense_row(
     }
     c.avatar(l.player, x + 36.0, mid, 8.0, accent(), 1.0);
     let tx = x + 50.0;
-    // The two lines' ink a quarter of the room in from the row's top and bottom (at most 4) and
-    // the rest between them, so the age reads apart from the value over it (text on a phone's
-    // grid comes out taller).
     let (name_h, under_h) = (Canvas::text_height(8.0), Canvas::text_height(6.0));
     let pad = ((h - name_h - under_h) / 4.0).clamp(0.0, 4.0);
     let top = Canvas::text_y_at(y + pad, 8.0);
     let under = Canvas::text_y_at(y + h - pad - under_h, 6.0);
-    // Top line: the name and the mods, the pp (or the score without any) at the right.
     let mut right = x + w - 8.0;
     let (value, value_ink) = match l.pp {
         Some(pp) => (format!("{pp:.0}pp"), 0xff8ad8),
@@ -859,7 +783,6 @@ fn dense_row(
         let mods = Canvas::fit(6.0, room.max(0.0), &mods);
         c.text(tx + nw + 8.0, top + 1.0, 6.0, rgba(0xFFC66B, 1.0), &mods);
     }
-    // Under it: how it went, and when at the right (the export button there under the pointer).
     let when = scores::age(l.date);
     if let (Some(video), true) = (video, hover) {
         let label = score_video_label();
@@ -900,9 +823,6 @@ fn dense_row(
     }
 }
 
-/// One play on a leaderboard, a card at `ry`: its place, the player's picture, then their name
-/// (as chat shows it) over how it went, the score and when on the right. `video`: the local
-/// board's export button, at the far right.
 #[allow(clippy::too_many_arguments)]
 fn board_row(
     c: &mut Canvas,
@@ -922,7 +842,6 @@ fn board_row(
     } else {
         0x15151d
     };
-    // The podium in gold, silver and bronze.
     let medal = match l.place {
         1 => Some(0xFFD34D),
         2 => Some(0xC8D2E6),
@@ -951,9 +870,6 @@ fn board_row(
     c.avatar(l.player, x + 42.0, mid, 10.0, accent(), 1.0);
     let tx = x + 58.0;
     let mut right = x + w - 8.0;
-    // The video button only on the row under the pointer: the rest keep its room for the
-    // name and what the play was (a narrow board, 4:3, cut both).
-    // It sits on the top line, so the line under it keeps the row's whole width.
     let full_right = right;
     if let Some(video) = video.filter(|_| hover) {
         let bw = score_video_width();
@@ -971,7 +887,6 @@ fn board_row(
         right -= 10.0;
     }
     let (top, under) = (ry + 5.0, ry + 18.0);
-    // Top line: the player, the score at the right.
     let score = format!("{:08}", l.score);
     let score_w = Canvas::text_width(8.0, &score);
     c.text_right(right, top, 8.0, rgba(0xffffff, 1.0), &score);
@@ -985,8 +900,6 @@ fn board_row(
         white,
         right - score_w - 10.0 - tx,
     );
-    // What the play was played with comes right after the accuracy, so a narrow board cuts
-    // the combo rather than the mods and the speed.
     let mut parts = vec![(format!("{:.2}%", l.accuracy * 100.0), 0xdedeea)];
     if !l.mods.is_empty() {
         parts.push((format!("+{}", l.mods), 0xFFC66B));
@@ -998,8 +911,6 @@ fn board_row(
         parts.push((format!("{pp:.0}pp"), 0xff8ad8));
     }
     parts.push((format!("{}x", l.combo), 0x9a9ab0));
-    // Misses and age at the right; the age gives way when the accuracy, mods and speed
-    // (the parts before pp) wouldn't fit beside it.
     let first: f32 = parts
         .iter()
         .take_while(|(t, _)| !t.ends_with("pp"))
@@ -1025,19 +936,15 @@ fn board_row(
     }
 }
 
-/// A leaderboard row's "3 miss".
 fn miss_label(miss: u32) -> String {
     tr!("{miss} miss", "ミス{miss}", "{miss} мимо"; [] [miss])
 }
 
-/// A leaderboard row's "3 miss  2d".
 pub(crate) fn misses_and_age(miss: u32, date: u64) -> String {
     let age = scores::age(date);
     tr!("{miss} miss  {age}", "ミス{miss}  {age}", "{miss} мимо  {age}"; [] [miss, age])
 }
 
-/// Local scores for the selected map, under the song select panel: `rows` from place `first`
-/// on, of `total`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_leaderboard(
     c: &mut Canvas,
@@ -1105,9 +1012,6 @@ pub(crate) fn draw_leaderboard(
     button
 }
 
-/// A song select divider in `rect` (`upright`: between left and right, else between top and
-/// bottom): a short grip, lit along its length while hovered or dragged. Only the grip takes the
-/// mouse, not the whole edge: passing along it shouldn't light it up.
 pub(crate) fn draw_divider(
     c: &mut Canvas,
     [x, y, w, h]: [f32; 4],
@@ -1147,7 +1051,6 @@ pub(crate) fn draw_divider(
     c.hit(gx, gy, gw, gh, hit);
 }
 
-/// A leaderboard's scroll bar right of its rows, when there are more than the `shown`.
 fn board_scrollbar(c: &mut Canvas, x: f32, y: f32, shown: usize, first: usize, total: usize) {
     if total <= shown || shown == 0 {
         return;
@@ -1173,7 +1076,6 @@ fn board_scrollbar(c: &mut Canvas, x: f32, y: f32, shown: usize, first: usize, t
     );
 }
 
-/// Fetches a map's online leaderboard on a background thread.
 pub(crate) fn fetch_board(
     server: String,
     map: u64,
@@ -1198,9 +1100,6 @@ mod tests {
     use super::*;
     use crate::regression::harness::shows;
 
-    /// Discord idea "See mods and rates on the leaderboards" (a 4:3 screen's narrow board): the
-    /// mods and the speed come right after the accuracy, so the row cuts the combo instead, and
-    /// the video button only takes room on the row under the pointer.
     #[test]
     fn a_narrow_board_row_keeps_the_name_mods_and_speed() {
         let line = BoardLine {
@@ -1252,11 +1151,9 @@ mod tests {
         assert!(matches_mod_filter("HDHR", None));
         assert!(matches_mod_filter("", None));
 
-        // NM matches only nomod plays.
         assert!(matches_mod_filter("", Some(mods::Mods::NONE)));
         assert!(!matches_mod_filter("HD", Some(mods::Mods::NONE)));
 
-        // Mod order and separators in the row string do not matter.
         let hdhr = Some(mods::Mods::parse("HD,HR"));
         assert!(matches_mod_filter("HDHR", hdhr));
         assert!(matches_mod_filter("HRHD", hdhr));

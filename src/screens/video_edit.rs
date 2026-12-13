@@ -1,15 +1,9 @@
-//! The video editor: a saved replay's cut, crop and export settings, rendered to an MP4 with
-//! ffmpeg. The export itself is `State::export`, drawn on the render thread.
-
 use super::screen::{Frame, Key, Screen};
 use crate::*;
 
-/// The video editor up, on a saved replay.
 pub(crate) struct VideoEdit {
     pub(crate) ed: video::Editor,
-    /// What the last export (or its start) said.
     pub(crate) status: String,
-    /// The last video made here, for Show in folder.
     pub(crate) last_video: Option<PathBuf>,
 }
 
@@ -22,7 +16,6 @@ impl VideoEdit {
         })
     }
 
-    /// Starts rendering the editor's cut to an MP4.
     fn start_export(&mut self, state: &mut State) {
         let ed = &mut self.ed;
         let Some((map, track)) = &ed.map else { return };
@@ -35,7 +28,6 @@ impl VideoEdit {
             a.stop();
         }
         let sr = state.audio.as_ref().map(|a| a.rate).unwrap_or(48000);
-        // The hitsounds as they were judged, and the music, for the cut.
         let mut sim = scores::replay_game(map, track, &ed.replay);
         sim.set_sfx_log(Some(Vec::new()));
         sim.set_time(ed.end);
@@ -78,7 +70,6 @@ impl VideoEdit {
         let settings = ed.settings;
         let size = video::SIZES[settings.size];
         let fps = video::FRAME_RATES[settings.fps];
-        // Frames are evenly spaced in song time (what the video's audio follows).
         let step = 1000.0 / fps as f64;
         let (t0, t1) = (speed.track(ed.start), speed.track(ed.end));
         let frames = ((t1 - t0) / step).ceil().max(1.0) as u64;
@@ -118,7 +109,6 @@ impl VideoEdit {
 }
 
 impl State {
-    /// The video editor for a saved replay.
     pub(crate) fn open_video_editor(&mut self, file: &std::path::Path) {
         let r = match scores::load_replay(file) {
             Ok(r) => r,
@@ -207,8 +197,7 @@ impl Screen for VideoEdit {
         } = key;
         if state.export.is_some() {
             if code == KeyCode::Escape && !repeat {
-                // Ending ffmpeg's input (or stopping a pass) ends it early; the encoder removes
-                // what it made.
+                // Dropping export closes ffmpeg's stdin so the encoder aborts and cleans up.
                 if let Some(ex) = state.export.take() {
                     ex.encoder.cancel.store(true, Ordering::Relaxed);
                 }
@@ -222,7 +211,6 @@ impl Screen for VideoEdit {
             return;
         }
         let ed = &mut self.ed;
-        // Typing the target size takes the keys until Enter or Esc.
         if let Some(text) = &mut ed.typing {
             match code {
                 KeyCode::Enter | KeyCode::NumpadEnter => {
@@ -279,7 +267,6 @@ impl Screen for VideoEdit {
         } else {
             1000.0
         } * rate;
-        // Shift steps back through a setting's choices.
         let dir = if state.modifiers_shift { -1 } else { 1 };
         let cycle = |i: usize, n: usize| (i as i32 + dir).rem_euclid(n as i32) as usize;
         let before = ed.settings;
@@ -332,7 +319,6 @@ impl Screen for VideoEdit {
                 ed.settings.quality = cycle(ed.settings.quality, video::QUALITIES.len())
             }
             KeyCode::KeyT => {
-                // Aiming at a size, and typing it.
                 ed.settings.quality = video::QUALITIES.len() - 1;
                 ed.typing = Some(String::new());
             }
@@ -352,7 +338,6 @@ impl Screen for VideoEdit {
                 state.handle_global_key(code, window);
             }
         }
-        // Remembered for the next video.
         if self.ed.settings != before {
             self.status.clear();
             state.cfg.video = self.ed.settings;
