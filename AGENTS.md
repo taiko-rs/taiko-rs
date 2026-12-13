@@ -48,11 +48,18 @@
 
 ## Comments and naming
 
-- Comments explain why, never what. Keep one only for a non-obvious workaround, a bug in an
-  external library being worked around, or a constraint the code alone can't show. Delete
-  comments that restate the code or have gone stale.
-- Doc comments on public items only where the name and signature leave a real question: units,
-  ranges, ownership, what `None` or an error means, an ordering or threading contract.
+- **Do not write comments by default.** Code should be self-explanatory through clear naming and
+  structure. Never add `//` comments that narrate steps, restate the code, mark sections
+  (`// --- ... ---`), or explain obvious behavior.
+- The ONLY allowed inline `//` comments are:
+  1. `// SAFETY:` invariants on `unsafe` blocks.
+  2. A brief explanation of a non-obvious workaround, a bug in an external library/OS, or a
+     subtle ordering/concurrency constraint that cannot be expressed in types or names.
+  Delete any existing comment that does not meet this bar when touching or cleaning a file.
+- `///` doc comments are forbidden on private/internal items unless they document a non-obvious
+  invariant. On `pub` items, keep `///` only where the name and signature leave a real question:
+  units, ranges, ownership, what `None` or an error means, or an ordering/threading contract.
+  Never write `///` comments that just restate the item name.
 - Give variables, functions, types and modules names that say what they hold or do. No vague
   names (`data`, `tmp`, `info`, `item`, `val`, `res`, `handle_stuff`) unless the scope is
   a few lines and the meaning is plain.
