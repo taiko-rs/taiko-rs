@@ -1,7 +1,3 @@
-//! The idle screen: after a while with nothing pressed or moved, the interface fades away, the
-//! background blurs and darkens, and the song's disc turns in the middle of the screen. Any key,
-//! click, wheel or move brings it all back (the press that wakes it does nothing else).
-
 use std::time::{Duration, Instant};
 
 use crate::hit::Canvas;
@@ -10,19 +6,14 @@ use crate::render::rgba;
 
 /// The choices for how long until it shows (minutes; 0 is never).
 pub const MINUTES: [u32; 5] = [0, 1, 2, 5, 10];
-/// Fading in, and back out when woken (ms).
 const FADE_IN_MS: f32 = 1600.0;
 const FADE_OUT_MS: f32 = 300.0;
 /// How much darker the background gets, at most.
 pub const DARKEN: f32 = 0.55;
-/// The disc's radius on the idle screen, and where its centre is (the rays reach
-/// `player::RAYS_REACH` further, the song's name under them).
 const DISC_R: f32 = 100.0;
 const DISC_Y: f32 = 196.0;
-/// How fast it turns (radians a second), a little slower than the player's.
 const SPIN: f32 = 0.4;
 
-/// A choice's name in settings.
 pub fn minutes_name(minutes: u32) -> String {
     match minutes {
         0 => tr!("Off", "オフ", "Выкл").into(),
@@ -36,15 +27,11 @@ pub fn minutes_name(minutes: u32) -> String {
 
 pub struct Idle {
     last_input: Instant,
-    /// 0 (not showing) to 1 (all the way in), before easing.
     shown: f32,
     angle: f32,
-    /// A press woke it: its release is swallowed too.
     pub swallow_left: bool,
     pub swallow_right: bool,
-    /// The music's spectrum around the disc, fed by the caller while it shows.
     pub spectrum: player::Spectrum,
-    /// `TAIKO_IDLE_MS` (tests): the wait in ms, whatever the setting says.
     after_override: Option<Duration>,
 }
 
@@ -101,9 +88,6 @@ impl Idle {
         t * t * (3.0 - 2.0 * t)
     }
 
-    /// Over a frame already drawn: fades everything in it by `amount`, then draws the disc
-    /// (pictured: the renderer puts the background in it) and the song under it.
-    /// `epic`: the song is marked EPIC on taiko.rs, and the rays play in its prism.
     pub fn draw(&self, c: &mut Canvas, pictured: bool, song: Option<(&str, &str)>, epic: bool) {
         let a = self.amount();
         if a <= 0.0 {
@@ -113,15 +97,12 @@ impl Idle {
             sh.fill[3] *= 1.0 - a;
             sh.border[3] *= 1.0 - a;
         }
-        // Nothing under the pointer once it has faded: the press that wakes it does nothing.
         if a > 0.5 {
             c.hits.clear();
         }
-        // The disc grows in a little behind the fade, so the screen has cleared first.
         let grow = ((a - 0.25) / 0.75).clamp(0.0, 1.0);
         let grow = 1.0 - (1.0 - grow).powi(3);
         let (x, r) = (c.width / 2.0, DISC_R * (0.6 + 0.4 * grow));
-        // The player's own disc (if it's open) makes way for this one.
         c.disc = None;
         if grow <= 0.0 {
             return;
@@ -204,7 +185,6 @@ mod tests {
             0.0,
             "not on this screen"
         );
-        // Being kept from it (in a song) starts the wait over.
         assert_eq!(
             idle.update(late + Duration::from_secs(30), 5000.0, true, 1),
             0.0

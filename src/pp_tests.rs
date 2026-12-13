@@ -1,5 +1,3 @@
-//! pp (taiko-logic) against the online server's rules the client plays by.
-
 use crate::mods::Mods;
 use crate::pp::{MAX_CUSTOM_FACTOR, custom_factor};
 

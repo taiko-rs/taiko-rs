@@ -207,7 +207,6 @@ fn the_note_reads_goal_from_the_server_and_falls_back_to_boosty_for_older_server
         }
     }
 
-    // Current server returns both names and goal; Boosty endpoint is not contacted.
     let server =
         FakeHttp::start(r#"{"names":["Alice","Bob"],"goal":{"raised":9.67,"target":43.0}}"#);
     let boosty = FakeHttp::start(
@@ -226,7 +225,6 @@ fn the_note_reads_goal_from_the_server_and_falls_back_to_boosty_for_older_server
         })
     );
 
-    // Older server omits goal; client falls back to Boosty while keeping server supporter names.
     let legacy = FakeHttp::start(r#"{"names":["Alice"]}"#);
     let fallback = FakeHttp::start(
         r#"{"data":[{"type":"money","currencyCurrentSums":{"USD":12.5},"currencyTargetSums":{"USD":43.0}}]}"#,

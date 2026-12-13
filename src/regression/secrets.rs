@@ -1,14 +1,9 @@
-//! The easter eggs behind the secret medals (`crate::eggs`, `crate::ura`), played through the
-//! client as a player would: the drum keys turning the main menu over, clicks breaking its logo
-//! and hatching an unknown medal. What each one tells the server is checked, not sent.
-
 use super::harness::{self, *};
 use super::maps;
 use crate::hit::Hit;
 use crate::ura::{self, Event};
 use crate::*;
 
-/// A logged-in client on the main menu.
 fn on_menu(tag: &str, now: &mut Instant) -> (State, Songs) {
     let songs = Songs::new(&format!("secrets-{tag}"), &[maps::basics()]);
     let mut cfg = harness::config();
@@ -23,7 +18,6 @@ fn on_menu(tag: &str, now: &mut Instant) -> (State, Songs) {
     (s, songs)
 }
 
-/// The middle of the first area drawn last frame for `hit`.
 fn spot(s: &State, hit: Hit) -> Option<(f32, f32)> {
     s.hits.iter().find(|h| h.hit == hit).map(|h| {
         let [x, y, w, ht] = h.rect;
@@ -42,7 +36,6 @@ fn click_at(s: &mut State, now: &mut Instant, (x, y): (f32, f32)) {
     frame(s, *now);
 }
 
-/// Both rims `apart` ms from each other, `times` times, a third of a second between.
 fn both_rims(s: &mut State, now: &mut Instant, apart: u64, times: usize) {
     let (left, right) = (s.cfg.keys[0], s.cfg.keys[3]);
     for _ in 0..times {
@@ -58,23 +51,19 @@ fn both_rims_at_once_ten_times_turn_the_main_menu_over() {
     let mut now = Instant::now();
     let (mut s, _songs) = on_menu("flip", &mut now);
     let before = spot(&s, Hit::MenuItem(0)).expect("the menu's first note");
-    // Further apart than a big note's two hits may be: never both at once.
     both_rims(&mut s, &mut now, 45, 12);
     assert_eq!(ura::take_reported(), Vec::<Event>::new());
     assert_eq!(spot(&s, Hit::MenuItem(0)), Some(before));
-    // Within the window: the tenth turns it over, once.
     both_rims(&mut s, &mut now, 25, 9);
     assert_eq!(ura::take_reported(), Vec::<Event>::new());
     both_rims(&mut s, &mut now, 0, 3);
     assert_eq!(ura::take_reported(), vec![Event::Flip]);
-    // Upside down, its notes (and where they're clicked) are on the other side of the middle.
     let after = spot(&s, Hit::MenuItem(0)).expect("the menu's first note");
     assert!(
         (after.0 - (WIDTH - before.0)).abs() < 0.5,
         "{before:?} -> {after:?}"
     );
     assert!((after.1 - (render::VIRTUAL_HEIGHT - before.1)).abs() < 0.5);
-    // And stays so, back in the menu after leaving it.
     s.main_menu = Some(menu::Menu::new());
     now += Duration::from_millis(16);
     frame(&mut s, now);
@@ -83,8 +72,6 @@ fn both_rims_at_once_ten_times_turn_the_main_menu_over() {
 
 #[test]
 fn the_menu_s_stray_note_never_takes_a_button_s_click() {
-    // The main menu as it draws over a playing song: tests have no music, so its notes are
-    // given to it, and the animations it needs are on.
     render::edit_frame_theme(|t| t.animations = true);
     let notes: Vec<crate::menu_notes::Ghost> = (0..20_000)
         .map(|i| crate::menu_notes::Ghost {
@@ -129,7 +116,6 @@ fn the_menu_s_stray_note_never_takes_a_button_s_click() {
                 other.hit
             );
         }
-        // Clicked a few frames after it can be: a player's reaction.
         if seen % 20 == 0 {
             caught += 1;
             assert_eq!(eggs.catch_stray(), caught == 3, "catch {caught}");
@@ -152,7 +138,6 @@ fn ten_quick_clicks_on_the_logo_break_it() {
     assert_eq!(ura::take_reported(), Vec::<Event>::new());
     click_at(&mut s, &mut now, logo);
     assert_eq!(ura::take_reported(), vec![Event::Logo]);
-    // Logged out, nothing goes to the server.
     s.cfg.online_token.clear();
     now += Duration::from_secs(5);
     frame(&mut s, now);
@@ -202,7 +187,6 @@ fn seven_clicks_on_an_unknown_medal_hatch_it() {
     });
     now += Duration::from_millis(16);
     frame(&mut s, now);
-    // Only the unknown one has a question mark to poke.
     assert_eq!(
         s.hits
             .iter()
@@ -231,7 +215,6 @@ fn seven_clicks_on_an_unknown_medal_hatch_it() {
     assert_eq!(ura::take_reported(), Vec::<Event>::new());
 }
 
-/// A Journey marathon's combo tells each step it reaches, once.
 #[test]
 fn a_marathon_combo_tells_its_steps() {
     let mut cfg = harness::config();
@@ -242,14 +225,12 @@ fn a_marathon_combo_tells_its_steps() {
     assert_eq!(ura::take_reported(), Vec::<Event>::new());
     ura::marathon_combo(&cfg, one - 1, one);
     assert_eq!(ura::take_reported(), vec![Event::Marathon(1)]);
-    // Past two steps at once (a long map), both are told.
     ura::marathon_combo(&cfg, one, three);
     assert_eq!(
         ura::take_reported(),
         vec![Event::Marathon(2), Event::Marathon(3)]
     );
     assert!(one < two && two < three);
-    // Signed out: nobody to tell.
     ura::marathon_combo(&harness::config(), 0, three);
     assert_eq!(ura::take_reported(), Vec::<Event>::new());
 }

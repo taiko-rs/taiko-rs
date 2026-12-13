@@ -1,18 +1,10 @@
-//! The playfield area: gameplay renders inside a rectangle of the screen that behaves like a
-//! window — drag inside it to move it, drag its edges or corners to resize it, wheel to scale it.
-//! The lane inside is laid out as if that rectangle were the window. The HUD (score, accuracy,
-//! hit error meter) stays on the screen unless attached to the playfield in the interface editor
-//! (see `hud`); the pause menu always does.
-
 use winit::window::CursorIcon;
 
 use crate::config::Config;
 use crate::hit::Canvas;
 use crate::render::{VIRTUAL_HEIGHT, accent, rgba};
 
-/// Smallest area, as a fraction of the screen in each direction.
 const MIN_SIZE: f32 = 0.2;
-/// How close (in pixels) the pointer must be to an edge to grab it.
 const GRAB_PX: f64 = 10.0;
 
 /// Position and size as fractions of the screen (0..1), so it survives resolution changes.
@@ -36,7 +28,6 @@ impl Area {
         self.w >= 0.999 && self.h >= 0.999
     }
 
-    /// Keeps the area at least `MIN_SIZE` and fully on screen.
     pub fn clamped(mut self) -> Area {
         self.w = self.w.clamp(MIN_SIZE, 1.0);
         self.h = self.h.clamp(MIN_SIZE, 1.0);
@@ -78,10 +69,8 @@ impl Area {
         }
     }
 
-    /// Scales about the centre by `factor`, keeping the shape (wheel).
     pub fn scaled(&self, factor: f32) -> Area {
         let (cx, cy) = (self.x + self.w / 2.0, self.y + self.h / 2.0);
-        // Limit the factor so neither side leaves the allowed range and the aspect is kept.
         let max = (1.0 / self.w).min(1.0 / self.h);
         let min = (MIN_SIZE / self.w).max(MIN_SIZE / self.h);
         let f = factor.clamp(min.min(1.0), max.max(1.0));
@@ -96,7 +85,6 @@ impl Area {
     }
 }
 
-/// What a press at some point grabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grip {
     Move,
@@ -168,8 +156,6 @@ pub fn drag(from: Area, grip: Grip, dx: f32, dy: f32) -> Area {
             top,
             bottom,
         } => {
-            // Move the grabbed edges, but never past the opposite edge minus the minimum size
-            // or off screen, so the far edge stays put like a real window.
             let (r, b) = (from.x + from.w, from.y + from.h);
             if left {
                 a.x = (from.x + dx).clamp(0.0, r - MIN_SIZE);
@@ -190,7 +176,6 @@ pub fn drag(from: Area, grip: Grip, dx: f32, dy: f32) -> Area {
     a.clamped()
 }
 
-/// A snap guide line: vertical (`x` = position) or horizontal, in screen fractions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Guide {
     Vertical(f32),
@@ -203,7 +188,6 @@ pub enum Guide {
 pub fn snap(a: Area, grip: Grip, tol_x: f32, tol_y: f32) -> (Area, Vec<Guide>) {
     let mut a = a;
     let mut guides = Vec::new();
-    // Best (smallest) correction among candidate (feature position, target line) pairs.
     fn best(pairs: &[(f32, f32)], tol: f32) -> Option<(f32, f32)> {
         pairs
             .iter()
@@ -287,8 +271,6 @@ pub fn draw_guides(c: &mut Canvas, guides: &[Guide]) {
     }
 }
 
-/// Resolutions offered as playfield presets: the monitor's own modes plus common ones, keeping
-/// those that fit in a `screen_w` x `screen_h` window, smallest first.
 pub fn presets(monitor_modes: &[(u32, u32)], screen_w: u32, screen_h: u32) -> Vec<(u32, u32)> {
     const COMMON: [(u32, u32); 18] = [
         (640, 480),
@@ -345,8 +327,6 @@ pub fn aspect_name(w: u32, h: u32) -> &'static str {
         .unwrap_or("Other")
 }
 
-/// Presets grouped by aspect ratio like a display-settings list: the screen's own ratio first,
-/// then the usual order, largest resolution first within each group.
 pub fn group_presets(
     presets: &[(u32, u32)],
     screen: (u32, u32),
@@ -369,7 +349,6 @@ pub fn group_presets(
         .collect()
 }
 
-/// A playfield size typed or saved as `1280x720` (also `1280 720`, `1280*720`), within sane limits.
 pub fn parse_size(s: &str) -> Option<(u32, u32)> {
     let mut parts = s
         .split(|c: char| c == 'x' || c == 'X' || c == '*' || c.is_whitespace())
@@ -402,7 +381,6 @@ pub fn letterbox(screen: (u32, u32), size: (u32, u32), pos: (f32, f32)) -> Optio
     Some([at(screen.0 - w, pos.0), at(screen.1 - h, pos.1), w, h])
 }
 
-/// A centred area the size of a `w` x `h` window on a `screen_w` x `screen_h` screen.
 pub fn preset_area(w: u32, h: u32, screen_w: f32, screen_h: f32) -> Area {
     let (fw, fh) = (w as f32 / screen_w.max(1.0), h as f32 / screen_h.max(1.0));
     Area {
@@ -414,18 +392,10 @@ pub fn preset_area(w: u32, h: u32, screen_w: f32, screen_h: f32) -> Area {
     .clamped()
 }
 
-/// How `begin` prepares the backdrop behind the playfield area and around it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AreaBackdrop {
-    /// A background shows behind the playfield (`bg_brightness > 0`); dim the whole screen evenly
-    /// when framed so the playfield area does not stand out as a bright box.
     SeeThrough,
-    /// The render pass already cleared the whole target to the inside colour (`dims_background`
-    /// with `bg_brightness == 0`); skip the inside rect and any outside bars that match it.
     Cleared,
-    /// Cover whatever is drawn behind (editors over the menu background). The dim spans the
-    /// whole screen under the inside rect: bars meeting it edge to edge would leave a seam of
-    /// anti-aliasing the menu shows through. Off the hot path, so the overdraw doesn't matter.
     CoverBg,
 }
 
@@ -455,7 +425,6 @@ fn draw_outside_bars(c: &mut Canvas, area: Area, full: f32, colour: [f32; 4]) {
 /// index and the full-screen width for `end`.
 pub fn begin(c: &mut Canvas, area: Area, backdrop: AreaBackdrop, black: bool) -> (usize, f32) {
     let full = c.width;
-    // `black`: the dim and the area behind the playfield are black, not the interface's greys.
     let (outside, inside) = if black {
         (0x000000, 0x000000)
     } else {
@@ -504,7 +473,6 @@ pub fn end(c: &mut Canvas, area: Area, start: usize, full: f32) -> std::ops::Ran
     start..c.shapes.len()
 }
 
-/// Outline and corner handles, shown while hovering an edge, dragging, or in the editor.
 pub fn draw_frame(c: &mut Canvas, area: Area, strong: bool) {
     let (x, y) = (area.x * c.width, area.y * VIRTUAL_HEIGHT);
     let (w, h) = (area.w * c.width, area.h * VIRTUAL_HEIGHT);
@@ -522,8 +490,6 @@ pub fn draw_frame(c: &mut Canvas, area: Area, strong: bool) {
     }
 }
 
-/// Draws gameplay (via `f`) into the playfield area, records the shapes to clip, and shows the
-/// area's frame while it's being dragged or an edge is hovered.
 pub(crate) fn draw_game_area(
     canvas: &mut Canvas,
     cfg: &Config,
@@ -634,7 +600,6 @@ mod tests {
             w: 0.5,
             h: 0.5,
         };
-        // Drag the left edge right: right edge stays at 0.75.
         let b = drag(
             a,
             Grip::Resize {
@@ -647,7 +612,6 @@ mod tests {
             0.0,
         );
         assert!((b.x - 0.35).abs() < 1e-6 && (b.x + b.w - 0.75).abs() < 1e-6);
-        // Can't shrink below the minimum, can't grow off screen.
         let c = drag(
             a,
             Grip::Resize {
@@ -661,7 +625,6 @@ mod tests {
         );
         assert!((c.w - MIN_SIZE).abs() < 1e-6);
         assert!((c.y + c.h - 1.0).abs() < 1e-6);
-        // Moving stops at the screen edge.
         let d = drag(a, Grip::Move, -1.0, 0.0);
         assert_eq!(d.x, 0.0);
         assert_eq!(d.w, 0.5);
@@ -669,7 +632,6 @@ mod tests {
 
     #[test]
     fn snaps_to_centre_and_edges() {
-        // Area centre 0.003 left of the screen centre: moving snaps it onto 0.5.
         let a = Area {
             x: 0.247,
             y: 0.1,
@@ -679,7 +641,6 @@ mod tests {
         let (s, g) = snap(a, Grip::Move, 0.01, 0.01);
         assert!((s.x + s.w / 2.0 - 0.5).abs() < 1e-6);
         assert!(g.contains(&Guide::Vertical(0.5)));
-        // Far from any line: untouched.
         let b = Area {
             x: 0.1,
             y: 0.2,
@@ -687,7 +648,6 @@ mod tests {
             h: 0.3,
         };
         assert_eq!(snap(b, Grip::Move, 0.01, 0.01).0, b);
-        // Resizing the right edge near the screen edge snaps it to 1.0, left edge unchanged.
         let c = Area {
             x: 0.3,
             y: 0.3,

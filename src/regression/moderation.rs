@@ -1,7 +1,3 @@
-//! The admin's moderation tools in the F9 panel, against a scripted server that logs the game in
-//! as an admin and keeps every message the game sends on its social link: each action reaches
-//! the player, map or play it was started on, whatever happens to the lists meanwhile.
-
 use super::harness::{self, *};
 use super::maps;
 use crate::hit::Hit;
@@ -10,8 +6,6 @@ use crate::social::{Action, Row, Tab};
 use crate::*;
 use std::sync::mpsc;
 
-/// The scripted server's address, what the game sent on its social link, and the other
-/// requests it made.
 struct AdminServer {
     address: String,
     admin: bool,
@@ -19,13 +13,10 @@ struct AdminServer {
     requests: mpsc::Receiver<Request>,
 }
 
-/// A server that answers every account check and social link as the admin "mod", the loved and
-/// EPIC lists as empty, and every other request with an error, keeping it.
 fn admin_server() -> AdminServer {
     scripted_server(true)
 }
 
-/// `admin_server`, its account an admin's or not.
 fn scripted_server(admin: bool) -> AdminServer {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
@@ -58,7 +49,6 @@ fn scripted_server(admin: bool) -> AdminServer {
                     },
                 );
             }
-            // The lists every game asks for: none loved or EPIC.
             let list = match request {
                 Request::LovedMaps => Some(Reply::LovedMaps(Vec::new())),
                 Request::LovedSets => Some(Reply::LovedSets(Vec::new())),
@@ -91,12 +81,10 @@ fn scripted_server(admin: bool) -> AdminServer {
     }
 }
 
-/// A game logged in on `server` (as an admin when it says so), its F9 panel open on `tab`.
 fn admin_game(server: &AdminServer, tab: Tab) -> (State, Instant) {
     admin_game_on(server, tab, Vec::new())
 }
 
-/// `admin_game` with `library` in song select.
 fn admin_game_on(server: &AdminServer, tab: Tab, library: Vec<Entry>) -> (State, Instant) {
     let mut cfg = harness::config();
     cfg.online_server = server.address.clone();
@@ -117,8 +105,6 @@ fn admin_game_on(server: &AdminServer, tab: Tab, library: Vec<Entry>) -> (State,
     (s, now)
 }
 
-/// The next admin action the game sends (not the overview it keeps asking for), drawing frames
-/// meanwhile; None when none comes within a few seconds.
 fn next_action(server: &AdminServer, s: &mut State, now: &mut Instant) -> Option<AdminOp> {
     let until = std::time::Instant::now() + Duration::from_secs(5);
     while std::time::Instant::now() < until {
@@ -136,8 +122,6 @@ fn next_action(server: &AdminServer, s: &mut State, now: &mut Instant) -> Option
     None
 }
 
-/// The next request `want` takes that the game makes beside its social link, drawing frames
-/// meanwhile.
 fn next_request(
     server: &AdminServer,
     s: &mut State,
@@ -235,7 +219,6 @@ fn the_moderation_command_uses_the_shared_input_and_sends_the_edited_text() {
     ));
 }
 
-/// Puts the admin tab's cursor on `name`'s row.
 fn select_player(s: &mut State, name: &str) {
     let rows = s.social.rows(false);
     s.social.cursor = rows
@@ -251,8 +234,6 @@ fn select_player(s: &mut State, name: &str) {
         .unwrap_or_else(|| panic!("{name} isn't listed"));
 }
 
-/// The middle of the first hit area that `want` takes on a frame drawn with the pointer away
-/// from the panel (a row under it shows its buttons too).
 #[track_caller]
 fn hit_middle(s: &mut State, now: Instant, want: impl Fn(&Hit) -> bool) -> (f32, f32) {
     point(s, (0.0, 0.0));
@@ -266,7 +247,6 @@ fn hit_middle(s: &mut State, now: Instant, want: impl Fn(&Hit) -> bool) -> (f32,
     (x + w / 2.0, y + h / 2.0)
 }
 
-/// Moves the pointer to virtual `(x, y)`.
 fn point(s: &mut State, (x, y): (f32, f32)) {
     let k = f64::from(s.window_h / render::VIRTUAL_HEIGHT);
     let (px, py) = (f64::from(x) * k, f64::from(y) * k);
@@ -285,9 +265,6 @@ fn ctrl(s: &mut State, code: KeyCode, now: Instant) {
     s.modifiers_ctrl = false;
 }
 
-/// A player's button drawn before the overview changed still acts on that player: one listed
-/// above them doesn't hand the click to their neighbour, and once they're gone the click does
-/// nothing and the selection leaves their row, so a shortcut doesn't reach whoever took it.
 #[test]
 fn a_players_button_acts_on_that_player_after_the_list_changes() {
     let server = admin_server();
@@ -299,7 +276,6 @@ fn a_players_button_acts_on_that_player_after_the_list_changes() {
     let info = hit_middle(&mut s, now, |h| {
         matches!(h, Hit::SocialAction(_, Action::Lookup))
     });
-    // Someone new is listed above bob before the click lands.
     s.social
         .set_overview(overview(&["aaron", "alice", "bob", "carol"]), false);
     point(&mut s, info);
@@ -314,7 +290,6 @@ fn a_players_button_acts_on_that_player_after_the_list_changes() {
     let info = hit_middle(&mut s, now, |h| {
         matches!(h, Hit::SocialAction(_, Action::Lookup))
     });
-    // Bob leaves before the click lands.
     s.social
         .set_overview(overview(&["aaron", "alice", "carol"]), false);
     point(&mut s, info);
@@ -331,8 +306,6 @@ fn a_players_button_acts_on_that_player_after_the_list_changes() {
     );
 }
 
-/// The delete button on a global chat line takes down that line, even when a line above it
-/// went first.
 #[test]
 fn a_chat_lines_delete_button_takes_down_that_line_after_the_chat_changes() {
     let server = admin_server();
@@ -370,7 +343,6 @@ fn a_chat_lines_delete_button_takes_down_that_line_after_the_chat_changes() {
         .expect("the hovered line has a delete button")
         .rect;
     let delete = (x + w / 2.0, y + h / 2.0);
-    // Another admin takes the first line down before the click lands.
     s.social.delete_global("ann", 100);
     point(&mut s, delete);
     click(&mut s);
@@ -383,7 +355,6 @@ fn a_chat_lines_delete_button_takes_down_that_line_after_the_chat_changes() {
     );
 }
 
-/// Ctrl+P on a player in the admin tab opens that player's profile, not the admin's own.
 #[test]
 fn ctrl_p_on_an_admin_tab_player_opens_their_profile() {
     let server = admin_server();
@@ -393,14 +364,12 @@ fn ctrl_p_on_an_admin_tab_player_opens_their_profile() {
     ctrl(&mut s, KeyCode::KeyP, now);
     assert_eq!(s.profile.as_ref().map(|p| p.name.as_str()), Some("bob"));
 }
-/// Types `command` into the admin tab's command box and presses Enter.
 fn run_command(s: &mut State, command: &str, now: Instant) {
     s.social.cursor = 0;
     type_text(s, command, now);
     press(s, KeyCode::Enter, now);
 }
 
-/// The question's target, or a failure naming what was asked.
 #[track_caller]
 fn asked_about(s: &State, what: &str) -> String {
     s.confirm
@@ -410,8 +379,6 @@ fn asked_about(s: &State, what: &str) -> String {
         .clone()
 }
 
-/// Every destructive command asks first and names its target; Enter right away and Esc both
-/// cancel, and only the confirmed action reaches the server.
 #[test]
 fn every_destructive_command_asks_first_and_runs_only_once_confirmed() {
     let server = admin_server();
@@ -481,7 +448,6 @@ fn every_destructive_command_asks_first_and_runs_only_once_confirmed() {
             "{command}: only the confirmed action is sent"
         );
     }
-    // What can be undone at once goes without asking.
     run_command(&mut s, "/unban troll", now);
     assert!(s.confirm.is_none());
     assert_eq!(
@@ -493,8 +459,6 @@ fn every_destructive_command_asks_first_and_runs_only_once_confirmed() {
     );
 }
 
-/// The panel's kick, mute and close buttons ask first, naming the player or lobby; while asked,
-/// nothing behind the question takes a click or a key, and its own buttons cancel or confirm.
 #[test]
 fn panel_actions_ask_first_and_the_question_blocks_whats_behind_it() {
     let server = admin_server();
@@ -524,7 +488,6 @@ fn panel_actions_ask_first_and_the_question_blocks_whats_behind_it() {
     point(&mut s, kick);
     click(&mut s);
     assert_eq!(asked_about(&s, "kick"), "bob");
-    // What a frame draws is clicked on the next one.
     let c = frame(&mut s, now);
     let others: Vec<_> = s
         .hits
@@ -537,7 +500,6 @@ fn panel_actions_ask_first_and_the_question_blocks_whats_behind_it() {
         "only the question's own buttons take the pointer: {others:?}"
     );
     assert!(shows(&c, "Kick this player?") && shows(&c, "bob"));
-    // Behind it: a click on the info button, the wheel and a shortcut do nothing.
     point(&mut s, info);
     click(&mut s);
     s.wheel(-1);
@@ -593,7 +555,6 @@ fn panel_actions_ask_first_and_the_question_blocks_whats_behind_it() {
     );
 }
 
-/// /delboard with no hash asks about the map selected in song select, by its title.
 #[test]
 fn delboard_without_a_hash_names_the_selected_map() {
     let songs = Songs::new("moderation-delboard", &[maps::basics()]);
@@ -613,8 +574,6 @@ fn delboard_without_a_hash_names_the_selected_map() {
     );
 }
 
-/// Loving from the song menu asks first, naming the set or the difficulty; cancelled, the
-/// server hears nothing, and confirmed it hears the request.
 #[test]
 fn loving_a_map_from_the_song_menu_asks_first() {
     let songs = Songs::new("moderation-love", &[maps::basics()]);
@@ -651,7 +610,6 @@ fn loving_a_map_from_the_song_menu_asks_first() {
     assert_eq!(asked_about(&s, "loving a difficulty"), title);
     press(&mut s, KeyCode::ArrowRight, now);
     press(&mut s, KeyCode::Enter, now);
-    // The set's, cancelled, never went: the first the server hears is the difficulty's.
     let heard = next_request(&server, &mut s, &mut now, |r| {
         matches!(r, Request::SetLoved { .. })
     });
@@ -665,8 +623,6 @@ fn loving_a_map_from_the_song_menu_asks_first() {
         other => panic!("the server heard {other:?}"),
     }
 }
-/// An admin's tools are available immediately on login without any extra toggle,
-/// and disappear on sign-out.
 #[test]
 fn admin_tools_are_available_immediately_on_login() {
     let songs = Songs::new("moderation-admin-immediate", &[maps::basics()]);
@@ -707,7 +663,6 @@ fn admin_tools_are_available_immediately_on_login() {
     }));
     s.select.menu = None;
 
-    // Admin commands work from global chat too (asking to confirm first).
     s.open_social();
     s.social.set_tab(Tab::Chat);
     s.social.cursor = 0;
@@ -717,12 +672,10 @@ fn admin_tools_are_available_immediately_on_login() {
     s.confirm = None;
     s.social.close();
 
-    // Signed out: admin tools disappear.
     s.sign_out("test");
     assert!(!s.admin && !s.select.admin && !s.social.admin);
 }
 
-/// The next line the game sends to the global chat, drawing frames meanwhile.
 fn next_chat(server: &AdminServer, s: &mut State, now: &mut Instant) -> Option<String> {
     let until = std::time::Instant::now() + Duration::from_secs(5);
     while std::time::Instant::now() < until {
@@ -738,8 +691,6 @@ fn next_chat(server: &AdminServer, s: &mut State, now: &mut Instant) -> Option<S
     None
 }
 
-/// A mistyped /command in the global chat isn't sent as a message, for an admin or anyone: it
-/// stays in the box with a hint, and the next real line is the first the chat gets.
 #[test]
 fn a_mistyped_command_stays_out_of_the_chat() {
     for admin in [true, false] {
@@ -762,7 +713,6 @@ fn a_mistyped_command_stays_out_of_the_chat() {
     }
 }
 
-/// /help shows every admin command, /overview included, none cut off.
 #[test]
 fn help_shows_every_admin_command() {
     let server = admin_server();

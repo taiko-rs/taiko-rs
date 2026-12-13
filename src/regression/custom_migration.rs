@@ -1,22 +1,13 @@
-//! Moving taiko.rs's maps out of osu!'s Songs folder into its own: offered once over song select
-//! when some are there (a website set, a `.tko` set), never osu!'s sets; Not now leaves
-//! everything where it was and isn't asked again; Move takes the sets across whole, their plays
-//! following them, and lists them from the new place without leaving song select; Settings >
-//! Library moves them back.
-
 use super::harness::*;
 use super::maps;
 use super::snapshot::assert_snapshot;
 use crate::*;
 use std::path::{Path, PathBuf};
 
-/// osu!'s Songs folder with a website set, a `.tko` set and an osu! set, and taiko.rs's own
-/// custom maps folder beside it, empty.
 struct Folders {
     root: PathBuf,
     songs: PathBuf,
     custom: PathBuf,
-    /// The website set's chart, the `.tko` set's, the osu! set's.
     site: PathBuf,
     tko: PathBuf,
     osu: PathBuf,
@@ -55,7 +46,6 @@ impl Folders {
         }
     }
 
-    /// Where a chart of osu!'s Songs folder is once moved.
     fn moved(&self, chart: &Path) -> PathBuf {
         self.custom.join(chart.strip_prefix(&self.songs).unwrap())
     }
@@ -67,8 +57,6 @@ impl Drop for Folders {
     }
 }
 
-/// Song select over `f`'s Songs folder (as if picked in settings) and custom folder, the move
-/// not offered yet.
 fn client(f: &Folders) -> (State, Instant) {
     let mut s = state_with(
         Config {
@@ -101,7 +89,6 @@ fn toast(s: &mut State) -> String {
     s.toast.take().map(|t| t.text).unwrap_or_default()
 }
 
-/// Waits for the offer.
 fn offered(s: &mut State, now: &mut Instant) {
     assert!(
         wait_for(s, now, |s| s.select.moving.is_some()),
@@ -109,7 +96,6 @@ fn offered(s: &mut State, now: &mut Instant) {
     );
 }
 
-/// Waits for a move to end and the list to be read again.
 fn moved(s: &mut State, now: &mut Instant) {
     assert!(
         wait_for(s, now, |s| s.custom_move.is_idle() && !s.scan.is_running()),
@@ -149,13 +135,11 @@ fn the_move_is_offered_once_for_taiko_rss_sets_only() {
     crate::screens::select::move_custom::draw_move_ask(&mut c, &ask);
     assert_snapshot("custom-move-ask", &screen(&c, &[]));
 
-    // Not now: nothing moves, and it isn't offered again.
     press(&mut s, KeyCode::Escape, now);
     assert!(s.select.moving.is_none());
     assert!(s.cfg.custom_move_asked);
     assert!(toast(&mut s).contains("Settings > Library"));
     assert!(f.site.is_file() && f.tko.is_file());
-    // The next start (which hasn't looked yet) doesn't look again.
     s.custom_move_looked = false;
     for _ in 0..10 {
         frame(&mut s, now);
@@ -209,8 +193,6 @@ fn move_takes_the_sets_across_with_their_plays_and_settings_move_them_back() {
         Some(custom::Origin::Import)
     );
 
-    // Settings > Library: back where they were. Its toast is gone by the time a slow machine has
-    // listed them again, so it's caught as it comes.
     s.move_custom_maps_back();
     assert!(
         wait_for(&mut s, &mut now, |s| s
@@ -224,7 +206,6 @@ fn move_takes_the_sets_across_with_their_plays_and_settings_move_them_back() {
     assert!(f.site.is_file() && f.tko.is_file() && !site.exists() && !tko.exists());
     assert!(listed(&s, &f.site) && listed(&s, &f.tko));
     assert_eq!(s.select.played.get(&f.site), Some(&played_at));
-    // Nothing left to move back.
     s.move_custom_maps_back();
     assert!(toast(&mut s).contains("nothing was moved"));
 }

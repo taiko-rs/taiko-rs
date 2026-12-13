@@ -1,32 +1,15 @@
-//! What a `.tko` map does to the picture itself: trails and kaleidoscopes of copies of the
-//! playfield, colour fringes, tears, washes, vignettes and flashes.
-//!
-//! The renderer has no post-process pass, so all of it is made from the shapes the playfield just
-//! drew: copy them, move and tint the copies, push them back. That is cheap (a frame only holds the
-//! notes on screen) and exact, and it can't touch judging: it only reads what was drawn.
-//!
-//! Two steps, because some things must move with the playfield and some must not: `local` runs
-//! before the playfield is rotated and zoomed (so a trail turns and zooms with it), `screen` after
-//! (a glitch's slices and the washes are in screen space).
-
 use super::runtime::{FieldFx, hash01};
 use crate::render::Canvas;
 use crate::render::{Shape, VIRTUAL_HEIGHT, rgba, rotate_shapes};
 
-/// Trail copies at most.
 pub const MAX_ECHO: usize = 8;
-/// Rotated copies at most, the original included.
 pub const MAX_KALEIDO: usize = 8;
-/// Slices a glitch tears the playfield into at most.
 pub const MAX_BANDS: usize = 12;
-/// How long a glitch holds one tear, in ms.
 const GLITCH_STEP_MS: f64 = 70.0;
-/// Shapes all the copies of a frame may add (a frame holds a few hundred).
 const MAX_EXTRA_SHAPES: usize = 20_000;
-/// `Shape::params[2]` this negative draws the shape as light, added to what is under it.
+// Negative `Shape::params[2]` enables additive blending in the renderer.
 const ADDITIVE: f32 = -1.0e6;
 
-/// Whether an effect has anything to do before the playfield moves.
 pub fn has_local(fx: &FieldFx) -> bool {
     fx.stretch_x != 1.0
         || fx.stretch_y != 1.0
@@ -35,7 +18,6 @@ pub fn has_local(fx: &FieldFx) -> bool {
         || fx.chroma >= 0.5
 }
 
-/// Whether an effect has anything to do once it has.
 pub fn has_screen(fx: &FieldFx) -> bool {
     fx.glitch >= 0.01
         || fx.wash >= 0.01
@@ -47,7 +29,6 @@ pub fn has_screen(fx: &FieldFx) -> bool {
         || cut_into(fx) >= 2
 }
 
-/// How many pieces the picture is cut into (below 2: none).
 fn cut_into(fx: &FieldFx) -> usize {
     if !fx.slices.is_finite() || (fx.slice_x == 0.0 && fx.slice_y == 0.0) {
         return 0;
@@ -55,8 +36,6 @@ fn cut_into(fx: &FieldFx) -> usize {
     (fx.slices.round().max(0.0) as usize).min(super::gimmick::MAX_SLICES)
 }
 
-/// Cuts what was drawn since `start` into upright pieces across the screen, each pushed up or
-/// down and apart: the whole is hidden and each piece is a copy of it shown through its strip.
 fn slice<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx) {
     let n = cut_into(fx);
     let end = c.shapes.len();
@@ -70,7 +49,6 @@ fn slice<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx) {
     for k in 0..n {
         let x0 = k as f32 * strip;
         let dy = if k % 2 == 0 { fx.slice_y } else { -fx.slice_y };
-        // From -1 at the left edge to 1 at the right.
         let side = ((k as f32 + 0.5) / n as f32) * 2.0 - 1.0;
         let dx = fx.slice_x * side;
         let part: Vec<Shape> = whole
@@ -90,9 +68,7 @@ fn slice<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx) {
     }
 }
 
-/// What takes the playfield's shapes from where the map's own clips moved them (their x, y, turn
-/// and zoom) back to where the playfield would be without those: about `from`, turned by `angle`,
-/// sized by `zoom`, landing on `to` (as `rotate_shapes`).
+/// Transform taking playfield shapes back from clip motion (`angle` in radians, matching `rotate_shapes`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Unmove {
     pub from: [f32; 2],
@@ -102,7 +78,6 @@ pub struct Unmove {
 }
 
 impl Unmove {
-    /// Nothing to take back.
     pub const NONE: Unmove = Unmove {
         from: [0.0, 0.0],
         angle: 0.0,
@@ -111,14 +86,7 @@ impl Unmove {
     };
 }
 
-/// Copies of the playfield (`fx.copies`), each moved on its own, made from the shapes drawn since
-/// `start`: call once the playfield is where it ends up. Moving the playfield itself with clips
-/// leaves them be: `unmove` takes each copy back from that first, so a copy sits where its own
-/// clips put it from the playfield's usual place. They turn and size about `centre` (that usual
-/// place).
-/// Their lanes go behind everything of the playfield; the rest of them (notes, drum, hit target)
-/// over its lane but under its own notes, so a copy that overlaps the lane (one swaying to the
-/// side) still shows on it instead of hiding under it.
+/// Renders `fx.copies` around `centre`; call after the playfield's final transform (`unmove` undoes clip motion first).
 pub fn copies<H>(
     c: &mut Canvas<H>,
     start: usize,
@@ -132,8 +100,6 @@ pub fn copies<H>(
         return;
     }
     let w = c.width;
-    // Which shapes are the lane, told once as the playfield is: a copy's own zoom doesn't change
-    // what it is a copy of.
     let panel: Vec<bool> = c.shapes[start..end]
         .iter()
         .map(|s| is_panel(s, w, size))
@@ -176,14 +142,12 @@ pub fn copies<H>(
             }
         }
     }
-    // Over the shapes the lane is made of.
     let at = start + panel.iter().take_while(|p| **p).count();
     insert_at(c, at, bodies);
     insert_at(c, start, lanes);
 }
 
-/// Black behind the playfield, over what was drawn before it (the background): call before the
-/// playfield draws.
+/// Draws the black backdrop behind the playfield; call before drawing the playfield.
 pub fn backdrop<H>(c: &mut Canvas<H>, fx: &FieldFx) {
     let a = fx.backdrop.clamp(0.0, 1.0);
     if a >= 0.01 {
@@ -197,15 +161,11 @@ pub fn backdrop<H>(c: &mut Canvas<H>, fx: &FieldFx) {
     }
 }
 
-/// The lane and its like: shapes drawn as wide or tall as the screen. Copies leave them out, or
-/// each one would lay its own dark lane over the notes. `size` is what the playfield was sized by
-/// since it was drawn (x, y): a lane zoomed out to half its width is still the lane.
 fn is_panel(s: &Shape, w: f32, size: [f32; 2]) -> bool {
     s.half[0].abs() >= 0.3 * w * size[0].abs()
         || s.half[1].abs() >= 0.3 * VIRTUAL_HEIGHT * size[1].abs()
 }
 
-/// Shapes as drawn: sized by nothing yet.
 pub const AS_DRAWN: [f32; 2] = [1.0, 1.0];
 
 fn fade(shapes: &mut [Shape], alpha: f32) {
@@ -215,7 +175,6 @@ fn fade(shapes: &mut [Shape], alpha: f32) {
     }
 }
 
-/// `shapes` as coloured light of `strength`, added to what is under them.
 fn light(shapes: &mut [Shape], rgb: [f32; 3], strength: f32) {
     for s in shapes {
         let a = s.fill[3].max(s.border[3]) * strength;
@@ -226,8 +185,6 @@ fn light(shapes: &mut [Shape], rgb: [f32; 3], strength: f32) {
     }
 }
 
-/// Puts `shapes` into the canvas at `at`, after what is there before it; what lay at or beyond it
-/// keeps its place in the order and its clips, hit areas and opaque mark follow.
 fn insert_at<H>(c: &mut Canvas<H>, at: usize, shapes: Vec<Shape>) {
     let n = shapes.len();
     if n == 0 {
@@ -254,8 +211,7 @@ fn insert_at<H>(c: &mut Canvas<H>, at: usize, shapes: Vec<Shape>) {
     }
 }
 
-/// Stretching, trails, kaleidoscope and colour fringes of the shapes drawn since `start`, before
-/// the playfield is rotated and zoomed about `pivot` (the hit target).
+/// Applies pre-rotation/zoom effects to shapes drawn since `start` around `pivot`.
 pub fn local<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx, pivot: [f32; 2], size: [f32; 2]) {
     if start >= c.shapes.len() || !has_local(fx) {
         return;
@@ -280,14 +236,12 @@ pub fn local<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx, pivot: [f32; 2], 
         return;
     }
     let mut budget = MAX_EXTRA_SHAPES;
-    // Behind the notes but over the lane: after the shapes the lane is made of.
     let at = start
         + c.shapes[start..]
             .iter()
             .take_while(|s| is_panel(s, w, size))
             .count();
     let mut behind: Vec<Shape> = Vec::new();
-    // Trails: the furthest back first, so each nearer one lies over it.
     let count = echo.ceil() as usize;
     for i in (1..=count).rev() {
         if body.len() > budget {
@@ -310,7 +264,6 @@ pub fn local<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx, pivot: [f32; 2], 
         budget -= part.len();
         behind.extend(part);
     }
-    // Kaleidoscope: the same notes turned about the middle of the screen.
     for k in 1..kaleido {
         if body.len() > budget {
             break;
@@ -329,7 +282,6 @@ pub fn local<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx, pivot: [f32; 2], 
         behind.extend(part);
     }
     insert_at(c, at, behind);
-    // A red and a blue copy either side, as light.
     if chroma >= 0.5 && body.len() * 2 <= budget {
         for (sign, rgb) in [(-1.0, [1.0, 0.12, 0.12]), (1.0, [0.1, 0.55, 1.0])] {
             let mut part = body.clone();
@@ -342,7 +294,7 @@ pub fn local<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx, pivot: [f32; 2], 
     }
 }
 
-/// An RGB of full strength for a hue in degrees.
+/// Full-saturation RGB for `hue` in degrees.
 pub fn hue_rgb(hue: f32) -> [f32; 3] {
     let h = hue.rem_euclid(360.0) / 60.0;
     let x = 1.0 - (h % 2.0 - 1.0).abs();
@@ -356,16 +308,13 @@ pub fn hue_rgb(hue: f32) -> [f32; 3] {
     }
 }
 
-/// Tears, washes, vignette and flash over the shapes drawn since `start`, once the playfield is
-/// where it ends up. `t` is the game's clock, which picks what a glitch looks like (with the
-/// graph's seed, so a replay shows the same).
+/// Applies post-transform screen-space effects to shapes drawn since `start`.
 pub fn screen<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx, t: f64, size: [f32; 2]) {
     if !has_screen(fx) {
         return;
     }
     let w = c.width;
     let h = VIRTUAL_HEIGHT;
-    // See-through: the whole playfield, else only the lane.
     let fade_all = 1.0 - fx.fade.clamp(0.0, 1.0);
     let fade_lane = 1.0 - fx.lane_fade.clamp(0.0, 1.0);
     if (fade_all < 0.99 || fade_lane < 0.99) && start < c.shapes.len() {
@@ -396,7 +345,6 @@ pub fn screen<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx, t: f64, size: [f
             let shift = (hash01(fx.seed, k as u64 * 7 + 2, slot) as f32 - 0.5)
                 * 2.0
                 * (8.0 + 70.0 * glitch);
-            // Only what reaches into the slice is worth copying.
             let part: Vec<Shape> = c.shapes[start..end]
                 .iter()
                 .filter(|s| {
@@ -431,7 +379,6 @@ pub fn screen<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx, t: f64, size: [f
         for i in 0..rings {
             let u = (i + 1) as f32 / rings as f32;
             let outer = near + step * (i + 1) as f32;
-            // The last ring reaches past the corners.
             let width = if i + 1 == rings {
                 step + 200.0
             } else {
@@ -469,7 +416,6 @@ pub fn screen<H>(c: &mut Canvas<H>, start: usize, fx: &FieldFx, t: f64, size: [f
 mod tests {
     use super::*;
 
-    /// A canvas 640 wide holding a lane and `notes` notes, as the playfield draws them.
     fn field(notes: usize) -> Canvas<()> {
         let mut c = Canvas {
             width: 640.0,
@@ -519,14 +465,12 @@ mod tests {
             1 + 5 + 3 * 5,
             "one lane, the notes and 3 trails"
         );
-        // The lane stays first and the original notes last, over their trails.
         assert!(c.shapes[0].half[0] >= 300.0);
         let last = &c.shapes[c.shapes.len() - 5..];
         assert!(
             last.iter()
                 .all(|s| s.fill[3] == 1.0 && s.center[1] == 240.0)
         );
-        // Further back means fainter and further along the step.
         let faint: Vec<f32> = c.shapes[1..16].iter().map(|s| s.fill[3]).collect();
         assert!(faint.iter().all(|a| *a < 1.0));
     }
@@ -553,7 +497,6 @@ mod tests {
         };
         local(&mut c, 0, &fx, PIVOT, AS_DRAWN);
         assert_eq!(c.shapes.len(), 1 + 2 + 3 * 2);
-        // Half a turn puts a note at the mirror point through the centre (320, 240).
         let want = [640.0 - 190.0, 240.0];
         assert!(c.shapes.iter().any(|s| {
             (s.center[0] - want[0]).abs() < 0.01 && (s.center[1] - want[1]).abs() < 0.01
@@ -626,7 +569,6 @@ mod tests {
             assert_eq!((*x, *w), (0.0, 640.0));
             assert!(*y >= 0.0 && y + h <= VIRTUAL_HEIGHT + 0.01);
         }
-        // Another moment tears differently.
         let other = run(5000.0 + 10.0 * GLITCH_STEP_MS);
         assert_ne!(
             a.shapes
@@ -641,8 +583,6 @@ mod tests {
         );
     }
 
-    /// A tear copies the notes and the drum, never the lane they run on: a copy of that wide dark
-    /// panel, laid over the original in its slice, hides every note in it.
     #[test]
     fn a_glitch_never_lays_a_copy_of_the_lane_over_the_notes() {
         let fx = FieldFx {
@@ -743,8 +683,6 @@ mod tests {
             ..CopyFx::default()
         };
         copies(&mut c, 0, &fx, [320.0, 240.0], Unmove::NONE, AS_DRAWN);
-        // The first copy's lane, the field's lane, the first copy's 2 notes and the third's,
-        // then the field's own notes on top.
         assert_eq!(c.shapes.len(), 1 + 1 + 2 + 2 + 2);
         assert_eq!(c.shapes[0].fill[3], 0.5, "the copy's lane, behind");
         assert_eq!(c.shapes[0].center[1], 140.0, "a hundred up");
@@ -776,7 +714,6 @@ mod tests {
     #[test]
     fn a_zoomed_out_lane_is_still_the_lane() {
         use super::super::runtime::CopyFx;
-        // The playfield zoomed out to 0.4: its lane is narrower than any lane as drawn.
         let mut c = field(2);
         c.rotate_since(0, PIVOT, 0.0, 0.4, PIVOT);
         let fx = FieldFx {
@@ -789,7 +726,6 @@ mod tests {
             c.shapes[1..].iter().all(|s| s.fill[3] == 1.0),
             "the notes are kept"
         );
-        // A copy zoomed out keeps its lane behind the field's, not over its notes.
         let mut c = field(2);
         let mut fx = FieldFx::default();
         fx.copies[0] = CopyFx {
@@ -812,7 +748,6 @@ mod tests {
         use super::super::runtime::CopyFx;
         let mut c = field(1);
         let (half, home) = (c.shapes[1].half, [100.0, 240.0]);
-        // The map's clips move the playfield 60 right and 30 up, turn it and zoom it.
         let dest = [160.0, 210.0];
         c.rotate_since(0, home, 0.5, 1.5, dest);
         let mut fx = FieldFx::default();
@@ -828,7 +763,6 @@ mod tests {
             to: home,
         };
         copies(&mut c, 0, &fx, [320.0, 240.0], unmove, AS_DRAWN);
-        // The copy's lane, the field's lane, the copy's note, the field's note.
         assert_eq!(c.shapes.len(), 4);
         let near =
             |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3;
@@ -861,8 +795,6 @@ mod tests {
         };
         assert!(has_screen(&fx));
         screen(&mut c, 0, &fx, 0.0, AS_DRAWN);
-        // The whole hidden, then the lane and the note (left of the middle) in the left strip,
-        // and the lane in the right.
         assert!(c.shapes[..2].iter().all(|s| s.fill[3] == 0.0));
         assert_eq!(c.shapes.len(), 2 + 2 + 1);
         assert_eq!(
@@ -878,7 +810,6 @@ mod tests {
         let strips: Vec<[f32; 4]> = c.clips.iter().map(|(_, r)| *r).collect();
         assert_eq!(strips[0][0], -20.0);
         assert_eq!(strips[1][0], 340.0);
-        // Not pushed anywhere, nothing is cut.
         let mut c = field(1);
         let fx = FieldFx {
             slices: 4.0,

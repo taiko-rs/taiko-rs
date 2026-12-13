@@ -1,5 +1,3 @@
-//! Multiplayer session state and screens: host/join menu, lobby, in-match scoreboard, results.
-
 use std::sync::mpsc::{self, Receiver};
 use std::time::Instant;
 
@@ -18,7 +16,6 @@ use winit::keyboard::KeyCode;
 pub struct Session {
     pub last_man: Option<crate::last_man::Session>,
     pub client: Client,
-    /// Present when we host the room.
     pub server: Option<Server>,
     pub players: Vec<PlayerInfo>,
     pub map: Option<MapInfo>,
@@ -27,57 +24,41 @@ pub struct Session {
     pub ready: bool,
     pub last_live: Instant,
     pub label: String,
-    /// Last map hash we reported HasMap for, and whether we have it.
     pub reported_map: Option<u64>,
     pub have_map: bool,
-    /// Our library entry for the lobby map.
     pub map_entry: Option<usize>,
     /// Freestyle: the difficulty of the set we picked to play (library index). None: the host's.
     pub difficulty: Option<usize>,
-    /// Freestyle: the open scrollable difficulty picker popover.
     pub difficulty_menu: Option<DifficultyMenu>,
-    /// Presses of the current match already sent to the room.
     pub inputs_sent: usize,
     /// Lobby chat: (name, line), oldest first; and lines not seen yet.
     pub chat: Vec<(String, String)>,
     pub chat_unread: usize,
-    /// A chat line being typed in the lobby (T or a click on its line), and its caret.
     pub chat_input: Option<String>,
     pub chat_caret: usize,
-    /// The lobby's id on the online server (friends can join it from their list).
     pub online_room: Option<u32>,
     /// The room plays mapguessr; how many maps every player has (None: a list is missing).
     pub mapguessr: bool,
     pub common: Option<u32>,
-    /// Defense: the team's lives, gold, shield and towers, as the room keeps them.
     pub team: Option<net::TeamState>,
-    /// Defense: what each player did for the team this match, as (shop buys, tag-ins).
     pub contrib: std::collections::HashMap<u32, (u32, u32)>,
     /// The lobby needs a password, and how many players it takes.
     pub locked: bool,
     pub slots: u32,
-    /// Host: a new password being typed in the lobby (K).
     pub edit_password: Option<String>,
-    /// In a match: we asked to skip the intro, and how many players have (of how many).
     pub skip_asked: bool,
     pub skip_votes: Option<(u32, u32)>,
-    /// What the lobby last called the player back for: called again only once it changes.
     pub called: Option<LobbyCall>,
-    /// Host: what the room was last told of us picking a map in song select.
     pub picking_sent: bool,
 }
 
-/// Freestyle: state of the open scrollable difficulty picker popover in the lobby.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DifficultyMenu {
-    /// First visible row index in the sorted difficulty list.
     pub scroll: usize,
-    /// Highlighted row index for keyboard navigation.
     pub cursor: usize,
 }
 
 impl DifficultyMenu {
-    /// Opens centred on `cursor` when the list is taller than `visible`.
     pub fn open(cursor: usize, total: usize, visible: usize) -> Self {
         let cursor = cursor.min(total.saturating_sub(1));
         let max_scroll = total.saturating_sub(visible);
@@ -85,13 +66,11 @@ impl DifficultyMenu {
         Self { scroll, cursor }
     }
 
-    /// Scrolls the viewport by `delta` rows (negative up, positive down).
     pub fn scroll_by(&mut self, delta: i32, total: usize, visible: usize) {
         let max_scroll = total.saturating_sub(visible) as i32;
         self.scroll = (self.scroll as i32 + delta).clamp(0, max_scroll) as usize;
     }
 
-    /// Moves the keyboard cursor by `delta` rows and scrolls just enough to keep it visible.
     pub fn step_cursor(&mut self, delta: i32, total: usize, visible: usize) {
         if total == 0 {
             self.cursor = 0;
@@ -111,7 +90,6 @@ impl DifficultyMenu {
     }
 }
 
-/// How many difficulty rows the freestyle popover shows at once.
 pub fn difficulty_menu_visible_rows(phone: bool) -> usize {
     const HEADER_H: f32 = 18.0;
     const PAD: f32 = 4.0;
@@ -122,13 +100,9 @@ pub fn difficulty_menu_visible_rows(phone: bool) -> usize {
         .max(1.0) as usize
 }
 
-/// Why the lobby calls the player back (a sound, and the taskbar while the game is in the
-/// background).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LobbyCall {
-    /// To the host: every other player is ready to start.
     AllReady,
-    /// Every other player is ready, and only we aren't.
     WaitingForYou,
 }
 
@@ -200,7 +174,6 @@ impl Session {
         }
     }
 
-    /// What the lobby calls us for now, if anything (not during a match, nor in mapguessr).
     pub fn lobby_call(&self) -> Option<LobbyCall> {
         if self.in_match || self.mapguessr || self.last_man.is_some() {
             return None;
@@ -224,23 +197,18 @@ impl Session {
         }
     }
 
-    /// The host is in song select picking the next map (rooms that don't pass it on: never).
     pub fn host_picking(&self) -> bool {
         self.players.iter().any(|p| p.host && p.picking)
     }
 
-    /// Has the host role: picks maps and starts matches (it can be handed over).
     pub fn is_host(&self) -> bool {
         self.me().is_some_and(|p| p.host)
     }
 
-    /// This machine runs the room (closing it ends it for everyone).
     pub fn owns_room(&self) -> bool {
         self.server.is_some()
     }
 
-    /// The library entry the player plays or previews in the lobby: their picked freestyle
-    /// difficulty when freestyle is active, else the host's map.
     pub fn playing_entry(&self) -> Option<usize> {
         let freestyle = self.map.as_ref().is_some_and(|m| m.freestyle);
         self.difficulty.filter(|_| freestyle).or(self.map_entry)
@@ -249,8 +217,6 @@ impl Session {
 
 pub type Connecting = Receiver<Result<Session, String>>;
 
-/// Opens a room on a port of this machine and joins it ourselves (`mapguessr`: one playing
-/// mapguessr): the layout tests' lobbies (the menu only opens them on the server now).
 #[cfg(test)]
 pub fn start_host(port: u16, name: String, mapguessr: bool) -> Connecting {
     let (tx, rx) = mpsc::channel();
@@ -305,7 +271,6 @@ pub fn defense_team(s: &Session) -> (Vec<(u32, String)>, usize) {
     (team, me)
 }
 
-/// Defense, after the match: how the team did (the room's lives, else from everyone's misses).
 fn defense_verdict(
     defense: net::Defense,
     team: Option<net::TeamState>,
@@ -343,50 +308,31 @@ pub fn final_from(stats: &Stats, quit: bool) -> Final {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Host / join menu
-
-/// The multiplayer menu's rows, top to bottom: an account (its forms), then once logged in the
-/// server's lobbies and a new lobby's settings, or the password of a locked lobby being joined.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Row {
     User,
     Password,
-    /// For a new account (where codes go), or an old one's to link.
     Email,
-    /// The code mailed (`Menu::code_for`).
     Code,
     LogIn,
-    /// On the login form it opens `Form::Register`; there it sends the code, then makes the
-    /// account.
     Register,
-    /// Forgot the password: on the login form it opens `Form::Reset`; there it sends a code to
-    /// the account's email, then sets the new password.
     Forgot,
-    /// Logged in: a new password, by a code to the account's email (`Form::Reset`).
     ChangePassword,
-    /// Logged in without an email: link one (opens `Form::Link`, then sends the code and
-    /// checks it).
     LinkEmail,
-    /// Out of a form, back to logging in (or the lobbies).
     Back,
-    /// Opens a lobby with the settings above it (mode, password, slots).
     HostOnline,
-    /// The new lobby: a match or mapguessr, its password (empty: open to all), how many it takes.
     NewMode,
     NewPassword,
     NewSlots,
     LastMan,
     Lobby(usize),
     LogOut,
-    /// Joining a locked lobby: its password, then join or not.
     JoinPassword,
     JoinLocked,
     CancelJoin,
 }
 
 impl Row {
-    /// Enter (or a click) does something; other rows are text fields.
     pub fn is_action(self) -> bool {
         !matches!(
             self,
@@ -400,19 +346,15 @@ impl Row {
     }
 }
 
-/// What the account side of the menu shows: the login form (or the lobbies, logged in), or one
-/// of the steps around it, each on its own so no field means two things.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Form {
     #[default]
     Main,
     Register,
-    /// A forgotten password, or (logged in) a changed one: both by a code to the email.
     Reset,
     Link,
 }
 
-/// What a mailed code is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodeFor {
     Register,
@@ -423,19 +365,15 @@ pub enum CodeFor {
 #[derive(Default)]
 pub struct Menu {
     pub cursor: usize,
-    /// The login form.
     pub user: String,
     pub password: String,
     pub email: String,
     pub code: String,
-    /// A code was mailed for this (the Code row shows), and the one asked for, until answered.
     pub code_for: Option<CodeFor>,
     pub asking: Option<CodeFor>,
-    /// Logged in as (a saved session).
     pub account: Option<String>,
     /// Whether the account has an email (None: the server doesn't say).
     pub has_email: Option<bool>,
-    /// The form shown in place of the login (or the lobbies).
     pub form: Form,
     pub rooms: Vec<online::RoomInfo>,
     pub featured_last_man: bool,
@@ -444,7 +382,6 @@ pub struct Menu {
     pub account_request: Option<Receiver<Result<online::Reply, String>>>,
     pub rooms_request: Option<Receiver<Result<Vec<online::RoomInfo>, String>>>,
     pub last_refresh: Option<Instant>,
-    /// The saved session was loaded from the config (and is being checked).
     pub session_loaded: bool,
     /// The lobby to open: mapguessr (or a match), its password, and how many players it takes
     /// (0: the most).
@@ -453,7 +390,6 @@ pub struct Menu {
     pub can_host_last_man: bool,
     pub new_password: String,
     pub new_slots: u32,
-    /// A locked lobby being joined, and the password typed for it.
     pub joining: Option<online::RoomInfo>,
     pub join_password: String,
 }
@@ -471,7 +407,6 @@ impl Menu {
         self.new_last_man = next == 2;
     }
 
-    /// The new lobby's player limit.
     pub fn slots(&self) -> u32 {
         if self.new_slots == 0 {
             net::RoomSettings::MAX_SLOTS
@@ -480,7 +415,6 @@ impl Menu {
         }
     }
 
-    /// The new lobby's player limit stepped `dir` along the choices.
     pub fn step_slots(&mut self, dir: i32) {
         let list = net::RoomSettings::SLOTS;
         let at = list
@@ -490,7 +424,6 @@ impl Menu {
         self.new_slots = list[(at + dir).clamp(0, list.len() as i32 - 1) as usize];
     }
 
-    /// The new lobby's settings, to open it with.
     pub fn new_settings(&self) -> net::RoomSettings {
         let password = Some(self.new_password.clone()).filter(|p| !p.is_empty());
         net::RoomSettings {
@@ -564,7 +497,6 @@ impl Menu {
         rows
     }
 
-    /// Shows `form`, from its start (what was typed for another one stays, but codes don't).
     pub fn open(&mut self, form: Form) {
         self.form = form;
         self.code_for = None;
@@ -574,7 +506,6 @@ impl Menu {
         self.cursor = 0;
     }
 
-    /// A text field's label, as this form means it.
     pub fn field_label(&self, row: Row) -> Option<&'static str> {
         Some(match row {
             Row::User if self.form == Form::Register => tr!("Name", "名前", "Ник"),
@@ -589,7 +520,6 @@ impl Menu {
         })
     }
 
-    /// Above the form: what it's for.
     fn title(&self) -> Option<&'static str> {
         Some(match self.form {
             Form::Register => tr!("NEW ACCOUNT", "新規アカウント", "НОВЫЙ АККАУНТ"),
@@ -606,7 +536,6 @@ impl Menu {
         })
     }
 
-    /// Under the form: what to do, step by step.
     fn steps(&self) -> [&'static str; 2] {
         let sent = self.code_for.is_some();
         match self.form {
@@ -708,7 +637,6 @@ impl Menu {
         }
     }
 
-    /// Asks the server for its lobbies (in the background).
     pub fn refresh(&mut self, server: &str) {
         if self.rooms_request.is_some() {
             return;
@@ -726,7 +654,6 @@ impl Menu {
         self.rooms_request = Some(rx);
     }
 
-    /// Sends an account request (log in, register, log out, check a session) in the background.
     pub fn account_call(&mut self, server: &str, request: online::Request) {
         let (tx, rx) = mpsc::channel();
         let server = server.to_string();
@@ -737,9 +664,6 @@ impl Menu {
     }
 }
 
-/// Creates or joins a lobby on the online server; the connection then becomes the room's.
-/// Opens or joins a lobby on the online server; `password` is the lobby's, when it has one.
-/// A session over a room connection made by the caller (the regression tests' scripted rooms).
 #[cfg(test)]
 pub fn joined(client: Client, label: &str) -> Session {
     Session::new(client, None, label.into())
@@ -790,16 +714,12 @@ pub(crate) fn start_online_with_watch(
     rx
 }
 
-/// Text shown for the server in the menu, without the default port.
 fn server_label(server: &str) -> &str {
     server
         .strip_suffix(&format!(":{}", online::DEFAULT_PORT))
         .unwrap_or(server)
 }
 
-/// What a menu row shows: a text field (label left, its value or a placeholder after it, a caret
-/// when selected), the same with the value against the right edge as a stepper's, a stepper
-/// (label left, `< value >` right), an action (its label centred) or the card's main action.
 enum RowLook<'a> {
     Field(crate::text_input::Field, &'a str, &'a str, bool),
     FieldRight(crate::text_input::Field, &'a str, &'a str, bool),
@@ -808,7 +728,6 @@ enum RowLook<'a> {
     Primary,
 }
 
-/// One row of the multiplayer menu, `h` tall.
 #[allow(clippy::too_many_arguments)]
 fn menu_row(
     c: &mut Canvas,
@@ -824,7 +743,6 @@ fn menu_row(
     let hover = c.hovered(x, y, w, h);
     let primary = matches!(look, RowLook::Primary);
     let (fill, border) = if primary {
-        // A tint of the accent under white text reads whatever accent the player picked.
         let strength = if sel {
             0.34
         } else if hover {
@@ -863,7 +781,6 @@ fn menu_row(
                 } else {
                     value.to_string()
                 };
-                // Room for the caret after the last character.
                 (Canvas::text_width(9.0, &shown) + 2.0).min(room)
             } else {
                 room
@@ -900,8 +817,6 @@ fn menu_row(
     }
 }
 
-/// A card of the menu, as the room's panels: deep enough that a busy background doesn't muddy
-/// its text, with a hairline edge.
 fn card(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32) {
     c.round_rect(
         [x, y],
@@ -913,13 +828,10 @@ fn card(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32) {
     );
 }
 
-/// A card's heading: quiet, so the accent is left for the screen's title, the selection and the
-/// main button.
 fn card_heading(c: &mut Canvas, x: f32, y: f32, text: &str) {
     c.text(x, y + 1.0, HEADER_SIZE, HEADER_INK, text);
 }
 
-/// A small button for what F5 does, its right edge at `right`; hands back its width.
 fn refresh_chip(c: &mut Canvas, right: f32, y: f32) -> f32 {
     let (h, size) = (
         crate::mobile::pick(13.0, 20.0),
@@ -948,7 +860,6 @@ fn refresh_chip(c: &mut Canvas, right: f32, y: f32) -> f32 {
     w
 }
 
-/// The empty list's Refresh button, with its key on a keycap, centred on `cx`: what F5 does.
 fn refresh_button(c: &mut Canvas, cx: f32, y: f32, h: f32) {
     let size = crate::mobile::pick(7.5, 9.0);
     let key_size = (size * 0.85).round();
@@ -992,8 +903,6 @@ fn refresh_button(c: &mut Canvas, cx: f32, y: f32, h: f32) {
     );
 }
 
-/// A dark fade in from the bottom edge (and the top's, `top`), so the key hints and the
-/// buttons there (and the header) stay readable over a bright background.
 fn edge_scrims(c: &mut Canvas, top: bool) {
     const BANDS: usize = 12;
     const BAND_H: f32 = 6.0;
@@ -1008,8 +917,6 @@ fn edge_scrims(c: &mut Canvas, top: bool) {
     }
 }
 
-/// Key hints centred along `y` as compact pairs, the key bright and what it does muted; smaller
-/// when they don't fit in `room`.
 fn key_hints(c: &mut Canvas, y: f32, room: f32, pairs: &[(&str, &str)]) {
     const GAP: &str = "  ·  ";
     let line = pairs
@@ -1039,7 +946,6 @@ fn key_hints(c: &mut Canvas, y: f32, room: f32, pairs: &[(&str, &str)]) {
     }
 }
 
-/// A small padlock (a locked lobby), `size` tall at (x, y).
 fn padlock(c: &mut Canvas, x: f32, y: f32, size: f32, colour: u32) {
     let k = size / 10.0;
     c.ring(
@@ -1059,11 +965,6 @@ fn padlock(c: &mut Canvas, x: f32, y: f32, size: f32, colour: u32) {
     );
 }
 
-/// The multiplayer menu. Logged out, the account's card (log in, or a form to make one, get a
-/// lost password back...). Logged in, the server's lobbies on the left (a padlock on the ones
-/// with a password, how full they are) and the account and a new lobby's settings on the
-/// right; joining a locked lobby asks for its password first. The header says whether the
-/// server answers; its address shows only under the pointer.
 pub fn draw_menu(
     c: &mut Canvas,
     menu: &Menu,
@@ -1159,7 +1060,6 @@ pub fn draw_menu(
     }
 }
 
-/// Logged out (or in one of the account's forms): its card, in the middle.
 fn draw_account(
     c: &mut Canvas,
     menu: &Menu,
@@ -1179,7 +1079,6 @@ fn draw_account(
         crate::mobile::pick(30.0, 46.0),
         crate::mobile::pick(38.0, 52.0),
     );
-    // Drawn first to sit under the rows, sized to them once they're laid out below.
     let card_shape = c.shapes.len();
     card(c, x - 14.0, top, col + 28.0, bottom - top);
     let heading = menu.title().unwrap_or(tr!(
@@ -1311,7 +1210,6 @@ fn draw_account(
                 );
                 y += step;
             }
-            // On the login form, the ways to its other forms, side by side.
             Row::Register if menu.form == Form::Main => {
                 let half = (col - 8.0) / 2.0;
                 half_row(
@@ -1391,7 +1289,6 @@ fn draw_account(
     }
 }
 
-/// Logged in: the lobbies (left), the account and a new lobby (right).
 fn draw_lobbies(
     c: &mut Canvas,
     menu: &Menu,
@@ -1411,7 +1308,6 @@ fn draw_lobbies(
     let rx = lx + lw + crate::mobile::pick(16.0, 10.0);
     let rw = w - crate::mobile::pick(24.0, crate::social::TAB_ROOM) - rx;
 
-    // The lobbies.
     card(c, lx, top, lw, bottom - top);
     card_heading(c, lx + 14.0, top + 12.0, tr!("LOBBIES", "ロビー", "ЛОББИ"));
     let count = menu.rooms.iter().filter(|room| !room.last_man).count();
@@ -1520,7 +1416,6 @@ fn draw_lobbies(
             crate::style::selector(c, "multiplayer", [x - 3.0, y - 3.0, rw_ + 6.0, row_h + 2.0]);
         }
         c.hit(x, y, rw_, row_h - 4.0, Hit::MpRow(i));
-        // Right: how full it is, and whether a match is on.
         let full = r.players >= r.slots;
         let players = format!("{}/{}", r.players, r.slots);
         c.text_right(
@@ -1538,7 +1433,6 @@ fn draw_lobbies(
         let info_y = y + crate::mobile::pick(21.0, 33.0);
         c.text_right(x + rw_ - 12.0, info_y, 7.0, rgba(colour, 1.0), state);
         let right = Canvas::text_width(9.0, &players).max(Canvas::text_width(7.0, state)) + 24.0;
-        // Left: the padlock, the title, then the host, the mode and the map.
         let mut tx = x + 12.0;
         if r.locked {
             padlock(c, tx, y + crate::mobile::pick(6.0, 11.0), 10.0, 0xFFD34D);
@@ -1585,8 +1479,6 @@ fn draw_lobbies(
         );
     }
 
-    // The account, logged in: one quiet row (the name, then what can be done with it), so the
-    // new lobby under it stands out. Narrow, the actions go under the name.
     let pad = 14.0;
     let actions: Vec<(usize, &str)> = rows
         .iter()
@@ -1683,7 +1575,6 @@ fn draw_lobbies(
         }
     }
 
-    // A new lobby, its card as tall as what's in it.
     let (row_h, row_step, last_step) = (
         crate::mobile::pick(28.0, 42.0),
         crate::mobile::pick(34.0, 48.0),
@@ -1769,7 +1660,6 @@ fn draw_lobbies(
                 y += last_step;
             }
             Row::HostOnline => {
-                // Apart from the settings above it: the card's one way on.
                 y += button_gap;
                 menu_row(
                     c,
@@ -1818,7 +1708,6 @@ fn draw_lobbies(
     }
 }
 
-/// Joining a locked lobby: its password, over the darkened menu.
 fn draw_join_prompt(
     c: &mut Canvas,
     menu: &Menu,
@@ -1903,7 +1792,6 @@ fn draw_join_prompt(
     }
 }
 
-/// An action row narrower than a column (two side by side), 24 tall.
 fn half_row(c: &mut Canvas, sel: bool, i: usize, x: f32, y: f32, w: f32, label: &str) {
     let h = crate::mobile::pick(24.0, 42.0);
     let bg = if sel {
@@ -1928,11 +1816,6 @@ fn half_row(c: &mut Canvas, sel: bool, i: usize, x: f32, y: f32, w: f32, label: 
     );
 }
 
-// ---------------------------------------------------------------------------------------------
-// Lobby
-
-/// Mods as small badges from `x` along `y`, each in its mod select column's colour (as on the
-/// results screen); ones past `room` are counted in a last badge. Hands back their width.
 pub(crate) fn mod_badges(c: &mut Canvas, x: f32, y: f32, mods: Mods, room: f32) -> f32 {
     const SIZE: f32 = 6.5;
     const H: f32 = 11.0;
@@ -1971,7 +1854,6 @@ pub(crate) fn mod_badges(c: &mut Canvas, x: f32, y: f32, mods: Mods, room: f32) 
     (at - x - GAP).max(0.0)
 }
 
-/// `map_chosen`: "no map" only means something once the host has picked one.
 fn status_text(p: &PlayerInfo, map_chosen: bool) -> (&'static str, u32) {
     match p.status {
         Status::Lobby if p.picking => ("picking a map", 0xFFD34D),
@@ -1985,12 +1867,6 @@ fn status_text(p: &PlayerInfo, map_chosen: bool) -> (&'static str, u32) {
     }
 }
 
-/// The lobby. Left, the map the host picked (song select's look: title, artist, mapper, the
-/// difficulty with its stars, length, BPM, OD and HP at the match rate) and the players (two
-/// columns, up to 16; the host can hand the role over or take a player out). Right, the room's
-/// settings (password, players, rate, Defense and its rules: the host's to change, a click or
-/// a key each) and the chat. Under them, what can be done.
-/// The lobby map's progress bar: how much is `done`, or a block going to and fro until that's known.
 pub fn draw_fetch_bar(c: &mut Canvas, x: f32, y: f32, w: f32, done: Option<f32>) {
     c.round_rect(
         [x, y],
@@ -2016,14 +1892,10 @@ pub fn draw_fetch_bar(c: &mut Canvas, x: f32, y: f32, w: f32, done: Option<f32>)
     }
 }
 
-/// The host picks every mod of the lobby's match (Defense, or the host took them for
-/// everyone): the players' own don't play.
 pub fn host_picks_mods(m: &MapInfo) -> bool {
     m.defense.is_some() || m.host_mods
 }
 
-/// The mods of ours the room is told we play with on `map`: our own, but none when the host
-/// picks them all (Defense, or the host took them for everyone).
 pub fn own_lobby_mods(mods: Mods, map: Option<&MapInfo>) -> Vec<String> {
     if map.is_some_and(host_picks_mods) {
         Vec::new()
@@ -2032,23 +1904,16 @@ pub fn own_lobby_mods(mods: Mods, map: Option<&MapInfo>) -> Vec<String> {
     }
 }
 
-/// How long the host gets to start sending the map before the mirrors are tried.
 pub const HOST_PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
 
-/// What to do about the lobby's map.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fetch {
     Nothing,
-    /// A download's already going for this map: it counts as tried.
     Tried(u64),
     AskHost(u64),
     Mirrors,
 }
 
-/// The next step in getting a lobby map we don't have by ourselves. `missing`: its hash, if it's
-/// missing and someone else has it. `tried`: the map this was last done for: each is tried once, so
-/// one that can't be had doesn't go round and round (D and M still ask again). `busy`: something's
-/// on its way. `waiting`: how long the host's been asked for, with no answer yet.
 pub fn next_fetch(
     missing: Option<u64>,
     tried: Option<u64>,
@@ -2071,26 +1936,16 @@ pub fn next_fetch(
     }
 }
 
-/// The lobby chat's text size.
 const CHAT_SIZE: f32 = 6.5;
-/// How far a message's wrapped lines sit in from its first.
 const CHAT_INDENT: f32 = 8.0;
-/// The most lines one message takes in the lobby chat; past that it ends in "...".
 const CHAT_MESSAGE_ROWS: usize = 4;
 
-/// One line of the lobby chat as drawn.
 #[derive(Debug, PartialEq)]
 enum ChatRow {
-    /// A message's first line: who said it (by index into the chat), then the start of it.
     First { from: usize, said: String },
-    /// The rest of a message, wrapped.
     More(String),
 }
 
-/// The last `rows` lines of the lobby chat, oldest first, with long messages wrapped onto the
-/// lines under them instead of cut short. `room` is the line's width; `name_w` how wide a name
-/// is drawn. A message too long for `CHAT_MESSAGE_ROWS` lines ends in "...". When the oldest
-/// message shown doesn't fit whole, its end shows.
 fn chat_rows(
     chat: &[(String, String)],
     rows: usize,
@@ -2118,7 +1973,6 @@ fn chat_rows(
             Canvas::wrap_words(CHAT_SIZE, room - CHAT_INDENT, rest)
         };
         if more.len() >= CHAT_MESSAGE_ROWS {
-            // The last line kept takes what's cut off, so `fit` ends it in "...".
             let cut = more.split_off(CHAT_MESSAGE_ROWS - 2).join(" ");
             more.push(Canvas::fit(
                 CHAT_SIZE,
@@ -2145,41 +1999,28 @@ fn host_button_width(label: &str) -> f32 {
     Canvas::text_width(6.5, label) + crate::mobile::pick(10.0, 16.0)
 }
 
-/// How much of a player's card the host's kick and host buttons take, with their gap.
 fn host_buttons_width() -> f32 {
     host_button_width("kick") + host_button_width("host") + 12.0
 }
 
-/// The lobby map as we have it, for its picture and the live preview under it.
 pub struct LobbyPreview<'a> {
-    /// The difficulty we play (`playing` in the library).
     pub entry: &'a Entry,
     pub playing: usize,
     pub preview: &'a mut crate::preview::Preview,
     pub scroll_speed: f64,
-    /// Freestyle: the set's difficulties we can pick, as (library index, name, stars below zero
-    /// while not known).
     pub difficulties: Vec<(usize, String, f32)>,
-    /// Freestyle: the name and numbers of the difficulty we picked, when not the host's.
     pub own: Option<(String, Option<Box<net::MapStats>>)>,
 }
 
-/// How much of the map's background the lobby's panels let through.
 const PANEL_ALPHA: f32 = 0.87;
-/// The lobby's panels: deep blue-black, a hairline round them.
 const PANEL_FILL: u32 = 0x10121a;
 const PANEL_EDGE: [f32; 4] = [1.0, 1.0, 1.0, 0.06];
-/// The panels' headers: one calm label, the accent kept for what's picked and Start.
 const HEADER_SIZE: f32 = 7.5;
 const HEADER_INK: [f32; 4] = [1.0, 1.0, 1.0, 0.45];
-/// The preview's lane in the lobby: a cool dark, the panels' own tone.
 const LOBBY_LANE: u32 = 0x161a26;
-/// Ready, as the players' cards and the Ready button show it.
 const READY_GREEN: u32 = 0x86E05A;
-/// Not ready yet: the Ready button's colour until it's pressed.
 const NOT_READY_RED: u32 = 0xE5484D;
 
-/// How tall the map's picture is across the top of its panel (not on a phone).
 const BANNER_H: f32 = 74.0;
 
 pub(crate) const EVENT_MAP_CARD_HEIGHT: f32 = 112.0;
@@ -2225,15 +2066,11 @@ pub(crate) fn draw_map_card(
     if let Some(path) = &picture {
         let rect = [lx + 1.0, top + 1.0, lw - 2.0, BANNER_H + 24.0];
         c.picture_cover_round_top(path, rect, rect, [0.62, 0.62, 0.62, 1.0], 7.0, Some(0.45));
-        // A curtain from the left, so the title and the difficulties read on a bright picture:
-        // two sweeps over each other hold it near-black across the left half, then let the
-        // picture through on the right.
         let deep = |a: f32| [0.03, 0.04, 0.07, a];
         let (at, size) = ([rect[0], rect[1]], [rect[2], rect[3]]);
         c.shade_eased_fade_down(at, size, 7.0, deep(0.78), deep(0.33), 0.45);
         c.shade_eased_fade_down(at, size, 7.0, deep(0.6), deep(0.0), 0.45);
     }
-    // On a desktop the title sits on the bottom of the picture.
     let t0 = if phone || compact {
         top
     } else {
@@ -2301,7 +2138,6 @@ pub(crate) fn draw_map_card(
                     );
                 }
             }
-            // At the match rate.
             let rate = m.rate.max(0.01) as f32;
             let [length, bpm, od, speed] = if compact {
                 [tr!("LENGTH"), tr!("BPM"), tr!("OD"), tr!("RATE")]
@@ -2344,8 +2180,6 @@ pub(crate) fn draw_map_card(
                 c.text(sx + nw, t0 + 58.0, 8.0, rgba(0xffffff, 1.0), value);
                 sx += nw + vw + 14.0;
             }
-            // The match's mods and where it starts, after the numbers (who picks the mods is in
-            // the room's settings).
             let played = Mods::from_list(&m.mods);
             if compact {
                 if played.iter().next().is_some() {
@@ -2373,7 +2207,6 @@ pub(crate) fn draw_map_card(
                     &Canvas::fit(6.5, (ix + iw - sx).max(0.0), &from),
                 );
             }
-            // How it is for us: being fetched, about to change, missing, or there to preview.
             let (note, colour) = match (download, have_map) {
                 (Some((d, _)), _) => (d.clone(), 0xFFD34D),
                 (None, false) if s.last_man.is_some() => {
@@ -2420,8 +2253,6 @@ pub(crate) fn draw_map_card(
                     draw_fetch_bar(c, ix, top + if compact { 103.0 } else { 95.0 }, iw, *done);
                 }
             } else {
-                // The timeline writes its time and peak under the graph: room is left for them.
-                // Room between the numbers and the preview.
                 let lane = [ix, t0 + 74.0, iw, 38.0];
                 let graph = [ix, t0 + 116.0, iw, 14.0];
                 let playing = match shown {
@@ -2493,7 +2324,6 @@ pub(crate) fn draw_map_card(
     }
 }
 
-/// `download`: what's happening with the lobby map while it's fetched, and how far along it is.
 pub fn draw_lobby(
     c: &mut Canvas,
     s: &Session,
@@ -2502,8 +2332,6 @@ pub fn draw_lobby(
     shown: Option<LobbyPreview>,
 ) {
     let w = c.width;
-    // The map's picture further back, darker still along the top and the bottom edges, so the
-    // header and the buttons don't sit straight on it.
     let screen_h = c.height;
     c.rect(0.0, 0.0, w, screen_h, rgba(0x07080d, 0.3));
     edge_scrims(c, true);
@@ -2518,11 +2346,9 @@ pub fn draw_lobby(
         ((w - 64.0) * 0.6).max(300.0)
     };
     let rx = lx + lw + crate::mobile::pick(16.0, 10.0);
-    // On a phone the friends' tab keeps its strip of the right edge.
     let rw = w - crate::mobile::pick(24.0, crate::social::TAB_ROOM) - rx;
     let host = s.is_host() && !s.in_match;
 
-    // The map.
     let map_h = if phone { 102.0 } else { 184.0 };
     let (ix, iw) = (lx + 14.0, lw - 28.0);
     let difficulty_menu = s
@@ -2540,7 +2366,6 @@ pub fn draw_lobby(
         shown,
     );
 
-    // The players, in two columns.
     let py = top + map_h + 8.0;
     let ph = bottom - py;
     c.round_rect(
@@ -2565,7 +2390,6 @@ pub fn draw_lobby(
         c.text_right(ix + iw, py + 11.5, 7.0, rgba(READY_GREEN, 1.0), &label);
     }
     let my_id = s.client.id;
-    // A desktop fills rows across, a third column and lower rows once two don't hold them all.
     let cols: usize = if !phone && s.players.len() > 8 { 3 } else { 2 };
     let cell_w = (iw - 8.0 * (cols - 1) as f32) / cols as f32;
     let cell_h = if phone {
@@ -2586,7 +2410,6 @@ pub fn draw_lobby(
             py + 28.0 + row as f32 * (cell_h + 4.0),
         );
         let me = Some(p.id) == my_id;
-        // A surface of its own, no outline: the status strip tells the cards apart.
         let card_fill = rgba(0xffffff, if me { 0.08 } else { 0.04 });
         c.round_rect([x, y], [cell_w, cell_h], 6.0, card_fill, rgba(0, 0.0), 0.0);
         let (_, edge) = status_text(p, s.map.is_some());
@@ -2598,9 +2421,6 @@ pub fn draw_lobby(
             rgba(0, 0.0),
             0.0,
         );
-        // Right: the status. The host's buttons (hand the role over, take them out) take its
-        // place on a phone, and on a desktop come up over the card's right end while it's
-        // hovered, so the name and the difficulty keep the card's width.
         let line_end = x + cell_w - 11.0;
         let mut name_end = line_end;
         let host_buttons = host && !me;
@@ -2609,14 +2429,12 @@ pub fn draw_lobby(
             name_end -= host_buttons_width();
         } else {
             let (st, colour) = status_text(p, s.map.is_some());
-            // A phone has the height: the name keeps the row's width.
             let sy = y + crate::mobile::pick(5.0, 25.0);
             c.text_right(name_end, sy, 7.0, rgba(colour, 1.0), st);
             if !phone {
                 name_end -= Canvas::text_width(7.0, st) + 8.0;
             }
         }
-        // A desktop has the room for their picture.
         let nx = if phone {
             x + 8.0
         } else {
@@ -2644,8 +2462,6 @@ pub fn draw_lobby(
                 c.text_centered(hx + tw / 2.0, ny + 1.0, 6.0, rgba(0xffffff, 1.0), tag);
             }
         }
-        // Under the name: the difficulty they play in freestyle, then their mods. On a phone the
-        // host's buttons take the status's place, so it goes first here.
         let (mut ux, uy) = (nx, y + crate::mobile::pick(18.0, 25.0));
         let line_end = if phone { name_end } else { line_end };
         if host_buttons && phone {
@@ -2655,7 +2471,6 @@ pub fn draw_lobby(
         }
         if let Some(m) = s.map.as_ref().filter(|m| m.freestyle) {
             let name = p.difficulty.as_deref().unwrap_or(&m.version);
-            // Cards cut short for a full room take it a size smaller to stay inside.
             let (size, dy) = if cell_h >= 29.0 {
                 (7.0, -0.5)
             } else {
@@ -2676,7 +2491,6 @@ pub fn draw_lobby(
             let mut bx = line_end;
             let bh = crate::mobile::pick(14.0, 34.0);
             if !phone {
-                // Over the status and whatever runs under it.
                 let cover = host_buttons_width() + 6.0;
                 c.round_rect(
                     [x + cell_w - cover - 6.0, y + 1.0],
@@ -2696,7 +2510,6 @@ pub fn draw_lobby(
         }
     }
 
-    // The room's settings, the host's to click (their keys are in the hints).
     let defense = s.map.as_ref().and_then(|m| m.defense);
     struct Setting {
         label: String,
@@ -2736,7 +2549,6 @@ pub fn draw_lobby(
         value: mode.into(),
         key: KeyCode::KeyC,
     });
-    // Who picks the mods and the difficulty (in Defense always the host).
     if let Some(m) = s.map.as_ref().filter(|m| m.defense.is_none()) {
         let who = if m.host_mods {
             tr!("host's for all", "全員ホストの", "хоста у всех")
@@ -2775,8 +2587,6 @@ pub fn draw_lobby(
             });
         }
     }
-    // A row each: its key in a column of its own (not on a phone), its name, and what it's set
-    // to on the right, bright where it's away from the usual.
     let row_h = crate::mobile::pick(18.0, 34.0);
     let room_h = 30.0 + settings.len() as f32 * row_h + 8.0;
     c.round_rect(
@@ -2857,7 +2667,6 @@ pub fn draw_lobby(
                 true,
             );
         } else {
-            // Bright, but for an open room's empty password.
             let open = st.key == KeyCode::KeyK && !s.locked;
             let ink = [1.0, 1.0, 1.0, if open { 0.55 } else { 0.9 }];
             c.text_right(
@@ -2873,7 +2682,6 @@ pub fn draw_lobby(
     let cy = top + room_h + 8.0;
     draw_room_chat(c, s, [rx, cy, rw, bottom - cy]);
 
-    // What can be done, under it all.
     let ready = s.players.iter().filter(|p| p.ready && p.has_map).count();
     let me_ready = s.me().is_some_and(|p| p.ready);
     let me_spectator = s.me().is_some_and(|p| p.spectator);
@@ -2972,8 +2780,6 @@ pub fn draw_lobby(
             } else {
                 let mut buttons = vec![("Preview  (P)", Hit::Key(KeyCode::KeyP), false)];
                 if !me_spectator {
-                    // Everyone picks their own mods (the speed is the host's), unless the host
-                    // picks them all: then the mod select shows the host's.
                     buttons.push(("Mods  (F1)", Hit::Key(KeyCode::F1), false));
                     buttons.push((ready_label, Hit::Key(KeyCode::Space), true));
                 }
@@ -3021,7 +2827,6 @@ pub fn draw_lobby(
                     winners[0]
                 )
             };
-            // Freestyle is won on accuracy.
             let best_accuracy = finished
                 .iter()
                 .filter(|_| s.map.as_ref().is_some_and(|m| m.freestyle))
@@ -3075,7 +2880,6 @@ pub(crate) fn draw_room_chat(c: &mut Canvas, s: &Session, [rx, cy, rw, ch]: [f32
             HEADER_INK,
             tr!("CHAT", "チャット", "ЧАТ"),
         );
-        // The line to write on, along the bottom of the box.
         let (ix, iw, ih) = (rx + 8.0, rw - 16.0, crate::mobile::pick(16.0, 36.0));
         let text_y = (ih - 7.0) / 2.0;
         let iy = cy + ch - ih - 6.0;
@@ -3144,7 +2948,6 @@ pub(crate) fn draw_room_chat(c: &mut Canvas, s: &Session, [rx, cy, rw, ch]: [f32
         for (k, row) in rows.iter().enumerate() {
             let ly = cy + 26.0 + k as f32 * line_h;
             match row {
-                // The name as chat shows it everywhere (tags and shimmer), then what they said.
                 ChatRow::First { from, said } => {
                     let from = &s.chat[*from].0;
                     let name = rgba(0x8fc8ff, 1.0);
@@ -3160,7 +2963,6 @@ pub(crate) fn draw_room_chat(c: &mut Canvas, s: &Session, [rx, cy, rw, ch]: [f32
     }
 }
 
-/// A small chevron centred on (`x`, `y`), `r` from its tip to its arms: pointing down, or up.
 fn menu_chevron(c: &mut Canvas, x: f32, y: f32, r: f32, down: bool, color: [f32; 4]) {
     let dy = if down { -r * 0.25 } else { r * 0.25 };
     for side in [-1.0_f32, 1.0] {
@@ -3176,9 +2978,6 @@ fn menu_chevron(c: &mut Canvas, x: f32, y: f32, r: f32, down: bool, color: [f32;
     }
 }
 
-/// Freestyle: the set's difficulties as chips along `[x, y, w]` (the one we play lit). When they
-/// don't all fit, the active difficulty stays visible and a `+N` button opens the full scrollable
-/// list.
 fn draw_difficulty_choices(
     c: &mut Canvas,
     [x, y, w]: [f32; 3],
@@ -3255,7 +3054,6 @@ fn draw_difficulty_choices(
         shown.push((*i, label.clone(), *cw));
     }
 
-    // Keep the currently selected difficulty visible on the row even when it sits past the cutoff.
     if let Some(p) = playing
         && !shown.iter().any(|(i, _, _)| *i == p)
         && let Some((_, name, _)) = choices.iter().find(|(i, _, _)| *i == p)
@@ -3284,7 +3082,6 @@ fn draw_difficulty_choices(
         shown.push((*i, label, cw));
     }
 
-    // Guard against proportional digit widths making the final `+N` slightly wider than `max_bw`.
     while shown.len() > 1 {
         let hidden = choices.len().saturating_sub(shown.len());
         let (_, bw) = btn_layout(hidden);
@@ -3351,7 +3148,6 @@ fn draw_difficulty_choices(
     c.hit(cx, y, bw, H, Hit::LobbyDifficultyMenu);
 }
 
-/// Freestyle: scrollable popover listing every difficulty in the set with its star rating.
 fn draw_difficulty_menu(
     c: &mut Canvas,
     [ix, row_y, iw]: [f32; 3],
@@ -3379,7 +3175,6 @@ fn draw_difficulty_menu(
     let pop_x = ix.clamp(8.0, (w - 8.0 - pop_w).max(8.0));
     let pop_y = (row_y + 13.5 + 4.0).min((bottom - pop_h).max(8.0));
 
-    // A click outside the popover closes it.
     c.hit(0.0, 0.0, w, screen_h, Hit::LobbyDifficultyMenuClose);
     c.round_rect(
         [pop_x, pop_y],
@@ -3389,7 +3184,6 @@ fn draw_difficulty_menu(
         rgba(tone::EDGE, 1.0),
         tone::LINE,
     );
-    // Swallow clicks on the popover chrome so they don't fall through to the dismiss hit.
     c.hit(pop_x, pop_y, pop_w, pop_h, Hit::Overlay);
 
     let title = format!("DIFFICULTIES ({})", choices.len());
@@ -3526,11 +3320,6 @@ fn draw_difficulty_menu(
     }
 }
 
-/// Under the lobby, as song select's lane: Leave and the other actions as icon blocks from the
-/// left (those that don't fit are left to their keys), our own mods, and the main action (Ready,
-/// red until we're ready and green after, or the host's Start) as the lane's end. The keys go on
-/// a line under it.
-/// `column_end`: where the players' column ends; the buttons left of the main one keep within it.
 fn action_lane(c: &mut Canvas, s: &Session, have_map: bool, downloading: bool, column_end: f32) {
     use crate::style::{self, Icon};
     let w = c.width;
@@ -3548,7 +3337,6 @@ fn action_lane(c: &mut Canvas, s: &Session, have_map: bool, downloading: bool, c
         tr!("Spectate", "観戦", "Смотреть")
     };
     let mods_word = tr!("Mods", "Mod", "Моды");
-    // (icon, label, its key, hit, lit)
     type Block<'a> = (Option<&'static Icon>, &'a str, &'static str, Hit, bool);
     type MainAction<'a> = (String, &'a str, Hit, Option<&'static Icon>, Option<u32>);
     let mut blocks: Vec<Block> = vec![(
@@ -3558,10 +3346,8 @@ fn action_lane(c: &mut Canvas, s: &Session, have_map: bool, downloading: bool, c
         Hit::Key(KeyCode::Escape),
         false,
     )];
-    // The main action: its label, key, hit, icon, and its colour when not the accent's.
     let mut main: Option<MainAction> = None;
     let ready_colour = Some(if me_ready { READY_GREEN } else { NOT_READY_RED });
-    // A line under the buttons only for what they don't say themselves.
     let mut note: Option<&str> = None;
     if s.in_match {
         let me_playing = s.me().is_some_and(|p| p.status != Status::Lobby);
@@ -3651,8 +3437,6 @@ fn action_lane(c: &mut Canvas, s: &Session, have_map: bool, downloading: bool, c
             false,
         ));
         if !me_spectator {
-            // Everyone picks their own mods (the speed is the host's), unless the host picks
-            // them all: then the mod select shows the host's.
             blocks.push((
                 Some(&style::SLIDERS),
                 mods_word,
@@ -3690,8 +3474,6 @@ fn action_lane(c: &mut Canvas, s: &Session, have_map: bool, downloading: bool, c
     } else {
         right
     };
-    // The biggest labels that keep the row within the players' column (other languages run
-    // longer), down to a floor; past that it loses buttons from the right.
     let end = column_end.min(main_x - 8.0);
     let fits = |size: f32, icons: bool| {
         let row: f32 = blocks
@@ -3703,7 +3485,6 @@ fn action_lane(c: &mut Canvas, s: &Session, have_map: bool, downloading: bool, c
             .sum();
         left + row - ACTION_GAP <= end
     };
-    // A little smaller first, then without the icons, then as small as it goes.
     let sizes = |from: f32, to: f32| {
         let steps = ((from - to) / 0.25).round() as usize;
         (0..=steps).map(move |k| from - k as f32 * 0.25)
@@ -3767,9 +3548,6 @@ fn keycap_width(key: &str) -> f32 {
     Canvas::text_width(KEYCAP_SIZE, key) + 6.0
 }
 
-/// A key's small cap, its left edge at `x`, its middle at `mid`: outlined and muted on a
-/// plain surface, a dark see-through pill on a solid colour (`on_colour`), whatever the
-/// colour is. Returns its width.
 fn keycap(c: &mut Canvas, x: f32, mid: f32, key: &str, on_colour: bool) -> f32 {
     let kw = keycap_width(key);
     let (fill, edge, ink) = if on_colour {
@@ -3789,7 +3567,6 @@ fn keycap(c: &mut Canvas, x: f32, mid: f32, key: &str, on_colour: bool) -> f32 {
     kw
 }
 
-/// How wide `action_button` makes a button of its own size, its label `size` big.
 fn action_button_width(
     icon: Option<&'static crate::style::Icon>,
     label: &str,
@@ -3804,9 +3581,6 @@ fn action_button_width(
     2.0 * ACTION_PAD + icon_w + Canvas::text_width(size, label) + 5.0 + keycap_width(key)
 }
 
-/// A lobby action: its icon, its label, then its key in a small cap. `fill`: a solid colour of
-/// its own and the width to take (the main action); else the block buttons' tones and as wide
-/// as it needs. Returns its width.
 #[allow(clippy::too_many_arguments)]
 fn action_button(
     c: &mut Canvas,
@@ -3851,7 +3625,6 @@ fn action_button(
     } else {
         0xe8e8f2
     };
-    // The main action's content sits in its middle.
     let mut cx = x + if solid { (w - own) / 2.0 } else { 0.0 } + ACTION_PAD;
     let mid = y + h / 2.0;
     if let Some(icon) = icon {
@@ -3872,10 +3645,6 @@ fn action_button(
     w
 }
 
-// ---------------------------------------------------------------------------------------------
-// In match
-
-/// Waiting for everyone to load, then the countdown to the shared start time.
 pub fn draw_waiting(
     c: &mut Canvas,
     s: &Session,
@@ -3922,9 +3691,6 @@ pub fn draw_waiting(
     }
 }
 
-/// Live standings drawn over the playfield.
-/// During the intro: how many players have asked to skip it (it's skipped once all of them
-/// have, in The Last Man once more than half), or that Space asks.
 pub fn draw_skip_votes(c: &mut Canvas, s: &Session) {
     let text = match (s.skip_asked, s.skip_votes) {
         (_, Some((votes, of))) if s.last_man.is_some() => {
@@ -3958,8 +3724,6 @@ pub fn draw_skip_votes(c: &mut Canvas, s: &Session) {
     c.text_centered(w / 2.0, y, 8.0, rgba(0xffffff, 1.0), &text);
 }
 
-/// Defense's column headings over `team_row`'s columns: notes held off, let through, accuracy,
-/// turns taken over, shop buys.
 fn team_columns() -> String {
     format!(
         "{:<12} {:>5} {:>4} {:>6} {:>4} {:>4}",
@@ -3972,7 +3736,6 @@ fn team_columns() -> String {
     )
 }
 
-/// One player's row of Defense's board: what they did for the team, not a score.
 fn team_row(name: &str, hit: u32, miss: u32, accuracy: f64, contrib: (u32, u32)) -> String {
     let name: String = name.chars().take(12).collect();
     format!(
@@ -3986,8 +3749,6 @@ fn team_row(name: &str, hit: u32, miss: u32, accuracy: f64, contrib: (u32, u32))
     )
 }
 
-/// Defense's board in a match (Tab): the team's lives, gold and shield, then each player's part
-/// in it. Everything is shared, so there are no scores to race.
 fn draw_team_board(c: &mut Canvas, s: &Session, defense: net::Defense, my_live: &Live) {
     let team = s.team.unwrap_or(net::TeamState {
         lives: defense.lives,
@@ -4013,7 +3774,6 @@ fn draw_team_board(c: &mut Canvas, s: &Session, defense: net::Defense, my_live: 
     players.sort_by_key(|p| p.id);
     for p in players {
         let me = Some(p.id) == my_id;
-        // Our own row uses local numbers so it never lags behind the playfield.
         let live = if me { my_live } else { &p.live };
         let color = if me {
             0xFFD34D
@@ -4065,7 +3825,6 @@ pub fn draw_scoreboard(c: &mut Canvas, s: &Session, my_live: &Live) {
         .filter(|p| p.status != Status::Lobby)
         .map(|p| {
             let me = Some(p.id) == my_id;
-            // Our own row uses local numbers so it never lags behind the playfield.
             let live = if me { my_live.clone() } else { p.live.clone() };
             (
                 p.name.clone(),
@@ -4108,7 +3867,6 @@ pub fn draw_scoreboard(c: &mut Canvas, s: &Session, my_live: &Live) {
             )
         })
         .collect();
-    // As wide as its longest line (wider when text comes out bigger).
     let bw = lines
         .iter()
         .map(|(l, _)| Canvas::text_width(8.0, l) + 12.0)
@@ -4125,7 +3883,6 @@ pub fn draw_scoreboard(c: &mut Canvas, s: &Session, my_live: &Live) {
         c.text(x, y0 + i as f32 * h, 8.0, rgba(*color, 1.0), line);
     }
 }
-/// How a room's map is named in the Discord status: "artist - title [version]".
 pub(crate) fn map_label(m: &MapInfo) -> String {
     format!("{} - {} [{}]", m.artist, m.title, m.version)
 }
@@ -4167,7 +3924,6 @@ pub fn draw_results(c: &mut Canvas, s: &Session) {
         );
     }
     let score = |p: &PlayerInfo| p.result.as_ref().map(|r| r.score).unwrap_or(p.live.score);
-    // Defense: the notes a player held off count, not a score.
     let hit = |p: &PlayerInfo| {
         p.result
             .as_ref()
@@ -4255,7 +4011,6 @@ pub fn draw_results(c: &mut Canvas, s: &Session) {
                 ),
             }
         };
-        // Freestyle: who played which difficulty.
         let line = match s.map.as_ref().filter(|_| freestyle) {
             Some(m) => format!(
                 "{line}  [{}]",
@@ -4281,8 +4036,6 @@ pub fn draw_results(c: &mut Canvas, s: &Session) {
     );
 }
 
-/// How a map is named to other players (lobby map, a solo play friends watch), with our
-/// settings of the mods that have them.
 pub(crate) fn map_info(e: &Entry, rate: f64, mods: Mods) -> net::MapInfo {
     let (multiverse, shapeshift) = mod_settings(mods);
     net::MapInfo {
@@ -4304,15 +4057,10 @@ pub(crate) fn map_info(e: &Entry, rate: f64, mods: Mods) -> net::MapInfo {
     }
 }
 
-/// The Random colouring a lobby map plays with: the one it has, else a new one. Every map
-/// carries one, Random being each player's own mod: whoever plays it gets the same colouring,
-/// and watching everyone shows each player's.
 pub(crate) fn lobby_seed(had: Option<u64>) -> Option<u64> {
     Some(had.unwrap_or_else(fresh_seed))
 }
 
-/// Our settings of the mods in `mods` that have them (Multiverse's universes, Shapeshift's
-/// setup), as the config writes them: what a lobby we host plays with.
 pub(crate) fn mod_settings(mods: Mods) -> (Option<String>, Option<String>) {
     let universes = mods
         .has(mods::Mod::Multiverse)
@@ -4323,8 +4071,6 @@ pub(crate) fn mod_settings(mods: Mods) -> (Option<String>, Option<String>) {
     (universes, shapes)
 }
 
-/// Plays `game` with the mod settings `map` carries (the lobby host's, or the friend's being
-/// watched) where it has them; ours otherwise. Our config and presets aren't touched.
 pub(crate) fn use_mod_settings(game: &mut Game, map: &net::MapInfo) {
     game.use_mod_settings(
         map.multiverse.as_deref().map(multiverse::parse),
@@ -4387,7 +4133,6 @@ mod fetch_tests {
             ("new".to_string(), "last".to_string()),
         ];
         let rows = chat_rows(&chat, 100, room, width);
-        // The flood takes CHAT_MESSAGE_ROWS lines and ends in dots.
         let flood_rows: Vec<_> = rows
             .iter()
             .skip_while(|r| !matches!(r, ChatRow::First { from: 1, .. }))
@@ -4395,7 +4140,6 @@ mod fetch_tests {
             .collect();
         assert_eq!(flood_rows.len(), CHAT_MESSAGE_ROWS);
         assert!(matches!(flood_rows.last(), Some(ChatRow::More(s)) if s.ends_with("...")));
-        // Short of room: the newest lines, the flood's end first.
         let rows = chat_rows(&chat, 2, room, width);
         assert_eq!(rows.len(), 2);
         assert!(matches!(&rows[0], ChatRow::More(s) if s.ends_with("...")));
@@ -4415,10 +4159,8 @@ mod fetch_tests {
         let long = HOST_PATIENCE + Duration::from_secs(1);
         assert_eq!(next_fetch(None, None, false, None), Fetch::Nothing);
         assert_eq!(next_fetch(Some(1), None, false, None), Fetch::AskHost(1));
-        // The next map is asked for too, but the same one isn't again.
         assert_eq!(next_fetch(Some(2), Some(1), false, None), Fetch::AskHost(2));
         assert_eq!(next_fetch(Some(1), Some(1), false, None), Fetch::Nothing);
-        // Asked by hand already.
         assert_eq!(next_fetch(Some(1), None, true, None), Fetch::Tried(1));
         let soon = Some(Duration::from_secs(1));
         assert_eq!(next_fetch(Some(1), Some(1), false, soon), Fetch::Nothing);
@@ -4426,7 +4168,6 @@ mod fetch_tests {
             next_fetch(Some(1), Some(1), false, Some(long)),
             Fetch::Mirrors
         );
-        // Got it, or nothing to get.
         assert_eq!(next_fetch(None, Some(1), false, Some(long)), Fetch::Nothing);
     }
 }

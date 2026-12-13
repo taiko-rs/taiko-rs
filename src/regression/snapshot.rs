@@ -1,14 +1,6 @@
-//! Golden files: a test renders what it checks as text and compares it with the file kept in
-//! `src/regression/snapshots/`. A difference fails the test and leaves the new text next to the
-//! old one (`<name>.snap.new`) to look at.
-//!
-//! An intended change is accepted by running the tests with `TAIKO_BLESS=1`, which rewrites the
-//! files; the diff of the `.snap` files then shows the change for review.
-
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-/// Where the golden files live (in the source tree, so they're reviewed with the code).
 pub fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/regression/snapshots")
 }
@@ -17,7 +9,6 @@ fn blessing() -> bool {
     std::env::var_os("TAIKO_BLESS").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
-/// Line endings and trailing space don't count (a Windows checkout may turn `\n` into `\r\n`).
 fn normal(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.replace("\r\n", "\n").lines() {
@@ -30,7 +21,6 @@ fn normal(text: &str) -> String {
     out
 }
 
-/// Fails unless `actual` matches the golden file `name` (see the module notes).
 #[track_caller]
 pub fn assert_snapshot(name: &str, actual: &str) {
     let path = dir().join(format!("{name}.snap"));
@@ -68,11 +58,8 @@ pub fn assert_snapshot(name: &str, actual: &str) {
     );
 }
 
-/// The lines that differ (by longest common subsequence), at most 60 of them: `-` golden and
-/// `+` now, with the golden line number.
 fn diff(expected: &str, actual: &str) -> String {
     let (e, a): (Vec<&str>, Vec<&str>) = (expected.lines().collect(), actual.lines().collect());
-    // lcs[i][j]: the longest common subsequence of e[i..] and a[j..].
     let mut lcs = vec![vec![0u32; a.len() + 1]; e.len() + 1];
     for i in (0..e.len()).rev() {
         for j in (0..a.len()).rev() {
@@ -109,7 +96,6 @@ fn diff(expected: &str, actual: &str) -> String {
 /// platforms, don't show.
 pub fn num(v: f64, places: usize) -> String {
     let s = format!("{v:.places$}");
-    // No "-0.000".
     if s.trim_start_matches('-')
         .chars()
         .all(|c| c == '0' || c == '.')

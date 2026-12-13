@@ -1,13 +1,9 @@
-//! Gamepads and drum controllers that show up as one: a button bound to a drum key
-//! (`Config::pad_keys`) plays as that key, in songs and, with `Config::drum_menus`, in the menus.
-
 use std::time::Instant;
 
 use winit::window::Window;
 
 use crate::{State, config};
 
-/// The buttons gamepad mappings name, as the config writes them.
 const NAMED: [&str; 19] = [
     "South",
     "East",
@@ -30,8 +26,6 @@ const NAMED: [&str; 19] = [
     "Right",
 ];
 
-/// A gamepad button: one its mapping names, or, on a pad no mapping knows (many drums), the
-/// code the system gives it, which only holds on this computer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PadButton {
     Named(&'static str),
@@ -91,14 +85,12 @@ pub enum PadEvent {
         pressed: bool,
         at: Instant,
     },
-    /// How many pads are plugged in now, and the name of one that just was.
     Pads {
         count: usize,
         plugged: Option<String>,
     },
 }
 
-/// Starts reading the gamepads on a thread of their own, once; `send` takes what they do.
 #[cfg(not(target_os = "android"))]
 pub fn listen(send: impl Fn(PadEvent) + Send + 'static) {
     static STARTED: std::sync::Once = std::sync::Once::new();
@@ -161,7 +153,6 @@ fn read_pads(send: impl Fn(PadEvent)) {
     }
 }
 
-/// The instant of a press the system stamped: the window thread gets it a moment later.
 #[cfg(not(target_os = "android"))]
 fn happened_at(time: std::time::SystemTime) -> Instant {
     // A clock that moved since can make the stamp look far off; then it's now.
@@ -256,7 +247,6 @@ impl State {
         self.pad_drum = None;
     }
 
-    /// The drum (0 to 3) waiting in Settings or in the guide for its new key.
     fn drum_being_bound(&self) -> Option<usize> {
         match self.settings_ui.binding {
             Some(crate::settings::Item::Key(slot)) => Some(slot),

@@ -1,6 +1,3 @@
-//! Opt-in, headless measurements of real client paths. No performance assertions depend on
-//! wall-clock thresholds; correctness assertions check the compared offset estimates.
-
 use super::*;
 use crate::app::run_loop::lock;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -44,7 +41,6 @@ unsafe impl GlobalAlloc for CountingAlloc {
 #[global_allocator]
 static COUNTING: CountingAlloc = CountingAlloc;
 
-/// Heap allocations and bytes requested on this thread while `f` runs.
 fn count_allocs(f: impl FnOnce()) -> (usize, usize) {
     let before = ALLOCS.get();
     f();
@@ -297,8 +293,6 @@ fn async_skin_handoff() {
 #[test]
 #[ignore = "opt-in performance audit; run with the perf-audit profile"]
 fn input_mutex_contention() {
-    // A contention probe, not an end-to-end input measurement: run the exact sounds rebuild
-    // while holding the same State mutex used by rendering and window event handling.
     let state = Arc::new(Mutex::new(layout_tests::state()));
     let mut samples = Vec::new();
     for _ in 0..21 {
@@ -408,7 +402,7 @@ fn lazy_map_hash() {
     state.select = Select::new(&state.library);
     for size in [65_536, 1_048_576, 8_388_608] {
         std::fs::write(&path, vec![b'x'; size]).unwrap();
-        black_box(std::fs::read(&path).unwrap()); // Warm filesystem cache, not cold disk claims.
+        black_box(std::fs::read(&path).unwrap());
         let mut times = Vec::new();
         for _ in 0..21 {
             let entry = Entry::new(path.clone(), Default::default());
@@ -441,7 +435,6 @@ fn lazy_map_hash() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// A stream: `notes` notes `spacing` ms apart, dons and kats, every 8th one big.
 fn stream(notes: usize, spacing: f64) -> beatmap::Beatmap {
     let mut m = map(notes, false);
     for (i, n) in m.notes.iter_mut().enumerate() {
@@ -460,7 +453,6 @@ fn stream(notes: usize, spacing: f64) -> beatmap::Beatmap {
 #[test]
 #[ignore = "opt-in performance audit; run with the perf-audit profile"]
 fn dense_playfield() {
-    // About 33 and 67 notes a second: far more on screen than `rare_slow_note`'s 10.
     render::set_frame_theme(Some(render::Theme {
         animations: false,
         ..render::Theme::default()
@@ -493,8 +485,6 @@ fn dense_playfield() {
     }
 }
 
-/// Whole frames (`State::build_frame`, the work done under the state lock every frame) on the
-/// screens the refactor reshapes, each frame 4 ms after the last.
 fn frames(name: &str, s: &mut State, now: &mut Instant) {
     let mut canvas = Canvas::default();
     measure(&format!("frame/{name}"), 5, || {
@@ -523,7 +513,6 @@ fn frames(name: &str, s: &mut State, now: &mut Instant) {
     cover_report(name, &canvas);
 }
 
-/// A chart of `notes` notes `spacing` ms apart, for a client to load and play.
 fn stream_chart(notes: i64, spacing: i64) -> regression::maps::Chart {
     use regression::maps::{Chart, Obj};
     Chart {
@@ -570,11 +559,9 @@ fn whole_frames() {
     s.open_social();
     frames("select+friends-overlay", &mut s, &mut now);
     s.social.close();
-    // No Fail: nothing is hit here, and a failed play would leave the play screen.
     s.cfg.mods = Mods::parse("NF");
     press(&mut s, KeyCode::Enter, now);
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
-    // Into the stream, then a frame every 4 ms (the notes keep coming, nothing is hit).
     let into = instant_of(&s, now, 2_000.0);
     while now < into {
         now += Duration::from_millis(16);
@@ -587,9 +574,6 @@ fn whole_frames() {
 #[test]
 #[ignore = "opt-in performance audit; run with the perf-audit profile"]
 fn drum_press_in_play() {
-    // A drum key in play through the whole keyboard path (`State::key`: bindings, judging, the
-    // hitsound request), each press right on its note; headless: no sound card, so no mixer
-    // time is included.
     use regression::harness::{self, *};
     use regression::maps::{self, Player};
     let songs = Songs::new("perf-press", &[stream_chart(4_000, 30)]);
@@ -640,7 +624,6 @@ fn journey_large_library_frame() {
                 "/home/player/.local/share/osu/Songs/{i} Artist {i} - Song Title {i}/Artist - Song [Oni {i}].osu"
             ))
         };
-        // Give index n - 1 its own distinct path so find/position reaches the very end.
         let path = if i == n - 1 {
             PathBuf::from(format!(
                 "/home/player/.local/share/osu/Songs/{i} Last Artist - Last Song/Last [Oni].osu"
@@ -711,7 +694,6 @@ fn journey_large_library_frame() {
             item: make_item(900_000),
             source,
         });
-        // Prime one frame so one-time cache misses settle; measure steady-state frames.
         now += Duration::from_millis(16);
         s.build_frame(&mut canvas, now, 853.3);
         measure(&format!("journey/frame-20k/{label}"), 20, || {
@@ -724,7 +706,6 @@ fn journey_large_library_frame() {
 #[test]
 #[ignore = "opt-in performance audit; run with the perf-audit profile"]
 fn menu_pixel_rings() {
-    // The main menu's drum and the shadows under its notes: discs in 2-unit pixels, every frame.
     render::set_frame_theme(Some(render::Theme::default()));
     let mut canvas = Canvas::default();
     for (name, r, width, px) in [
@@ -750,12 +731,9 @@ fn menu_pixel_rings() {
     }
 }
 
-/// `State::build_frame` then the real renderer's `submit` (into an image, no window) on a GPU, 1920x1080:
-/// what the render thread spends on a frame beyond building it.
 #[cfg(feature = "gpu-tests")]
 fn gpu_frames(name: &str, s: &mut State, now: &mut Instant, renderer: &mut render::Renderer) {
     gpu_run(name, s, now, renderer);
-    // Nearly every map has a picture behind the interface.
     let side = 256u32;
     let picture: Vec<u8> = (0..side * side)
         .flat_map(|i| [(i % side) as u8, (i / side) as u8, 90, 255])
@@ -891,8 +869,6 @@ fn gpu_whole_frames() {
     assert_eq!(scene_name(&s), "Play", "measured in play, not after it");
 }
 
-/// Allocations per frame of a dense play, the screen where a weak machine has the least time
-/// to spare: pinned so a per-frame `format!` or `clone` doesn't creep back in.
 #[test]
 fn a_play_frame_allocates_little() {
     use regression::harness::{self, *};
@@ -964,9 +940,6 @@ fn frame_cost_report(name: &str, rows: &[(&'static str, f64)]) {
 #[test]
 #[ignore = "opt-in performance audit; run with the perf-audit profile"]
 fn session_hitches() {
-    // Song select -> load -> a perfect play -> results -> song select, every frame timed and
-    // labelled by the scene that drew it, so a transition shows as the worst frame of the
-    // scene it leaves.
     use regression::harness::{self, *};
     use regression::maps::{self, Player};
     let data = std::env::temp_dir().join(format!("taiko-perf-session-{}", std::process::id()));
@@ -1032,8 +1005,6 @@ fn session_hitches() {
 #[test]
 #[ignore = "opt-in performance audit; run with the perf-audit profile"]
 fn play_end_pp() {
-    // What the play's last frame waits for before the results show: the pp of the finished
-    // play, which reads and works the map out on the state thread.
     let dir = std::env::temp_dir().join(format!("taiko-perf-play-pp-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("map.osu");
@@ -1083,8 +1054,6 @@ fn play_end_pp() {
 #[test]
 #[ignore = "opt-in performance audit; run with the perf-audit profile"]
 fn large_frees() {
-    // What dropping a song's samples costs the thread that does it: until the audio engine
-    // freed them on a thread of its own, that was the render thread, from `position_ms`.
     for minutes in [3usize, 8] {
         let frames = minutes * 60 * 48_000;
         let mut samples = Vec::new();
@@ -1110,7 +1079,6 @@ fn large_frees() {
     report("free/play-10000-notes", samples);
 }
 
-/// Peak resident memory (kB) since `reset_peak_memory`, from /proc (Linux only).
 fn peak_memory_kb() -> u64 {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     status
@@ -1151,8 +1119,6 @@ fn silent_wav(path: &Path, secs: usize, rate: u32) {
 #[test]
 #[ignore = "opt-in performance audit; run with the perf-audit profile"]
 fn song_memory() {
-    // The memory a 3 minute song takes to load for a play: what is kept, and the most it
-    // takes while it's being prepared (decode, then the speed change).
     let dir = std::env::temp_dir().join(format!("taiko-perf-song-memory-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for (source_rate, name) in [(48_000u32, "48k-file"), (44_100, "44.1k-file")] {
@@ -1177,9 +1143,6 @@ fn song_memory() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// What a frame's quads ask of the fragment stage on a 1080p target, in screens: the part of each
-/// quad inside its scissor and the screen (`quads`), and of that what a plain shape's outline
-/// actually covers (`inked`, the rest is shader work that ends in a discard).
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
 struct Cover {
     quads: f32,
@@ -1228,7 +1191,6 @@ fn cover_of(canvas: &Canvas) -> (Cover, Vec<(f32, Cover, render::Shape)>) {
             let r = sh.params[0].clamp(0.0, sh.half[0].min(sh.half[1]));
             let area = 4.0 * sh.half[0] * sh.half[1] - (4.0 - std::f32::consts::PI) * r * r;
             if sh.fill[3] <= 0.0 && sh.border[3] > 0.0 {
-                // Only the outline's ring.
                 let bw = sh.params[1].clamp(0.0, r.max(1.0));
                 let (ix, iy) = ((sh.half[0] - bw).max(0.0), (sh.half[1] - bw).max(0.0));
                 let ir = (r - bw).max(0.0);
@@ -1269,7 +1231,6 @@ fn cover_report(name: &str, canvas: &Canvas) {
     }
 }
 
-/// One frame of a dense stream (a note every 30 ms) in play, as the GPU is asked to draw it.
 fn dense_play_frame() -> Canvas {
     use regression::harness::{self, *};
     let songs = Songs::new("perf-cover", &[stream_chart(4_000, 30)]);
@@ -1299,8 +1260,6 @@ fn gameplay_cover() {
     cover_report("play/dense-30ms", &dense_play_frame());
 }
 
-/// Fill-rate budget of a gameplay frame at 1080p, in screens of pixels the quads cover: no layer
-/// the size of the screen sneaks in, and the quads stay close to the shapes inside them.
 #[test]
 fn a_dense_gameplay_frame_keeps_its_overdraw_in_budget() {
     let canvas = dense_play_frame();
@@ -1322,8 +1281,6 @@ fn a_dense_gameplay_frame_keeps_its_overdraw_in_budget() {
 #[test]
 #[ignore = "opt-in performance audit; run with the perf-audit profile"]
 fn picture_textures() {
-    // Bytes the media and card textures take: the whole 4096 x 4096 pair before, now what has
-    // been filled (a menu: none; song select: the cards in view and a few pictures; a long browse).
     let full = 4 * 4096u64 * 4096 * 2;
     for (what, pictures, cards) in [
         ("startup", 0, 0),

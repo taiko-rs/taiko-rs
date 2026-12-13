@@ -1,6 +1,3 @@
-//! Settings persisted as a plain `key = value` file: `$XDG_CONFIG_HOME/taiko-rs/config.txt` on
-//! Linux, `%APPDATA%\taiko-rs\config.txt` on Windows.
-
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, mpsc};
 
@@ -10,16 +7,11 @@ use crate::layout::Area;
 use crate::mods::Mods;
 use crate::render::PresentChoice;
 
-/// How many maps the editor remembers as recent.
 pub const MAX_RECENT_MAPS: usize = 8;
-/// How many editor snap presets are kept.
 const MAX_SNAP_PRESETS: usize = 24;
 pub const RATE_RANGE: (f64, f64) = (0.5, 2.0);
 pub const FPS_CAPS: [u32; 7] = [0, 2000, 1000, 500, 240, 144, 60];
-/// What scroll speed 1.0 was before it matched osu!, in today's terms (at 16:9: 0.7 virtual
-/// units per osu!px across a 639-unit lane, where osu! takes its 693-unit one at 1.0).
 const OLD_SCROLL_SPEED: f64 = 0.7 * 693.333 / 639.333;
-/// F3 / F4 and the settings change scroll speed in steps of this.
 const SCROLL_STEP: f64 = 0.05;
 
 /// Scroll speed one step up (`d` = 1) or down (-1). A speed between steps goes to the nearest
@@ -67,7 +59,6 @@ impl TouchLayout {
             .find(|l| l.name().eq_ignore_ascii_case(s))
     }
 
-    /// The layout `dir` steps away (wrapping).
     pub fn step(self, dir: i32) -> TouchLayout {
         let i = TouchLayout::ALL
             .iter()
@@ -88,8 +79,6 @@ impl TouchLayout {
     }
 }
 
-/// Song select's cards (the main menu's look): their picture's colour fading to grey across them,
-/// towards one side, or not at all.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CardFade {
     Off,
@@ -97,7 +86,6 @@ pub enum CardFade {
     ToLeft,
 }
 
-/// How grey a card's picture gets at its faded side (1: no colour left).
 const CARD_FADE_GREY: f32 = 0.9;
 
 impl CardFade {
@@ -111,7 +99,6 @@ impl CardFade {
         }
     }
 
-    /// Its name in the config file.
     fn key(self) -> &'static str {
         match self {
             CardFade::Off => "off",
@@ -126,7 +113,6 @@ impl CardFade {
             .find(|t| t.key().eq_ignore_ascii_case(s))
     }
 
-    /// The choice `dir` steps away (wrapping).
     pub fn step(self, dir: i32) -> CardFade {
         let i = CardFade::ALL.iter().position(|&t| t == self).unwrap_or(0) as i32;
         CardFade::ALL[(i + dir).rem_euclid(CardFade::ALL.len() as i32) as usize]
@@ -142,21 +128,14 @@ impl CardFade {
     }
 }
 
-/// How a hit note flies off the drum after it is hit.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum HitFlyStyle {
-    /// Pops up from the drum on an ease-out arc.
     #[default]
     Arc,
-    /// Flies right in a high sine arc toward the top-right gauge.
     RightArc,
-    /// Flies linearly toward the top-left corner.
     Linear,
-    /// Pops up-left then drops downward under gravity.
     Drop,
-    /// Expands and fades out in place on the drum.
     Pop,
-    /// No flying hit notes.
     Off,
 }
 
@@ -181,7 +160,6 @@ impl HitFlyStyle {
         }
     }
 
-    /// Its name in the config file.
     pub fn key(self) -> &'static str {
         match self {
             HitFlyStyle::Arc => "arc",
@@ -200,7 +178,6 @@ impl HitFlyStyle {
             .find(|t| t.key().eq_ignore_ascii_case(s))
     }
 
-    /// The choice `dir` steps away (wrapping).
     pub fn step(self, dir: i32) -> HitFlyStyle {
         let i = HitFlyStyle::ALL
             .iter()
@@ -210,13 +187,10 @@ impl HitFlyStyle {
     }
 }
 
-/// Where maps saved from Journey are moved when kept permanently.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum JourneySaveTo {
-    /// taiko.rs's own `Songs` folder (default: keeps your Journey library inside taiko.rs).
     #[default]
     Own,
-    /// osu!'s `Songs` folder.
     Osu,
 }
 
@@ -256,18 +230,13 @@ impl JourneySaveTo {
     }
 }
 
-/// The kind of maps a Journey asks for (its settings panel).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum JourneyFocus {
-    /// Whatever fits the player.
     #[default]
     Any,
     Streams,
-    /// Long streams (deathstreams), not bursts.
     LongStreams,
-    /// Rhythm changes, triplets and ultra-fast gaps.
     Tech,
-    /// Scroll speed changes.
     Sv,
 }
 
@@ -290,7 +259,6 @@ impl JourneyFocus {
         }
     }
 
-    /// Its name in the config file and on the wire (`Request::JourneyNext::focus`).
     pub fn key(self) -> &'static str {
         match self {
             JourneyFocus::Any => "any",
@@ -301,7 +269,6 @@ impl JourneyFocus {
         }
     }
 
-    /// What the server is asked for: nothing for Any.
     pub fn wire(self) -> Option<String> {
         (self != JourneyFocus::Any).then(|| self.key().to_string())
     }
@@ -321,19 +288,13 @@ impl JourneyFocus {
     }
 }
 
-/// Chart length filter for Journey recommendations (its settings panel).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum JourneyLength {
-    /// Any length in normal Journey; Marathon caps at 5 minutes by default.
     #[default]
     Any,
-    /// Short maps up to 2 minutes.
     Short,
-    /// Standard maps from 1 to 4 minutes.
     Standard,
-    /// Maps up to 6 minutes.
     Extended,
-    /// Long maps 4 minutes and over.
     Long,
 }
 
@@ -360,7 +321,6 @@ impl JourneyLength {
         }
     }
 
-    /// Compact label for segmented chips in Journey settings and active-filter badges.
     pub fn chip(self, marathon: bool) -> &'static str {
         match self {
             JourneyLength::Any if marathon => tr!("Any <=5m", "標準 <=5分", "Все <=5м"),
@@ -408,7 +368,6 @@ impl JourneyLength {
     }
 }
 
-/// Whether Journey may recommend rate-scaled (`1.15x..=1.50x`) charts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum JourneyRates {
     #[default]
@@ -455,7 +414,6 @@ impl JourneyRates {
     }
 }
 
-/// What the corner FPS overlay (`F10`, Settings > Video > FPS overlay) shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum FpsOverlay {
     Off,
@@ -467,7 +425,6 @@ pub enum FpsOverlay {
 impl FpsOverlay {
     pub const ALL: [FpsOverlay; 3] = [FpsOverlay::Off, FpsOverlay::Simple, FpsOverlay::Detailed];
 
-    /// Name shown in settings.
     pub fn name(self) -> &'static str {
         match self {
             FpsOverlay::Off => tr!("Off", "オフ", "Выкл"),
@@ -476,7 +433,6 @@ impl FpsOverlay {
         }
     }
 
-    /// Written to `config.toml`.
     pub fn key(self) -> &'static str {
         match self {
             FpsOverlay::Off => "off",
@@ -501,28 +457,19 @@ impl FpsOverlay {
     }
 }
 
-/// How Journey goes from one map to the next.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum JourneyFlow {
-    /// Each play ends on its results; the next map starts with a key.
     #[default]
     Off,
-    /// Results count down a few seconds, then the next map starts by itself.
     Nonstop,
-    /// No results: a wheel turns from map to map until the player stops.
     Marathon,
 }
 
-/// What a Journey marathon shows between two maps.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum MarathonGap {
-    /// The wheel of maps turns for a couple of seconds.
     #[default]
     Wheel,
-    /// The wheel, for under a second.
     Short,
-    /// Nothing: the next map (loaded during this one) starts on this one's last note, its song
-    /// fading in over this one's.
     Seamless,
 }
 
@@ -602,7 +549,6 @@ impl JourneyFlow {
     }
 }
 
-/// Where an F12 screenshot goes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ScreenshotTo {
     Clipboard,
@@ -625,7 +571,6 @@ impl ScreenshotTo {
         }
     }
 
-    /// Its name in the config file.
     fn key(self) -> &'static str {
         match self {
             ScreenshotTo::Clipboard => "clipboard",
@@ -640,7 +585,6 @@ impl ScreenshotTo {
             .find(|t| t.key().eq_ignore_ascii_case(s))
     }
 
-    /// The choice `dir` steps away (wrapping).
     pub fn step(self, dir: i32) -> ScreenshotTo {
         let i = ScreenshotTo::ALL
             .iter()
@@ -664,7 +608,6 @@ pub const LIST_SHARE: (f32, f32, f32) = (0.3, 0.7, 0.52);
 /// How big the autoplay preview gets: smallest and full (dragging the panel's bottom edge).
 pub const PREVIEW_SIZE: (f32, f32) = (0.4, 1.0);
 
-/// How a replay video is exported (`video::Settings`; its methods are there).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VideoSettings {
     pub size: usize,
@@ -694,39 +637,21 @@ impl Default for VideoSettings {
 }
 
 pub struct Config {
-    /// Columns of the touch drum, left to right.
     pub touch_layout: TouchLayout,
-    /// Where F12 screenshots go.
     pub screenshot_to: ScreenshotTo,
-    /// Seasonal visual decorations (Auto = Dec 15 - Jan 15, On, or Off).
     pub seasonal_theme: crate::season::SeasonalTheme,
-    /// Where maps saved from Journey go: taiko.rs's own Songs folder (default) or osu!'s.
     pub journey_save_to: JourneySaveTo,
-    /// Liking a map in Journey automatically saves it from the temporary cache to the library.
     pub journey_save_on_like: bool,
-    /// The kind of maps Journey asks for.
     pub journey_focus: JourneyFocus,
-    /// Map duration filter for Journey and Marathon sessions.
     pub journey_length: JourneyLength,
-    /// Rate-scaled recommendation mode (`auto`, `off`, or `on`) for Journey sessions.
     pub journey_rates: JourneyRates,
-    /// Journey plays it easy: maps below the player's level, no stretch maps.
     pub journey_chill: bool,
-    /// How Journey goes from one map to the next (results, a countdown, or a marathon), showing
-    /// what's up next towards the end of a map and in its breaks unless Off.
     pub journey_flow: JourneyFlow,
-    /// A marathon ends on the first failed map.
     pub journey_hardcore: bool,
-    /// A map Journey starts by itself (non-stop, marathon) starts just before its first note.
     pub journey_skip_intro: bool,
-    /// Non-stop and Marathon show the "Up next" card in a play (towards a map's end and in its
-    /// breaks), where N says no to that map.
     pub journey_up_next: bool,
-    /// What a marathon shows between two maps: its wheel, briefly, or nothing at all.
     pub journey_gap: MarathonGap,
-    /// Automatically save cached maps played in a Journey marathon to the player's library.
     pub journey_marathon_save: bool,
-    /// The interface's language.
     pub language: crate::lang::Lang,
     /// Empty selects the original pixel font; otherwise an installed family name.
     pub ui_font: String,
@@ -749,62 +674,34 @@ pub struct Config {
     pub offset_pending: bool,
     /// Notes are drawn this many ms ahead to make up for display latency (judging is unaffected).
     pub visual_offset_ms: f64,
-    /// With vsync, notes drawn where they'll be when the frame is shown (`State::vsync_lead`),
-    /// and the player's adjustment of that (ms, on top).
     pub vsync_compensation: bool,
     pub vsync_tune_ms: f64,
     pub scroll_speed: f64,
-    /// Scales both volumes below (Alt + mouse wheel anywhere).
     pub master_volume: f32,
     pub music_volume: f32,
     /// How much of the volume is left while another window has focus (1: all of it).
     pub unfocused_volume: f32,
     pub fx_volume: f32,
-    /// Present mode during songs.
     pub present: PresentChoice,
-    /// Draw at half resolution and scale up exactly 2x (default on Android: high-DPI screens,
-    /// mobile GPUs).
     pub half_resolution: bool,
-    /// The graphics API: one of `RENDERERS` (`crate::graphics_backends`).
     pub graphics_api: String,
-    /// Everything but the player playing a song (menus, results, replays, autoplay) uses vsync.
     pub menu_vsync: bool,
-    /// The mouse wheel resizes the playfield during play (it always does in its editor).
     pub wheel_resizes_playfield: bool,
-    /// Song select lists converts too.
     pub show_converts: bool,
-    /// Song select lists songs under headings (`ui::Select::headings`).
     pub song_headings: bool,
-    /// Songs' titles and artists in their own script (`TitleUnicode`), else romanised.
     pub original_names: bool,
-    /// Song select in the main menu's look shows the library's counts by the search row and the
-    /// device line at the bottom (as the classic look always does).
     pub select_info: bool,
-    /// Song select draws a clear lamp by each chart and song and offers the Progress panel.
-    /// Clears are recorded either way.
     pub clear_lamps: bool,
-    /// Song select's cards: their picture's colour fading to grey towards a side.
     pub card_fade: CardFade,
-    /// Whether moving taiko.rs's maps out of osu!'s Songs folder was offered already (it's
-    /// offered once; Settings > Library does it any time).
     pub custom_move_asked: bool,
-    /// During songs, the background dims to black (and is black without one), rather than to
-    /// the interface's grey.
     pub bg_dim_black: bool,
-    /// The interface during play is hidden (the toggle), and what that hides.
     pub interface_hidden: bool,
     pub interface_hides: crate::hud::Parts,
-    /// Where the interface's parts go, from the interface editor.
     pub hud: crate::hud::Layout,
-    /// The player's own interface layouts.
     pub hud_presets: Vec<(String, crate::hud::Layout)>,
-    /// The interface toggle's key and modifiers.
     pub interface_key: crate::keys::Chord,
     /// 0 = uncapped. Only applies to mailbox/immediate; vsync paces itself.
     pub fps_cap: u32,
-    /// Vsync only: wait this long after the previous frame before drawing the next, so the frame is
-    /// sampled closer to the compositor's deadline (lower latency; too high causes stutter).
-    /// Tempo of the offset-calibration click track.
     pub calibration_bpm: f64,
     /// Where gameplay is drawn on screen (fractions; full screen by default).
     pub playfield_area: Area,
@@ -813,104 +710,60 @@ pub struct Config {
     /// Speed modifier (1.5 = DT, 0.75 = HT) and whether it keeps the music's pitch.
     pub rate: f64,
     pub rate_keep_pitch: bool,
-    /// Show a live offset suggestion during play.
     pub show_offset_hint: bool,
-    /// The offset/UR line during play (Tab hides it).
     pub show_map_info: bool,
-    /// The live scoreboard in lobby matches (Tab there hides it).
     pub mp_scoreboard: bool,
-    /// Mods picked in the mod select (F1 on song select).
     pub mods: Mods,
-    /// The player's mod presets (`mods::Preset`), at most `mods::MAX_PRESETS`, in their order.
     pub mod_presets: Vec<crate::mods::Preset>,
-    /// Multiplayer: display name, port to host on, last address joined.
     pub mp_name: String,
-    /// The online server (accounts, lobbies), and the saved login there.
     pub online_server: String,
     pub online_user: String,
     pub online_token: String,
     /// The version of the terms (`terms::VERSION`) agreed to on this computer: 0 for none.
     pub terms_version: u32,
-    /// This install's random ID (`ensure_install_id`), empty until the game first starts.
     pub install_id: String,
-    /// Scale that suggestion to current UR (off: plain average of the last 40 hits).
     pub offset_hint_ur_scaled: bool,
     pub audio_buffer: u32,
     pub show_fps: FpsOverlay,
-    /// Kiai time effects on the lane (tint, pulsing glow).
     pub kiai_effects: bool,
-    /// Song select's preview (main menu look) shows the drum at the start of its lane.
     pub preview_drum: bool,
-    /// Hit notes on the main menu glitch as they spin, and the screen glitches with them and
-    /// between menus.
     pub menu_glitch: bool,
-    /// How autoplay hits: playstyle, binding and hand (taiko_arranger's).
     pub autoplay: crate::autoplay::Settings,
-    /// GREAT hits without their flash and label (only OKs and misses show).
     pub hide_great: bool,
-    /// A play failed by Sudden Death or Perfect starts over at once instead of showing results.
     pub fail_restart: bool,
-    /// Manual retries skip the two-second fade when enabled.
     pub instant_restart: bool,
-    /// The lane and the drum's panel drawn pure black.
     pub black_lane: bool,
-    /// .tko notes drawn as what they are, whatever their map makes them show as.
     pub true_notes: bool,
-    /// .tko maps' flashes, glitches and camera moves toned down.
     pub calm_maps: bool,
-    /// The drum keys move through song select and the pause menu (`drum_nav`).
     pub drum_menus: bool,
-    /// Alt+F4 in a map (playing or watching) leaves it for song select, as in osu!stable.
     pub alt_f4_leaves_map: bool,
-    /// The coloured flash on the hit target as notes are hit.
     pub hit_flash: bool,
-    /// How a hit note flies off the drum (`HitFlyStyle`).
     pub hit_fly_style: HitFlyStyle,
-    /// The interface's accent colour (`render::ACCENTS`, or any other).
     pub accent: u32,
-    /// Show what you're doing in your Discord status.
     pub discord_presence: bool,
     /// Minutes without input before the idle screen shows (0: never; one of `idle::MINUTES`).
     pub idle_minutes: u32,
-    /// A crash's report goes to the server on the next start (`online::Request::CrashReport`).
     pub send_crash_reports: bool,
-    /// The map editor's first-run tour was finished or skipped.
     pub editor_tour_done: bool,
-    /// Maps opened in the editor lately (full paths), the latest first.
     pub editor_recent: Vec<String>,
-    /// In the editor a left drag on empty timeline pans it (View > Left drag pans).
     pub editor_left_pan: bool,
-    /// In the map editor, a red line's new time or BPM moves its notes along.
     pub editor_follow_timing: bool,
-    /// The editor's own snap presets, one `3,6,12|Name` value each (`editor::snaps`).
     pub editor_snap_presets: Vec<String>,
-    /// The name of the snap preset in use (empty: the built-in "All").
     pub editor_snap_active: String,
-    /// Star out swear words in chats.
     pub chat_filter: bool,
-    /// A chime when a friend messages you.
     pub message_sound: bool,
-    /// The multiplayer lobby calls you back: a sound, and the taskbar while in the background.
     pub lobby_alerts: bool,
-    /// Pop-ups when a friend starts a map (off by default: busy friend lists spam them).
     pub notify_playing: bool,
-    /// Pop-ups when a friend comes online.
     pub notify_online: bool,
-    /// Pop-ups for friends' messages.
     pub notify_messages: bool,
-    /// Pop-ups for global chat lines that mention you.
     pub notify_mentions: bool,
-    /// Pop-ups for friend requests.
     pub notify_requests: bool,
     /// Discord application whose name the status shows (empty = the built-in one).
     pub discord_app_id: String,
-    /// Song select order (ui::SortMode name): the lens of all sources' list, with
-    /// `song_headings` and `song_order`.
     pub sort: String,
     /// The order under each heading of all sources' list (`ui::Order` name), and `desc` after it
     /// for the other way round.
     pub song_order: String,
-    /// The source song select lists (`ui::Source` name).
     pub song_source: String,
     /// Each other source's lens (`ui::Lens::text`; empty: the one it starts with).
     pub lens_osu: String,
@@ -918,31 +771,19 @@ pub struct Config {
     pub lens_own: String,
     /// The collection song select shows, as `own:<name>` or `osu:<name>` (empty: all songs).
     pub collection: String,
-    /// The download tab leaves out the sets already installed.
     pub download_hide_installed: bool,
     /// Countdown before play continues after the pause menu (ms).
     pub resume_delay_ms: f64,
-    /// Menu animations (screen fades, sliding highlights, ...).
     pub animations: bool,
-    /// The animated splash screen at startup.
     pub splash: bool,
-    /// The flashing-lights warning shown first at startup.
     pub epilepsy_warning: bool,
-    /// Start on the main menu (off: straight to song select).
     pub main_menu: bool,
-    /// Settings > System > Legacy menu: song select as 1.0 drew it (a list of rows, the details
-    /// beside it, Mods, Random and Play under them), with no camera between it and the main menu.
     pub legacy_menu: bool,
-    /// The song's notes drift behind the main menu.
     pub menu_notes: bool,
     /// How much the song's notes on the main menu's lane are dimmed, 0 (as they are) to 1 (gone).
     pub menu_notes_dim: f32,
-    /// The first steps guide has been seen through. A config from before it says nothing, so
-    /// players already playing get it once too.
     pub guide_seen: bool,
-    /// Look for a newer build at startup.
     pub check_updates: bool,
-    /// Start in (borderless) fullscreen; F11 toggles and remembers it.
     pub fullscreen: bool,
     /// The window's size out of fullscreen (pixels), as last left; None = the default.
     pub window_size: Option<(u32, u32)>,
@@ -955,69 +796,41 @@ pub struct Config {
     pub data_folder: Option<PathBuf>,
     /// Left rim, left centre, right centre, right rim.
     pub keys: [KeyCode; 4],
-    /// The gamepad buttons that play `keys`, in the same order.
     pub pad_keys: [Option<crate::pad::PadButton>; 4],
-    /// Previous / next playfield resolution preset.
     pub preset_keys: [crate::keys::Chord; 2],
-    /// The commit of the build last started (what's new is shown when it changes), and whether
-    /// there was a config to read (not the first start).
     pub last_build: String,
     pub existed: bool,
-    /// Song select's layout: the share of the width the song list takes (`LIST_SHARE`), and
-    /// how big the autoplay preview is (`PREVIEW_SIZE`; smaller leaves the leaderboard
-    /// more room).
     pub song_list_share: f32,
     pub song_preview_size: f32,
-    /// Every other shortcut's key (`keys::Hotkey`).
     pub hotkeys: crate::keys::Bindings,
-    /// Show the playfield's resolution in a corner during play.
     pub show_playfield_size: bool,
-    /// The player's own playfield sizes, first in the preset list, in their order.
     pub saved_presets: Vec<(u32, u32)>,
-    /// Where each playfield size was last put (its top-left corner, as fractions of the screen),
-    /// so going back to a preset puts it back there instead of in the middle.
     pub preset_spots: Vec<((u32, u32), (f32, f32))>,
     /// Name of the osu! skin in use (its folder name); empty = built-in.
     pub skin: String,
-    /// Where each part of the skin comes from: that skin, the built-in look or another skin.
     pub skin_parts: crate::skin::Sources,
-    /// Maps may draw with the skin images in their own folder (beatmap skins).
     pub map_skins: bool,
-    /// The Songs folder picked in settings, scanned instead of looking for osu! installs.
     pub songs_folder: Option<PathBuf>,
     /// The folder of TJA charts picked in settings (None: `Tja` beside `Custom`, `tja_dir`).
     pub tja_folder: Option<PathBuf>,
-    /// Multiverse's universes: each playfield's colours, note shape, speed and mods.
     pub universes: [crate::multiverse::Universe; crate::multiverse::COUNT],
     /// Multiverse's active playfield count (`2..=8`, default 8).
     pub multiverse_count: usize,
-    /// The player's Multiverse presets.
     pub universe_presets: Vec<crate::multiverse::Preset>,
-    /// Shapeshift: how often the lane changes shape, how long the morph takes, the order.
     pub shapeshift: crate::shapeshift::Config,
-    /// Random colouring, shared by retries and saved between sessions.
     pub random_seed: u64,
-    /// Tact: how often notes move (index into `tact::STEPS`).
     pub tact: usize,
-    /// OD Override: the OD played at.
     pub od_override: f64,
-    /// Mods marked as favourites in the mod select (shown in a row of their own).
     pub favourite_mods: crate::mods::Mods,
-    /// Note colours without Multiverse.
     pub note_colours: crate::multiverse::Colours,
-    /// How replay videos are exported.
     pub video: VideoSettings,
     pub songs: Vec<PathBuf>,
 }
 
-/// What the global offset is set by (`Config::offset_scale`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OffsetScale {
-    /// Uses the mixer's position, so the output latency follows the audio stream.
     #[default]
     Osu,
-    /// 0 is hitting exactly when the sound reaches you, the output latency taken off; the number
-    /// is how far ahead of the sound you hit. It stays right whatever the latency does.
     Sound,
 }
 
@@ -1038,7 +851,6 @@ impl OffsetScale {
 
 const OFFSET_VERSION: u32 = 2;
 
-/// The offset subtracted from the audible clock to judge on the mixer's timeline.
 pub fn play_offset_of(osu: f64, latency: f64) -> f64 {
     -osu - latency
 }
@@ -1051,7 +863,6 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             touch_layout: TouchLayout::Kddk,
-            // Android has no clipboard to put pictures on here.
             screenshot_to: if cfg!(target_os = "android") {
                 ScreenshotTo::Folder
             } else {
@@ -1072,7 +883,6 @@ impl Default for Config {
             journey_marathon_save: false,
             language: crate::lang::Lang::En,
             ui_font: String::new(),
-            // osu!'s default: a new player starts where an osu! player does.
             offset_osu_ms: 0.0,
             offset_scale: OffsetScale::Osu,
             offset_ms: play_offset_of(0.0, 0.0),
@@ -1219,7 +1029,6 @@ impl Default for Config {
     }
 }
 
-/// One of `preset_spots`: `1280x720@0.1000/0.2000`.
 fn parse_spot(s: &str) -> Option<((u32, u32), (f32, f32))> {
     let (size, spot) = s.trim().split_once('@')?;
     let (x, y) = spot.split_once('/')?;
@@ -1231,7 +1040,6 @@ fn parse_spot(s: &str) -> Option<((u32, u32), (f32, f32))> {
 /// Per-user taiko.rs directory: settings (`cache == false`) or disposable data like extracted
 /// `.osz` files (`cache == true`).
 pub fn user_dir(cache: bool) -> Option<PathBuf> {
-    // Tests never read or write the player's own settings, scores or replays.
     if cfg!(test) {
         return None;
     }
@@ -1254,13 +1062,10 @@ pub fn user_dir(cache: bool) -> Option<PathBuf> {
     }
 }
 
-/// The folder the player moved the game's data to (`data_folder` in config.txt, which itself
-/// stays where it is); None: the usual places.
 static DATA_FOLDER: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
 
 pub fn set_data_folder(dir: Option<PathBuf>) {
     *DATA_FOLDER.write().unwrap_or_else(|e| e.into_inner()) = dir;
-    // `taiko.db` is the one in the new folder from now on.
     crate::store::close();
 }
 
@@ -1271,7 +1076,6 @@ pub fn data_folder() -> Option<PathBuf> {
         .clone()
 }
 
-/// The graphics APIs this system offers (`Config::graphics_api`, what the setting stores).
 pub const RENDERERS: &[&str] = if cfg!(windows) {
     &["auto", "dx12", "vulkan", "gl"]
 } else if cfg!(target_os = "macos") {
@@ -1280,7 +1084,6 @@ pub const RENDERERS: &[&str] = if cfg!(windows) {
     &["auto", "vulkan", "gl"]
 };
 
-/// A renderer's name in the settings.
 pub fn renderer_name(api: &str) -> &'static str {
     match api {
         "dx12" => "DirectX 12",
@@ -1291,21 +1094,16 @@ pub fn renderer_name(api: &str) -> &'static str {
     }
 }
 
-/// Where replays, scores, videos, play history and the like are kept: the data folder, else
-/// next to config.txt.
 pub fn data_dir() -> Option<PathBuf> {
     data_folder().or_else(|| user_dir(false))
 }
 
-/// Where disposable data goes (extracted `.osz` files, map analysis, previews).
 pub fn cache_dir() -> Option<PathBuf> {
     data_folder()
         .map(|d| d.join("cache"))
         .or_else(|| user_dir(true))
 }
 
-/// taiko.rs's own folder `name` ("Songs", "Skins"): in the data folder, else next to config.txt
-/// on Windows and in ~/.local/share/taiko-rs elsewhere.
 pub fn own_dir(name: &str) -> Option<PathBuf> {
     own_dir_in(data_folder().as_deref(), name)
 }
@@ -1324,17 +1122,12 @@ fn own_dir_in(folder: Option<&Path>, name: &str) -> Option<PathBuf> {
     Some(dir?.join(name))
 }
 
-/// taiko.rs's own folder of custom maps (website sets, editor maps, collab copies), apart from
-/// osu!'s Songs folder and always scanned. Tests never get the player's real one.
 pub fn custom_dir() -> PathBuf {
     custom_dir_in(data_folder().as_deref()).unwrap_or_else(|| {
         std::env::temp_dir().join(format!("taiko-rs-no-custom-dir-{}", std::process::id()))
     })
 }
 
-/// `custom_dir` with the data folder `folder` (None: the usual places): `Custom` beside the
-/// game's own `Songs` (on Android beside config.txt, as its `Songs` is). None in tests without a
-/// data folder.
 fn custom_dir_in(folder: Option<&Path>) -> Option<PathBuf> {
     if let Some(d) = folder {
         return Some(d.join(CUSTOM));
@@ -1348,7 +1141,6 @@ fn custom_dir_in(folder: Option<&Path>) -> Option<PathBuf> {
     own_dir_in(None, CUSTOM)
 }
 
-/// Temporary cache for maps downloaded on demand during Journey sessions (outside scanned Songs).
 pub fn journey_cache_dir() -> PathBuf {
     if cfg!(test) {
         return std::env::temp_dir().join(format!("taiko-rs-journey-cache-{}", std::process::id()));
@@ -1358,7 +1150,6 @@ pub fn journey_cache_dir() -> PathBuf {
     })
 }
 
-/// taiko.rs's own Songs folder (always scanned, separate from osu!'s Songs folder).
 pub fn own_songs_dir() -> PathBuf {
     if cfg!(test) {
         return std::env::temp_dir().join(format!("taiko-rs-own-songs-{}", std::process::id()));
@@ -1372,21 +1163,15 @@ pub fn tja_dir() -> Option<PathBuf> {
     Some(custom_dir_in(data_folder().as_deref())?.with_file_name(TJA))
 }
 
-/// The default folder of TJA charts (`tja_dir`).
 pub const TJA: &str = "Tja";
 
-/// The folders of taiko.rs's own custom maps (`custom_dir`) and of their kept older versions.
 pub const CUSTOM: &str = "Custom";
 pub const CUSTOM_VERSIONS: &str = "CustomVersions";
 
-/// Where older versions of the custom sets in `custom` are kept, and new ones are put together
-/// before they replace them: beside it, so on the same drive, and outside what's scanned.
 pub fn custom_versions_dir(custom: &Path) -> PathBuf {
     custom.with_file_name(CUSTOM_VERSIONS)
 }
 
-/// The game's data with the data folder `folder` (None: the usual places), each where it'd be:
-/// the files next to config.txt, its own Songs and Skins, its custom maps and the cache.
 fn data_paths(folder: Option<&Path>) -> Vec<Option<PathBuf>> {
     let base = folder.map(Path::to_path_buf).or_else(|| user_dir(false));
     let mut out: Vec<Option<PathBuf>> = [
@@ -1448,7 +1233,6 @@ pub fn move_data(
         pairs.iter().map(|(a, _)| size_of(a)).sum(),
         Ordering::Relaxed,
     );
-    // Moved so far: (from, to, copied rather than renamed).
     let mut moved: Vec<(&Path, &Path, bool)> = Vec::new();
     let mut failed = None;
     for (a, b) in &pairs {
@@ -1463,7 +1247,6 @@ pub fn move_data(
             moved.push((a, b, false));
             continue;
         }
-        // Another drive: copy now, remove the originals at the end.
         match copy_all(a, b, done) {
             Ok(()) => moved.push((a, b, true)),
             Err(e) => {
@@ -1552,7 +1335,6 @@ pub fn parse_map_offsets(text: &str) -> std::collections::HashMap<u64, f64> {
         .collect()
 }
 
-/// What the server takes as an install ID (`taiko_identity::device_id`).
 fn valid_install_id(id: &str) -> bool {
     (16..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
@@ -1612,10 +1394,8 @@ pub fn load_map_skins_off() -> std::collections::HashSet<String> {
         .unwrap_or_default()
 }
 
-/// The file of the maps whose own skin is off.
 pub const MAP_SKINS_OFF: &str = "map_skins_off.txt";
 
-/// A file's non-empty lines, as a set (`map_skins_off.txt`, `favourite-songs.txt`).
 pub fn parse_lines(text: &str) -> std::collections::HashSet<String> {
     text.lines()
         .filter(|l| !l.is_empty())
@@ -1632,7 +1412,6 @@ pub fn save_map_skins_off(folders: &std::collections::HashSet<String>) {
     crate::store::with(|s| s.replace_map_skins_off(folders));
 }
 
-/// Clears every map's own offset, keeping them in `map_offsets.backup.tsv` to go back to by hand.
 pub fn reset_map_offsets() {
     if let Some(dir) = data_dir() {
         let _ = std::fs::rename(dir.join(MAP_OFFSETS), dir.join("map_offsets.backup.tsv"));
@@ -1756,7 +1535,6 @@ const KEY_NAMES: &[KeyCode] = &[
 /// A key taken away: nothing presses it.
 pub const NO_KEY: KeyCode = KeyCode::F35;
 
-/// "Shift+Tab".
 pub fn interface_key_name(chord: crate::keys::Chord) -> String {
     chord.name()
 }
@@ -1783,7 +1561,6 @@ pub fn parse_key(s: &str) -> Option<KeyCode> {
 }
 
 impl Config {
-    /// Notes that the editor opened `path`: it goes first in the recent maps.
     pub fn editor_opened(&mut self, path: &std::path::Path) {
         let path = path.to_string_lossy().into_owned();
         self.editor_recent.retain(|p| *p != path);
@@ -1791,7 +1568,6 @@ impl Config {
         self.editor_recent.truncate(MAX_RECENT_MAPS);
     }
 
-    /// Music and hitsound volume after the master volume.
     pub fn volumes(&self) -> (f32, f32) {
         (
             self.master_volume * self.music_volume,
@@ -1799,7 +1575,6 @@ impl Config {
         )
     }
 
-    /// Gives this install its random ID if it has none yet; true when it was made just now.
     pub fn ensure_install_id(&mut self) -> bool {
         if valid_install_id(&self.install_id) {
             return false;
@@ -1820,8 +1595,6 @@ impl Config {
             return Config::default();
         };
         let mut cfg = Config::parse_text(&text);
-        // One still in config.txt is the latest login (an older build wrote it there): it moves to
-        // its own file on the next save.
         if cfg.online_token.is_empty() {
             cfg.online_token = std::fs::read_to_string(path.with_file_name(ONLINE_TOKEN_FILE))
                 .map(|t| t.trim().to_string())
@@ -1830,7 +1603,6 @@ impl Config {
         cfg
     }
 
-    /// The settings in the config file's `text`.
     pub(crate) fn parse_text(text: &str) -> Config {
         let finite32 = |text: &str, fallback| {
             text.parse::<f32>()
@@ -2006,7 +1778,6 @@ impl Config {
                 "show_offset_hint" => cfg.show_offset_hint = v == "true",
                 "show_map_info" => cfg.show_map_info = v != "false",
                 "mp_scoreboard" => cfg.mp_scoreboard = v != "false",
-                // Mods taken out of the game don't come back from an old config.
                 "mods" => cfg.mods = Mods::parse(v).playable(),
                 "mp_name" if !v.is_empty() => cfg.mp_name = v.to_string(),
                 "online_server" if !v.is_empty() => {
@@ -2148,10 +1919,6 @@ impl Config {
                 _ => {}
             }
         }
-        // Scroll speed 1.0 used to be ~0.76x of osu!'s (at 16:9). Left at 1.0 it now simply
-        // becomes osu!'s; a speed someone picked on purpose keeps looking (about) the same.
-        // Before 1.2 "Legacy menu" took the main menu away (`main_menu = false`): it now means 1.0's
-        // song select, which has the main menu.
         match legacy_menu {
             Some(on) => cfg.legacy_menu = on,
             None if !cfg.main_menu => (cfg.legacy_menu, cfg.main_menu) = (true, true),
@@ -2167,9 +1934,6 @@ impl Config {
         cfg
     }
 
-    /// A control a config put on a key the menus run on (`keys::menu_key`) goes back to its own
-    /// key, or to none if something else has that now. Older builds let a preset key go on
-    /// Enter, and song select's Play then changed the playfield's size instead of starting.
     fn free_menu_keys(&mut self) {
         use crate::keys::{Chord, Hotkey, menu_key};
         let taken = |cfg: &Config, c: Chord| {
@@ -2218,7 +1982,6 @@ impl Config {
             0.0
         };
         let osu = osu.map(|offset| {
-            // Older builds can edit offset_ms or rewrite both offsets while retaining offset_version.
             if let Some(play) = play
                 && (play - (-offset - legacy_shift - latency)).abs() > 0.01
             {
@@ -2241,9 +2004,6 @@ impl Config {
         self.sync_offset();
     }
 
-    /// Works one offset out from the other and the latency: on the osu! scale `offset_ms` from
-    /// the osu! offset (not while the old offset is still waiting to be converted: that one is
-    /// played as it is), on the sound's the other way round.
     pub fn sync_offset(&mut self) {
         match self.offset_scale {
             OffsetScale::Osu if !self.offset_pending => {
@@ -2257,17 +2017,13 @@ impl Config {
         }
     }
 
-    /// Sets the global offset the osu! way: positive brings the notes earlier.
     pub fn set_osu_offset(&mut self, osu: f64) {
-        // A player's own choice leaves nothing to convert.
         self.offset_pending = false;
         self.offset_osu_ms = osu;
         self.offset_ms = play_offset_of(osu, self.offset_latency_ms);
         self.sync_offset();
     }
 
-    /// The global offset on the player's scale (`offset_scale`). Either way positive brings the
-    /// notes earlier.
     pub fn shown_offset(&self) -> f64 {
         match self.offset_scale {
             OffsetScale::Osu if !self.offset_pending => self.offset_osu_ms,
@@ -2275,7 +2031,6 @@ impl Config {
         }
     }
 
-    /// The global offset on the player's scale that a clock offset `play` amounts to.
     pub fn shown_of_play(&self, play: f64) -> f64 {
         match self.offset_scale {
             OffsetScale::Osu => osu_offset_of(play, self.offset_latency_ms),
@@ -2283,7 +2038,6 @@ impl Config {
         }
     }
 
-    /// Sets the global offset on the player's scale.
     pub fn set_shown_offset(&mut self, shown: f64) {
         match self.offset_scale {
             OffsetScale::Osu => self.set_osu_offset(shown),
@@ -2294,8 +2048,6 @@ impl Config {
         }
     }
 
-    /// Changes the scale. The play stays exactly as it is now: only the number's zero moves, and
-    /// what stays put when the latency changes.
     pub fn set_offset_scale(&mut self, scale: OffsetScale) {
         self.offset_scale = scale;
         self.sync_offset();
@@ -2321,8 +2073,6 @@ impl Config {
         converted
     }
 
-    /// The offset lines of the config file. Older builds read `offset_ms` and keep the other
-    /// lines when they save: if one changes `offset_ms`, the next start notices (`read_offset`).
     fn offset_lines(&self) -> String {
         if self.offset_pending {
             return format!("offset_ms = {}", self.offset_ms + 0.0);
@@ -2345,7 +2095,6 @@ impl Config {
         )
     }
 
-    /// The settings as the config file has them.
     pub(crate) fn to_text(&self) -> String {
         let keys: Vec<String> = self.keys.iter().map(|k| key_name(*k)).collect();
         let mut out = format!(
@@ -2832,10 +2581,6 @@ fn write_pending(pending: &mut std::collections::HashMap<PathBuf, String>) {
     }
 }
 
-/// The file at `path` once nothing has written it for a moment (at most a few seconds). An
-/// update starts the new game while the old one still saves on its way out, and builds before
-/// `write_whole` emptied the file and wrote it again in place: read in between, the settings
-/// after the first lines came back as defaults, and the new game saved them so.
 fn read_settled(path: &Path) -> std::io::Result<String> {
     const STILL: std::time::Duration = std::time::Duration::from_millis(300);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -2845,7 +2590,6 @@ fn read_settled(path: &Path) -> std::io::Result<String> {
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| t.elapsed().ok());
-        // A time in the future (a clock moved back) says nothing; don't wait on it.
         if written.is_none_or(|ago| ago >= STILL) || std::time::Instant::now() >= until {
             return Ok(text);
         }
@@ -2853,10 +2597,6 @@ fn read_settled(path: &Path) -> std::io::Result<String> {
     }
 }
 
-/// Puts `text` at `path` so that a reader sees the old file or the new one, never a part:
-/// written beside it, then renamed over it. Writing in place empties the file first, and a
-/// game starting right then (the one an update restarts, while the old one saves on its way
-/// out) read the first lines only, so every setting after them went back to its default.
 pub(crate) fn write_whole(path: &Path, text: &str) {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     // Two games (the old and the restarted one) may write at once: one file each.
@@ -2907,7 +2647,6 @@ fn write_tokens(tokens: &mut std::collections::HashMap<PathBuf, String>) {
     }
 }
 
-/// `token` at `path`, readable by the player alone on Unix; no file when logged out.
 pub(crate) fn write_token(path: &Path, token: &str) {
     if token.is_empty() {
         let _ = std::fs::remove_file(path);
@@ -2945,7 +2684,6 @@ pub fn flush_saves() {
     }
 }
 
-/// The setting on a config line, if it has one.
 fn setting(line: &str) -> Option<&str> {
     let line = line.trim();
     (!line.starts_with('#'))
@@ -2953,12 +2691,8 @@ fn setting(line: &str) -> Option<&str> {
         .flatten()
 }
 
-/// Adds to `out` (the config about to be written) what's in `old` (the file as it is) that this
-/// build doesn't know: a newer build's settings. Without it, one start of an older build (another
-/// channel, a checkout) loses them for good, hotkeys moved and all.
 fn keep_unknown(out: &mut String, old: &str) {
     let known: std::collections::HashSet<&str> = out.lines().filter_map(setting).collect();
-    // These have a line each only when there's something to say; none left means none left.
     let ours = |k: &str| {
         known.contains(k)
             || matches!(
@@ -2974,7 +2708,6 @@ fn keep_unknown(out: &mut String, old: &str) {
             )
             || k.strip_prefix("hotkey.")
                 .is_some_and(crate::keys::Hotkey::known)
-            // In its own file now (`ONLINE_TOKEN_FILE`): the old line goes.
             || k == "online_token"
     };
     let kept: Vec<&str> = old
@@ -2987,7 +2720,6 @@ fn keep_unknown(out: &mut String, old: &str) {
     }
 }
 
-/// A new seed for Random's colouring (never 0, the one from before seeds).
 pub(crate) fn fresh_seed() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3060,7 +2792,6 @@ mod tests {
             dir.join(OLD_SIGN_KEPT).exists(),
             "the old file is kept to go back to"
         );
-        // From then on it's the new file, as it is.
         assert_eq!(load_map_offsets_in(&dir), first);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3072,7 +2803,6 @@ mod tests {
         let path = dir.join("config.txt");
         let old = "keys = A, S, K, L\nskin = mine\nonline_token = abc\n";
         std::fs::write(&path, old).unwrap();
-        // A game that opened the file just before the save (the one an update restarts).
         let mut reader = std::fs::File::open(&path).unwrap();
         write_pending(&mut std::collections::HashMap::from([(
             path.clone(),
@@ -3081,10 +2811,8 @@ mod tests {
         let mut seen = String::new();
         std::io::Read::read_to_string(&mut reader, &mut seen).unwrap();
         drop(reader);
-        // It reads the whole old file, not an emptied one or a mix.
         #[cfg(unix)]
         assert_eq!(seen, old);
-        // The new file is whole too, with what the old build kept and this one doesn't know.
         let new = std::fs::read_to_string(&path).unwrap();
         assert!(new.starts_with("keys = D, F, J, K\n"), "{new}");
         let left: Vec<_> = std::fs::read_dir(&dir)
@@ -3105,7 +2833,6 @@ mod tests {
             "hud_preset = mine: x\neditor_recent = /maps/a.osu\nfuture_option = keep\n",
         )
         .unwrap();
-        // This build's text, from a config with neither list (the last one just deleted).
         let text = Config::default().to_text();
         assert!(!text.contains("hud_preset ="));
         assert!(!text.contains("editor_recent ="));
@@ -3126,13 +2853,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.txt");
         let whole = "keys = A, S, K, L\nskin = mine\nonline_token = abc\n";
-        // An older game closing after an update: the file emptied and half written...
         std::fs::write(&path, &whole[..18]).unwrap();
         let writer = {
             let path = path.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(100));
-                // ...and then the rest.
                 std::fs::write(&path, whole).unwrap();
             })
         };
@@ -3173,7 +2898,6 @@ mod tests {
             out,
             "keys = A, S, K, L\n# from another version of the game, kept for it\nfuture_setting = 3\nhotkey.future_hotkey = none\n"
         );
-        // Written again, they stay once, and a build that knows them takes over.
         let mut again = "keys = A, S, K, L\n".to_string();
         keep_unknown(&mut again, &out);
         assert_eq!(again, out);
@@ -3188,7 +2912,6 @@ mod tests {
 
     #[test]
     fn saving_doesnt_bring_back_what_was_taken_out() {
-        // A hotkey back on its default, the last extra song folder removed: no line for them now.
         let mut out = "keys = A, S, K, L\n".to_string();
         keep_unknown(
             &mut out,
@@ -3208,7 +2931,6 @@ mod tests {
         let back = Config::parse_text(&text);
         assert_eq!(back.editor_snap_presets, cfg.editor_snap_presets);
         assert_eq!(back.editor_snap_active, "Triplets");
-        // With none left, the old lines are not kept as another version's.
         let mut out = Config::default().to_text();
         keep_unknown(&mut out, &text);
         assert!(!out.contains("editor_snap"));
@@ -3231,7 +2953,6 @@ mod tests {
         let mut out = Config::default().to_text();
         keep_unknown(&mut out, &text);
         assert!(!out.contains("mod_preset"));
-        // No more than fit the row.
         let many = (0..MAX_PRESETS + 3)
             .map(|i| format!("mod_preset = {}\n", preset(&i.to_string()).format()))
             .collect::<String>();
@@ -3264,7 +2985,6 @@ mod tests {
         );
         let blank = Config::parse_text("");
         assert_eq!((blank.offset_osu_ms, blank.offset_pending), (0.0, false));
-        // A config with the old line only plays as it did until the latency is known.
         for x in [0.0, -12.0, 40.0] {
             let old = Config::parse_text(&format!("offset_ms = {x}\n"));
             assert_eq!((old.offset_ms, old.offset_pending), (x, true));
@@ -3277,7 +2997,6 @@ mod tests {
             assert_eq!(osu_offset_of(x, l), o);
             assert_eq!(play_offset_of(o, l), x);
         }
-        // An earlier osu! offset is later notes here.
         assert!(play_offset_of(10.0, 20.0) < play_offset_of(0.0, 20.0));
     }
 
@@ -3285,19 +3004,16 @@ mod tests {
     fn an_old_offset_is_converted_at_the_first_settled_latency_and_plays_the_same() {
         for (x, l, o) in [(-25.0, 32.0, -7.0), (0.0, 7.0, -7.0), (-50.0, 27.0, 23.0)] {
             let mut cfg = Config::parse_text(&format!("offset_ms = {x}\n"));
-            // Until the latency is settled it plays as it did, and saves as it was.
             assert!(!cfg.set_latency(l, false));
             assert_eq!((cfg.offset_ms, cfg.offset_pending), (x, true));
             assert!(!cfg.to_text().contains("\noffset = "));
             assert!(cfg.to_text().contains(&format!("\noffset_ms = {x}\n")));
-            // Then it is the osu! offset that feels the same, and the play offset hasn't moved.
             assert!(cfg.set_latency(l, true), "converted: to be saved");
             assert_eq!(
                 (cfg.offset_osu_ms, cfg.offset_ms, cfg.offset_pending),
                 (o, x, false)
             );
             assert!(!cfg.set_latency(l, true), "once only");
-            // The latency changing later moves the play offset with it; the osu! one stays.
             cfg.set_latency(l + 5.0, true);
             assert_eq!((cfg.offset_osu_ms, cfg.offset_ms), (o, x - 5.0));
         }
@@ -3311,9 +3027,7 @@ mod tests {
         let play = cfg.offset_ms;
         cfg.set_offset_scale(OffsetScale::Sound);
         assert_eq!(cfg.offset_ms, play, "the timing doesn't move");
-        // +3 on the osu! scale at 6.7 ms of latency is about +10 by sound.
         assert!((cfg.shown_offset() - 9.666666).abs() < 1e-9);
-        // The same direction on both: + brings the notes earlier, so the clock's offset down.
         cfg.set_shown_offset(cfg.shown_offset() + 5.0);
         assert!(cfg.offset_ms < play);
         cfg.set_offset_scale(OffsetScale::Osu);
@@ -3329,7 +3043,6 @@ mod tests {
         assert_eq!(cfg.offset_ms, -10.0);
         cfg.set_latency(6.67, true);
         assert_eq!((cfg.offset_ms, cfg.shown_offset()), (-10.0, 10.0));
-        // On osu!'s, the osu! number stays and the clock's offset follows the latency.
         cfg.set_offset_scale(OffsetScale::Osu);
         let osu = cfg.shown_offset();
         cfg.set_latency(4.67, true);
@@ -3346,9 +3059,7 @@ mod tests {
         let back = Config::parse_text(&cfg.to_text());
         assert_eq!(back.offset_scale, OffsetScale::Sound);
         assert_eq!((back.offset_ms, back.shown_offset()), (-11.0, 11.0));
-        // osu!'s line is still there for builds that only know it: the same timing.
         assert_eq!(back.offset_osu_ms, osu_offset_of(-11.0, 2.0));
-        // A config from before the scale, or an older build, stays on osu!'s.
         assert_eq!(
             Config::parse_text("offset = -5\n").offset_scale,
             OffsetScale::Osu
@@ -3413,14 +3124,12 @@ mod tests {
             (-7.0, -25.0, false)
         );
         assert_eq!(back.offset_latency_ms, 32.0);
-        // An older build moves its offset_ms by 10 and leaves the other lines be.
         let edited = text.replace("\noffset_ms = -25\n", "\noffset_ms = -35\n");
         let back = Config::parse_text(&edited);
         assert_eq!((back.offset_osu_ms, back.offset_ms), (3.0, -35.0));
         let rewritten_by_legacy = edited.replace("\noffset = -7\n", "\noffset = -20\n");
         let back = Config::parse_text(&rewritten_by_legacy);
         assert_eq!((back.offset_osu_ms, back.offset_ms), (3.0, -35.0));
-        // One that dropped the new lines altogether is converted again.
         let stripped: String = edited
             .lines()
             .filter(|l| !l.starts_with("offset = ") && !l.starts_with("offset_latency_ms"))
@@ -3466,17 +3175,14 @@ mod tests {
     fn touch_layouts_match_their_names_and_split_hands() {
         for layout in TouchLayout::ALL {
             let keys = layout.keys();
-            // Each drum key exactly once.
             let mut sorted = keys;
             sorted.sort();
             assert_eq!(sorted, [0, 1, 2, 3], "{}", layout.name());
-            // Columns read like the name (K = rims 0/3, D = centres 1/2).
             let read: String = keys
                 .iter()
                 .map(|&k| if k == 0 || k == 3 { 'K' } else { 'D' })
                 .collect();
             assert_eq!(read, layout.name());
-            // Both columns of a colour are different hands, so together they make a big hit.
             for kat in [true, false] {
                 let hands: Vec<bool> = keys
                     .iter()
@@ -3510,7 +3216,6 @@ mod tests {
         assert!(close(step_scroll_speed(1.01, 1.0), 1.05));
         assert!(close(step_scroll_speed(1.0, -1.0), 0.95));
         assert!(close(step_scroll_speed(1.0, 1.0), 1.05));
-        // Floating-point sums of 0.05 don't skip a step.
         assert!(close(step_scroll_speed(0.05 * 21.0, -1.0), 1.0));
         assert!(close(step_scroll_speed(0.3, -1.0), 0.3));
         assert!(close(step_scroll_speed(4.0, 1.0), 4.0));
@@ -3526,7 +3231,6 @@ mod tests {
             custom_versions_dir(&folder.join("Custom")),
             folder.join("CustomVersions")
         );
-        // Without a data folder, tests get a scratch path, not ~/.local/share/taiko-rs/Custom.
         assert_eq!(custom_dir_in(None), None);
         assert!(custom_dir().starts_with(std::env::temp_dir()) || data_folder().is_some());
     }
@@ -3570,7 +3274,6 @@ mod tests {
             done.load(std::sync::atomic::Ordering::Relaxed),
             total.load(std::sync::atomic::Ordering::Relaxed)
         );
-        // Back, onto a folder that has replays of its own: refused, nothing touched.
         file(from.join("replays/other.json"), "other");
         assert!(move_data(Some(&to), Some(&from), &done, &total).is_err());
         assert!(to.join("replays/1.json").exists() && from.join("replays/other.json").exists());

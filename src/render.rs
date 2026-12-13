@@ -1,7 +1,3 @@
-//! wgpu renderer. Everything on screen is an instanced, analytically anti-aliased rounded box
-//! (circles and capsules are rounded boxes too), so a frame is a single draw call and notes are
-//! sub-pixel accurate at any resolution or scroll speed.
-
 use std::sync::Arc;
 
 use winit::window::Window;
@@ -30,10 +26,7 @@ pub fn ui_space_height(ui_scale: f32) -> f32 {
 /// units map onto the screen's, and what the canvas had before it.
 #[must_use = "end_space puts the canvas back"]
 pub struct Space {
-    /// Screen units per unit of the space (480 / its height).
     scale: f32,
-    /// How far in from the screen's left edge it starts (its units): a space narrower than the
-    /// screen sits in its middle.
     left: f32,
     start: usize,
     hits: usize,
@@ -51,7 +44,6 @@ pub struct Space {
 }
 
 impl Space {
-    /// Screen units per unit of the space.
     pub fn scale(&self) -> f32 {
         self.scale
     }
@@ -93,47 +85,33 @@ pub struct Shape {
     pub angle: f32,
 }
 
-/// Text: one quad per character, its pixels read from the font image in the shader.
 const GLYPH_BASE: f32 = 100.0;
 
-/// Skin images, packed into one texture so they draw in the same instanced call as the shapes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sprite {
     HitCircle,
     HitCircleOverlay,
     BigCircle,
     BigCircleOverlay,
-    /// A drumroll's body, stretched along it.
     RollMiddle,
-    /// A drumroll's end cap, just past its end.
     RollEnd,
-    /// A spinner on its way in.
     SpinnerWarning,
-    /// A spinner being hit, over the drum.
     SpinnerCircle,
-    /// A ring closing in on the spinner circle until time runs out.
     SpinnerApproach,
-    /// A drumroll's tick.
     RollTick,
-    /// The lane, and its glow in kiai time.
     LaneBar,
     LaneKiai,
     Barline,
-    /// The hit target: the ring notes are hit in, and the big one around it.
     HitTarget,
     HitTargetBig,
-    /// The panel the drum sits in, and the drum's halves lit when hit: as the skin has them (the
-    /// inner one's left, the outer one's right), and their mirror images.
     DrumPanel,
     DrumInner,
     DrumInnerFlipped,
     DrumOuter,
     DrumOuterFlipped,
-    /// GREAT / OK / MISS.
     JudgeGreat,
     JudgeOk,
     JudgeMiss,
-    /// The score font's digits, % and decimal point (score and accuracy).
     Score0,
     Score1,
     Score2,
@@ -146,7 +124,6 @@ pub enum Sprite {
     Score9,
     ScorePercent,
     ScoreDot,
-    /// The combo font's digits (the combo on the drum).
     Combo0,
     Combo1,
     Combo2,
@@ -157,11 +134,8 @@ pub enum Sprite {
     Combo7,
     Combo8,
     Combo9,
-    /// The health bar: behind, and the fill.
     HealthBg,
     HealthFill,
-    /// Overtime's scare from a skin: a picture, or the frames of an animation (`OVERTIME_FRAMES`
-    /// at most, from `overtime-N.png` or `overtime.gif`).
     Overtime0,
     Overtime1,
     Overtime2,
@@ -179,7 +153,6 @@ pub const SPRITES: usize = 55;
 pub const OVERTIME_FRAMES: usize = 8;
 
 impl Sprite {
-    /// Every sprite, in order.
     pub const ALL: [Sprite; SPRITES] = [
         Sprite::HitCircle,
         Sprite::HitCircleOverlay,
@@ -267,17 +240,12 @@ pub const SHADE_EASED: f32 = 4.0;
 /// (Not 5: #643's frosted routes had that, and a test keeps it unused.)
 pub const GROUND_SHADE: f32 = 7.0;
 
-/// What a shape needs, besides its position, to come out mirrored left to right: half circles
-/// swap sides, and a drumroll's end cap turns around (the other sprites are round).
 fn flip_x(sh: &mut Shape) {
     let sprite = |s: Sprite| SPRITE_BASE + s as usize as f32;
-    // The drum's halves have their mirror images in the atlas.
     let pairs = [
         (Sprite::DrumInner, Sprite::DrumInnerFlipped),
         (Sprite::DrumOuter, Sprite::DrumOuterFlipped),
     ];
-    // Turned the other way in the mirror (the pieces of a bent lane: left as they were, its
-    // bends came out turned against the lane and cut into it).
     sh.angle = -sh.angle;
     if sh.params[3] == SHADE_ACROSS || sh.params[3] == SHADE_EASED {
         std::mem::swap(&mut sh.fill, &mut sh.border);
@@ -297,25 +265,12 @@ fn flip_x(sh: &mut Shape) {
     }
 }
 
-/// How far past its box a shape's quad reaches, in pixels, apart from a glow. Coverage and the
-/// images' `inside` test are zero from half a pixel out, so the pixels beyond would only run the
-/// shader to be discarded. Moving the quad's corners changes how the GPU rounds the interpolated
-/// shape coordinates: against a 1.5 px margin some edge pixels come out one or two levels (of 255)
-/// apart (`frames_gpu`, RX 6650 XT), which is accepted for the fill it saves on weak GPUs.
 const QUAD_EDGE_PAD: f32 = 0.5;
-/// The same for a map's, card's or profile picture: one without rounded corners draws its
-/// clamped edge into the margin, so it keeps the pixel and a half it always had.
 const QUAD_PICTURE_PAD: f32 = 1.5;
 
-/// How many vertices a shape's strip has: its quad's four, then four more that only circles use
-/// (an octagon, `is_circle` in the shader).
 const SHAPE_VERTICES: u32 = 8;
-/// How far an octagon's corners are from its centre, over the radius of the circle it holds:
-/// a little past 1 / cos(22.5 degrees), so its sides clear the circle with room for rounding.
 const OCTAGON_REACH: f32 = 1.085;
 
-/// Whether the vertex shader gives `params`' shape an octagon rather than a quad: a plain shape
-/// (a skin image's or text's quad is its picture) whose corners are rounded all the way.
 pub fn is_circle(half: [f32; 2], params: [f32; 4]) -> bool {
     (-0.5..=9.5).contains(&params[3])
         && (half[0] - half[1]).abs() < 0.001
@@ -343,16 +298,12 @@ pub fn shape_pixels(sh: &Shape, target_h: u32) -> f32 {
     let pad = quad_pad_px(sh.params, ppu);
     let side = |half: f32| (half * ppu + pad) * 2.0;
     if is_circle(sh.half, sh.params) {
-        // An octagon of corner radius `reach`: eight triangles of a corner's height over two.
         let reach = (sh.half[0] * ppu + pad) * OCTAGON_REACH;
         return 8.0 * 0.5 * reach * reach * std::f32::consts::FRAC_1_SQRT_2;
     }
     side(sh.half[0]) * side(sh.half[1])
 }
 
-/// `shapes` as the GPU gets them, into `out`: skin images cut down (`trim_sprites`), and
-/// `hide` (a ground the background draws itself, `foldable_ground`) left out. False (and `out`
-/// meaningless) when they go as they are.
 fn drawn_shapes(
     shapes: &[Shape],
     trims: &PerSprite<[f32; 4]>,
@@ -366,20 +317,12 @@ fn drawn_shapes(
             out.extend_from_slice(shapes);
             changed = true;
         }
-        // Clear both ways: the vertex shader draws no pixels for it.
         out[i].fill[3] = 0.0;
         out[i].border[3] = 0.0;
     }
     changed
 }
 
-/// The frame's ground (`Canvas::ground_shade`, song select's) for the background to draw itself
-/// in the same pass, sparing a screen of pixels: its index in `shapes`. Only where that looks
-/// the same as its shape laid over the background: the bottom background layer (`bottom`: its
-/// opacity this frame, None without one) is opaque, so darkening each layer is darkening what
-/// they make together; the ground is the first thing seen over them and drawn plainly, not in a
-/// `cut` range (scissored or blurred), not the opaque rect; and nothing comes `between` (the
-/// music player's disc, a glitch).
 pub(crate) fn foldable_ground(
     shapes: &[Shape],
     bottom: Option<f32>,
@@ -401,11 +344,6 @@ pub(crate) fn foldable_ground(
     .then_some(i)
 }
 
-/// `shapes` with each skin image's quad cut down to the part of its image the atlas kept
-/// (`Atlas::trims`), into `out`: the clear margins round it, which every pixel of went through
-/// the shader for nothing, are no longer drawn (a skin's `scorebar-bg` is often a whole screen of
-/// clear with the bar in a corner). What's drawn is the same, pixel for pixel. False (and `out`
-/// untouched) when the skin's images have no margins to cut.
 pub(crate) fn trim_sprites(
     shapes: &[Shape],
     trims: &PerSprite<[f32; 4]>,
@@ -420,7 +358,6 @@ pub(crate) fn trim_sprites(
 }
 
 fn trim_sprite(mut sh: Shape, trims: &PerSprite<[f32; 4]>) -> Shape {
-    // The shader's sprites: `SPRITE_BASE` + index, read as the nearest whole index.
     let k = sh.params[3] - SPRITE_BASE;
     if !(-0.5..SPRITES as f32 - 0.5).contains(&k) {
         return sh;
@@ -429,8 +366,6 @@ fn trim_sprite(mut sh: Shape, trims: &PerSprite<[f32; 4]>) -> Shape {
     if [l, t, r, b] == [0.0; 4] {
         return sh;
     }
-    // In the shape's own frame (turned by its angle, mirrored by a negative half), the part
-    // kept sits `l` of the width in from the left and `t` of the height down from the top.
     let (dx, dy) = ((l - r) * sh.half[0], (t - b) * sh.half[1]);
     let (sin, cos) = sh.angle.sin_cos();
     sh.center = [
@@ -441,13 +376,11 @@ fn trim_sprite(mut sh: Shape, trims: &PerSprite<[f32; 4]>) -> Shape {
     sh
 }
 
-/// What a skin says about laying its images out, besides their sizes.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SkinLayout {
     /// How far (SD px) each digit of the score and combo fonts overlaps the one before.
     pub score_overlap: f32,
     pub combo_overlap: f32,
-    /// The drum skin is older than version 2.1: its halves are smaller and sit elsewhere.
     pub legacy_drum: bool,
     /// Overtime's own scare: how many frames it has (0: none, the built-in bear) and how long
     /// each shows (ms).
@@ -455,19 +388,14 @@ pub struct SkinLayout {
     pub overtime_frame_ms: f32,
 }
 
-/// A glyph of a skin font and its size (relative, like `Canvas::sprites`).
 type Glyph = (Sprite, [f32; 2]);
 
-/// A skin's number fonts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Font {
-    /// Score and accuracy (digits, % and .).
     Score,
-    /// The combo (digits).
     Combo,
 }
 
-/// Something for each `Sprite` (indexed by `sprite as usize`), defaulting to `T`'s default.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PerSprite<T>(pub [T; SPRITES]);
 
@@ -490,8 +418,6 @@ impl<T> std::ops::DerefMut for PerSprite<T> {
     }
 }
 
-/// Skin images side by side (premultiplied RGBA8), each with its UV rect and its size relative
-/// to the note radius. The default (no images) brings back the drawn look.
 #[derive(Default)]
 pub struct Atlas {
     pub width: u32,
@@ -513,7 +439,6 @@ pub enum PresentChoice {
 }
 
 impl PresentChoice {
-    /// In the order the settings list shows them.
     pub const ALL: [PresentChoice; 3] = [
         PresentChoice::Fifo,
         PresentChoice::Mailbox,
@@ -566,14 +491,11 @@ struct Globals {
     screen_px: [f32; 2],
     px_per_unit: f32,
     _pad: f32,
-    /// Where virtual (0, 0) is, in pixels of the image drawn to.
     origin: [f32; 2],
     _pad2: [f32; 2],
 }
 
 impl Globals {
-    /// Pixel globals for an image `screen` big, `ppu` pixels to a unit, virtual (0, 0) at
-    /// `origin`.
     fn new(screen: [f32; 2], ppu: f32, origin: [f32; 2]) -> Globals {
         Globals {
             screen_px: screen,
@@ -585,8 +507,6 @@ impl Globals {
     }
 }
 
-/// The part of a background image (uv rect) on the screen: its cover fit (`u` by `v` of it),
-/// `zoom` times closer, moved `pan` (fractions of the screen) the way the picture moves.
 fn bg_window(u: f32, v: f32, zoom: f32, pan: [f32; 2]) -> [f32; 4] {
     let (u, v) = (u / zoom.max(1.0), v / zoom.max(1.0));
     let (ox, oy) = (-pan[0] * u, -pan[1] * v);
@@ -599,39 +519,29 @@ fn bg_window(u: f32, v: f32, zoom: f32, pan: [f32; 2]) -> [f32; 4] {
 }
 
 pub struct Renderer {
-    /// None while there is no window to draw to (Android destroys it in the background).
     surface: Option<wgpu::Surface<'static>>,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    /// Kept to recreate the DX12 surface when `desired_maximum_frame_latency` decreases.
     surface_source: Option<(wgpu::Instance, Arc<Window>)>,
-    /// Last `desired_maximum_frame_latency` configured on `surface` (`None` before first configure).
     configured_latency: Option<u32>,
     config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
     opaque_pipeline: wgpu::RenderPipeline,
     globals: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    /// The skin's texture, kept to rebuild `bind_group` when a picture texture grows.
     skin_view: wgpu::TextureView,
-    /// The shapes' bind group: globals, then the skin atlas (its UV rects, texture and sampler).
     shape_layout: wgpu::BindGroupLayout,
     sprite_rects: wgpu::Buffer,
-    /// The skin's `Atlas::trims`, and the frame's shapes cut down to them on their way up.
     sprite_trims: PerSprite<[f32; 4]>,
     trimmed: Vec<Shape>,
-    /// The ground shape the background drew itself last frame (`foldable_ground`).
     folded_ground: Option<usize>,
     sampler: wgpu::Sampler,
-    /// The font's glyphs (`font::atlas`), for text quads.
     font_view: wgpu::TextureView,
     font_texture: wgpu::Texture,
     font_custom_height: u32,
     font_revision: u64,
-    /// Profile pictures, a grid of `avatars::CELL` squares (`Renderer::set_avatar`).
     avatar_texture: wgpu::Texture,
     avatar_view: wgpu::TextureView,
-    /// Song select's card pictures, a grid of `CARD_CELL` strips (`Renderer::set_card`).
     card_texture: wgpu::Texture,
     card_view: wgpu::TextureView,
     instances: wgpu::Buffer,
@@ -639,21 +549,13 @@ pub struct Renderer {
     supported_modes: Vec<wgpu::PresentMode>,
     capture_pipeline: wgpu::RenderPipeline,
     capture_opaque_pipeline: wgpu::RenderPipeline,
-    /// Map background: drawn as a full-screen "cover" image under the shapes.
-    /// Indexed [capture][opaque]: an opaque layer is drawn without blending, so the GPU doesn't
-    /// read back the pixels under it.
     bg_pipelines: [[wgpu::RenderPipeline; 2]; 2],
     disc_pipelines: [wgpu::RenderPipeline; 2],
-    /// The music player's disc this frame: centre and radius in virtual units, its angle, and
-    /// how wide the virtual screen is.
     pub disc: Option<([f32; 4], f32)>,
-    /// The frame glitches (`Canvas::glitch`).
     pub glitch: Option<[f32; 2]>,
     bg_layout: wgpu::BindGroupLayout,
     bg_sampler: wgpu::Sampler,
-    /// Bind group and image aspect (w / h) of the current background.
     bg: Option<BgLayer>,
-    /// The background being faded out while `bg` fades in.
     bg_prev: Option<BgLayer>,
     /// Progress of the cross-fade from `bg_prev` to `bg` (0 to 1).
     pub bg_mix: f32,
@@ -661,15 +563,12 @@ pub struct Renderer {
     pub bg_brightness: f32,
     /// How far the background has faded into its blurred copy, 0 (sharp) to 1 (the idle screen's).
     pub bg_blur: f32,
-    /// How much closer a new background starts as it fades in (0.04: 4% closer, easing to its
-    /// place).
     pub bg_arrive: f32,
     /// The background's lean with the pointer (virtual units) and how far it can lean at most
     /// (the picture is drawn that much closer, so its edges never show).
     pub bg_pan: [f32; 3],
     pub present: PresentChoice,
     pub adapter_name: String,
-    /// The graphics API it draws with.
     pub backend: wgpu::Backend,
     /// 2: draw at half the screen's resolution, then scale up exactly 2x (crisp pixels, a
     /// quarter of the work); 1: full resolution.
@@ -680,30 +579,22 @@ pub struct Renderer {
     /// so it holds at half resolution). The interface stays inside it; the background, and the
     /// bars reaching the interface's edges (`Canvas::bleed`), still fill the screen.
     pub safe: Option<[u32; 4]>,
-    /// Frames are coming very fast: see `frame_latency`.
     fast_frames: bool,
-    /// The last image came Suboptimal: configure the surface again before the next.
     reconfigure: bool,
-    /// The half-resolution image and its bind group for the upscale, sized for the screen.
     low: Option<LowRes>,
     upscale_layout: wgpu::BindGroupLayout,
     upscale_pipeline: wgpu::RenderPipeline,
-    /// The same for a screenshot's image.
     upscale_capture: wgpu::RenderPipeline,
-    /// TAIKO_PROFILE: how long the GPU spends on each frame (None if it can't tell).
     gpu_timer: Option<GpuTimer>,
-    /// The shapes this frame to draw through the blur, and how far (`Canvas::blur_since`).
     pub blur: Option<(std::ops::Range<usize>, f32)>,
     blur_fx: Option<BlurFx>,
     blur_layout: wgpu::BindGroupLayout,
     blur_down: wgpu::RenderPipeline,
     blur_gauss: wgpu::RenderPipeline,
-    /// Indexed [capture].
     blur_composite: [wgpu::RenderPipeline; 2],
 }
 
 thread_local! {
-    /// Calls and bytes of the per-frame buffer writes, for the GPU audit.
     static WRITTEN: std::cell::Cell<(u32, u64)> = const { std::cell::Cell::new((0, 0)) };
 }
 
@@ -715,7 +606,6 @@ fn write_counted(queue: &wgpu::Queue, buffer: &wgpu::Buffer, data: &[u8]) {
     queue.write_buffer(buffer, 0, data);
 }
 
-/// What a frame is drawn to: a window's next image, or (GPU audits) a texture of its own.
 enum Output {
     Surface(wgpu::SurfaceTexture),
     #[cfg(all(test, feature = "gpu-tests"))]
@@ -741,14 +631,10 @@ impl Output {
     }
 }
 
-/// GPU time of the frame's passes from timestamp queries, read back a few frames later so
-/// nothing waits for them.
 struct GpuTimer {
     queries: wgpu::QuerySet,
     resolve: wgpu::Buffer,
-    /// Readback buffers, each with its state: 0 free, 1 mapping, 2 ready to read.
     slots: Vec<(wgpu::Buffer, Arc<std::sync::atomic::AtomicU8>)>,
-    /// The slot this frame writes to (None: all busy, this frame isn't timed).
     current: Option<usize>,
     period_ns: f64,
     total_ms: f64,
@@ -792,7 +678,6 @@ impl GpuTimer {
         }
     }
 
-    /// Collects finished readbacks and picks this frame's slot.
     fn begin(&mut self, device: &wgpu::Device) {
         use std::sync::atomic::Ordering;
         let _ = device.poll(wgpu::PollType::Poll);
@@ -836,7 +721,6 @@ impl GpuTimer {
         encoder.copy_buffer_to_buffer(&self.resolve, at, &self.slots[i].0, 0, 16);
     }
 
-    /// After the frame is submitted: read its slot back once the GPU is done with it.
     fn submitted(&mut self) {
         use std::sync::atomic::Ordering;
         let Some(i) = self.current.take() else { return };
@@ -849,20 +733,14 @@ impl GpuTimer {
     }
 }
 
-/// The image a frame is drawn into before it is scaled up to the screen.
 struct LowRes {
     view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
-    /// Where it goes on the screen (`UPSCALE_SHADER`'s `place`).
     place: wgpu::Buffer,
     width: u32,
     height: u32,
 }
 
-/// Integer upscale: each screen pixel copies the texel under it, so every texel becomes a sharp
-/// block `scale` pixels across (no filtering). Puts the image at `origin` on the screen. With
-/// `glitch` (its strength 0 to 1, and a number picking its look) the picture comes apart on the
-/// way: bands of it torn sideways, red and blue split off the green.
 const UPSCALE_SHADER: &str = r#"
 struct Place {
     origin: vec2<f32>,
@@ -931,9 +809,6 @@ pub struct BgImage {
     pub luma: Vec<u8>,
     /// Cb, Cr pairs for each 2x2 block (`chroma_size`).
     pub chroma: Vec<u8>,
-    /// The small blurred copies of both (`blurred_size`), for the idle screen to fade into. Made
-    /// with the image, on the thread that reads it: on the render thread they held up the frame
-    /// a new background came in on.
     luma_blur: Vec<u8>,
     chroma_blur: Vec<u8>,
 }
@@ -952,7 +827,6 @@ impl BgImage {
         let mut chroma = Vec::with_capacity(cw * ch * 2);
         for cy in 0..ch {
             for cx in 0..cw {
-                // The block's average colour (an odd last row or column averages what it has).
                 let (mut r, mut g, mut b, mut n) = (0.0, 0.0, 0.0, 0.0);
                 for y in (cy * 2)..(cy * 2 + 2).min(h) {
                     for x in (cx * 2)..(cx * 2 + 2).min(w) {
@@ -988,7 +862,6 @@ impl BgImage {
         }
     }
 
-    /// What it takes to send to the GPU, blurred copies and all.
     pub fn bytes(&self) -> usize {
         self.luma.len() + self.chroma.len() + self.luma_blur.len() + self.chroma_blur.len()
     }
@@ -1009,28 +882,19 @@ impl BgImage {
     }
 }
 
-/// What a pass draws into: its size in pixels, the clipped shape ranges (pixel scissors) and the
-/// pixels an opaque shape will cover (x0, y0, x1, y1), where the background can be left out.
 struct Target<'a> {
     size: (u32, u32),
     clips: &'a [(std::ops::Range<usize>, [u32; 4])],
     hole: Option<[u32; 4]>,
     opaque_shape: Option<u32>,
-    /// Shapes drawn through the blur (`Canvas::blur_since`, already in `BlurFx`): the blurred
-    /// image goes in their place among the others.
     blur: Option<std::ops::Range<u32>>,
 }
 
 /// How soft song select's note routes are behind it (`Canvas::blur_since`): the blur's spread
 /// (sigma) in virtual units, as soft as the map's picture reads behind them.
 pub const ROUTES_BLUR: f32 = 6.0;
-/// How many times the routes' image is halved before it is blurred (to 1/8 of the screen).
 const BLUR_HALVINGS: usize = 3;
 
-/// The blur's passes, each a full-screen triangle: `down` halves an image (one bilinear read
-/// between four texels averages them), `gauss` blurs along one axis (15 reads, `u.xy` apart,
-/// weights `exp(-k² u.z)`), `composite` puts the sharp image (`a`) or the blurred one (`b`),
-/// `u.x` of the way to it, over what is drawn (premultiplied, as the shapes are).
 const BLUR_SHADER: &str = r#"
 @group(0) @binding(0) var a: texture_2d<f32>;
 @group(0) @binding(1) var b: texture_2d<f32>;
@@ -1074,24 +938,17 @@ fn composite(in: V) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// The images the blur goes through, sized for the image drawn to.
 struct BlurFx {
     size: (u32, u32),
-    /// The blurred shapes drawn sharp, as big as the image.
     sharp: wgpu::TextureView,
-    /// Halved copies of it; the last is blurred in place (through `across`).
     halves: Vec<(wgpu::TextureView, (u32, u32))>,
     across: wgpu::TextureView,
-    /// sharp -> halves[0] -> ... -> the last.
     down: Vec<wgpu::BindGroup>,
-    /// The last half -> across (sideways), across -> the last half (up and down).
     gauss: [wgpu::BindGroup; 2],
     composite: wgpu::BindGroup,
-    /// The sideways and the up-and-down pass's steps and the composite's strength.
     uniforms: [wgpu::Buffer; 3],
 }
 
-/// A pass of the blur's into `view`, cleared first.
 fn blur_pass<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
@@ -1111,12 +968,8 @@ fn blur_pass<'a>(
     })
 }
 
-/// The blur's sideways and up-and-down passes over an image `small` big, a `div`th of the
-/// screen: per pass, its step (uv) and the weight's `1 / (2 sigma²)` in steps, for a spread of
-/// `sigma_px` screen pixels.
 fn gauss_steps(small: (u32, u32), div: f32, sigma_px: f32) -> [[f32; 4]; 2] {
     let sigma = (sigma_px / div).max(0.5);
-    // 15 reads cover about three sigmas each way.
     let spacing = (sigma * 3.0 / 7.0).max(1.0);
     let k = 1.0 / (2.0 * (sigma / spacing).powi(2));
     [
@@ -1125,29 +978,22 @@ fn gauss_steps(small: (u32, u32), div: f32, sigma_px: f32) -> [[f32; 4]; 2] {
     ]
 }
 
-/// A background image on the GPU.
 struct BgLayer {
     bind_group: wgpu::BindGroup,
     aspect: f32,
     uniform: wgpu::Buffer,
-    /// Its opacity this frame (1: it covers everything under it).
     alpha: f32,
-    /// The same image for the music player's disc, with its own uniform.
     disc_bind_group: wgpu::BindGroup,
     disc_uniform: wgpu::Buffer,
 }
 
-/// The blurred copy's height (pixels): each is about 1/64 of the picture, then box-blurred.
 const BLUR_ROWS: u32 = 64;
 
-/// The size of a background's blurred copy: `BLUR_ROWS` high, its aspect kept.
 fn blurred_size(w: u32, h: u32) -> (u32, u32) {
     let sh = BLUR_ROWS.min(h).max(1);
     ((w as u64 * sh as u64 / h.max(1) as u64).max(1) as u32, sh)
 }
 
-/// `src` (`w` x `h`, `comps` bytes a pixel) averaged down to `sw` x `sh`, then three passes of
-/// a 3-wide box blur each way (close to a Gaussian); the GPU's filtering smooths it back up.
 fn shrink_blur(src: &[u8], w: u32, h: u32, comps: usize, sw: u32, sh: u32) -> Vec<u8> {
     let (w, h, sw, sh) = (w as usize, h as usize, sw as usize, sh as usize);
     let mut out = vec![0f32; sw * sh * comps];
@@ -1192,13 +1038,10 @@ fn shrink_blur(src: &[u8], w: u32, h: u32, comps: usize, sw: u32, sh: u32) -> Ve
         .collect()
 }
 
-/// The background's shader, with `Canvas::ground_shade`'s alpha in it.
 fn bg_shader() -> String {
     BG_SHADER.replace("GROUND_ALPHA_FN", GROUND_ALPHA_WGSL)
 }
 
-/// Floats in a background layer's uniform: its window and look, then the ground it draws itself
-/// (`foldable_ground`): colour and tint, the vignette's strength, its rect in pixels.
 const BG_UNIFORM_FLOATS: usize = 20;
 
 const BG_SHADER: &str = r#"
@@ -1271,9 +1114,6 @@ fn fs(i: V) -> @location(0) vec4<f32> {
 GROUND_ALPHA_FN
 "#;
 
-/// The background once more, as the music player's turning disc: a circle of it, cut square from
-/// its middle. `rect`: the disc's centre and half size in clip space; `turn`: cos and sin of its
-/// angle and how much of the image's width and height the square takes.
 const DISC_SHADER: &str = r#"
 struct Disc { rect: vec4<f32>, turn: vec4<f32> };
 @group(0) @binding(0) var<uniform> disc: Disc;
@@ -1319,8 +1159,6 @@ fn fs(i: V) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// Puts a card's picture (a `CARD_CELL` strip, premultiplied RGBA) in `slot` of the cards'
-/// texture.
 fn write_card(queue: &wgpu::Queue, texture: &wgpu::Texture, slot: u32, rgba: &[u8]) {
     let [w, h] = CARD_CELL;
     if slot >= CARD_SLOTS || rgba.len() != (w * h * 4) as usize {
@@ -1352,34 +1190,21 @@ fn write_card(queue: &wgpu::Queue, texture: &wgpu::Texture, slot: u32, rgba: &[u
     );
 }
 
-/// The rows of the media texture it starts with: the profile pictures' and the first map pictures'.
-/// It grows a few rows at a time (`grown_media_height`) as map pictures fill slots, so a session
-/// that shows few pictures never allocates the whole 64 MB.
 const MEDIA_START_HEIGHT: u32 = PICTURE_CELL.next_power_of_two();
-/// The cards' texture's height at the start, a few dozen strips; doubled as slots fill
-/// (`grown_card_height`).
 const CARD_START_HEIGHT: u32 = CARD_SIDE[1] / 8;
 
-/// The media texture's height once grid row `row` must fit: unchanged when it already does, else
-/// the next power of two tall enough for that row (`MEDIA_SIDE` at most). A power of two keeps
-/// the shader's texture coordinates (a cell's pixels over the texture's height) exact, so what is
-/// sampled is bit for bit what the full-size texture gave.
 fn grown_media_height(current: u32, row: u32) -> u32 {
     ((row + 1) * PICTURE_CELL)
         .next_power_of_two()
         .clamp(current, MEDIA_SIDE)
 }
 
-/// The cards' texture's height once strip row `row` must fit: unchanged when it already does,
-/// else the next power of two tall enough for that row, up to `CARD_SIDE`.
 fn grown_card_height(current: u32, row: u32) -> u32 {
     ((row + 1) * CARD_CELL[1])
         .next_power_of_two()
         .clamp(current, CARD_SIDE[1])
 }
 
-/// What the media and cards' textures take in bytes once `pictures` map picture slots and
-/// `cards` card slots have been filled (the lowest free slot goes first), as the renderer grows them.
 #[cfg(test)]
 pub(crate) fn picture_texture_bytes_after(pictures: u32, cards: u32) -> u64 {
     let (mut media, mut strips) = (MEDIA_START_HEIGHT, CARD_START_HEIGHT);
@@ -1394,7 +1219,6 @@ pub(crate) fn picture_texture_bytes_after(pictures: u32, cards: u32) -> u64 {
     4 * (MEDIA_SIDE as u64 * media as u64 + CARD_SIDE[0] as u64 * strips as u64)
 }
 
-/// `old` copied into the top of a taller texture `make` creates.
 fn grown_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -1417,7 +1241,6 @@ fn grown_texture(
     texture
 }
 
-/// The media texture (`MEDIA_SIDE` wide), `height` tall, empty.
 fn picture_texture(device: &wgpu::Device, height: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("avatars and map pictures"),
@@ -1437,7 +1260,6 @@ fn picture_texture(device: &wgpu::Device, height: u32) -> wgpu::Texture {
     })
 }
 
-/// The cards' texture (`CARD_SIDE` wide), `height` tall, empty.
 fn card_texture(device: &wgpu::Device, height: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("card pictures"),
@@ -1457,8 +1279,6 @@ fn card_texture(device: &wgpu::Device, height: u32) -> wgpu::Texture {
     })
 }
 
-/// The stages of the shape shader that read each of its bindings: the globals (0) the vertex
-/// stage, the rest the fragment stage.
 fn shape_binding_stages(binding: u32) -> wgpu::ShaderStages {
     if binding == 0 {
         wgpu::ShaderStages::VERTEX
@@ -1467,8 +1287,6 @@ fn shape_binding_stages(binding: u32) -> wgpu::ShaderStages {
     }
 }
 
-/// The shapes shader, its `sprites` array as long as there are sprites and the font atlas laid
-/// out like `font::atlas`.
 fn shape_shader(custom_height: u32) -> String {
     SHADER
         .replace("GROUND_ALPHA_FN", GROUND_ALPHA_WGSL)
@@ -1496,11 +1314,6 @@ fn shape_shader(custom_height: u32) -> String {
         .replace("CARD_SIDE_Y", &CARD_SIDE[1].to_string())
 }
 
-/// The side of the texture that holds the profile pictures (its top left `PICTURE_CELL` square)
-/// and a map's own pictures (the other squares, `Renderer::set_picture`). On a desktop it's 5 by
-/// 5 squares of 819 pixels: a map's picture across song select's cards and banner stays sharp,
-/// and there's room for the cards on screen and the ones the list is on its way to (a 64 MB
-/// texture). A phone keeps 4 by 4 of 512 (16 MB).
 #[cfg(not(target_os = "android"))]
 const MEDIA_SIDE: u32 = 4096;
 #[cfg(not(target_os = "android"))]
@@ -1514,12 +1327,8 @@ pub const PICTURE_CELL: u32 = MEDIA_SIDE / PICTURE_GRID;
 /// How many map pictures fit at once.
 pub const PICTURE_SLOTS: u32 = (MEDIA_SIDE / PICTURE_CELL) * (MEDIA_SIDE / PICTURE_CELL) - 1;
 const _: () = assert!(crate::avatars::GRID * crate::avatars::CELL <= PICTURE_CELL);
-/// `Shape::params` w for map picture `slot` is -`PICTURE_BASE` - slot.
 const PICTURE_BASE: f32 = 1000.0;
 
-/// One of song select's card pictures: the middle strip of a map's picture, as wide for its
-/// height as a card (`Renderer::set_card`). They have a texture of their own, of hundreds of
-/// strips, so the cards on screen and the ones the list is heading to are all there at once.
 #[cfg(not(target_os = "android"))]
 pub const CARD_CELL: [u32; 2] = [1024, 64];
 #[cfg(not(target_os = "android"))]
@@ -1532,12 +1341,9 @@ const CARD_SIDE: [u32; 2] = [2048, 1024];
 pub const CARD_SLOTS: u32 = (CARD_SIDE[0] / CARD_CELL[0]) * (CARD_SIDE[1] / CARD_CELL[1]);
 /// A card picture's width over its height.
 pub const CARD_ASPECT: f32 = CARD_CELL[0] as f32 / CARD_CELL[1] as f32;
-/// `Shape::params` w for card picture `slot` is -`CARD_BASE` - slot.
 const CARD_BASE: f32 = 100_000.0;
 const _: () = assert!(CARD_BASE > PICTURE_BASE + PICTURE_SLOTS as f32);
 
-/// `Canvas::ground_shade`'s alpha, shared by the shapes' shader and the background's (which draws
-/// it itself when it can, `foldable_ground`).
 const GROUND_ALPHA_WGSL: &str = r#"
 // `Canvas::ground_shade`'s alpha at `local` (from the middle of a rect `half` in size): `dim`
 // over it all and, up to `edge`, eased in from each side over a fifth of its width and in eight
@@ -1830,7 +1636,6 @@ fn shade(in: VOut) -> vec4<f32> {
 }
 "#;
 
-/// How many rows of the font texture can hold system-font glyphs without exceeding `max_dim`.
 fn custom_font_height(base_h: u32, max_dim: u32) -> u32 {
     max_dim
         .saturating_sub(base_h)
@@ -1981,7 +1786,6 @@ impl Renderer {
         )
     }
 
-    /// Everything of a renderer that doesn't depend on there being a window to draw to.
     #[allow(clippy::too_many_arguments)]
     fn assemble(
         adapter: &wgpu::Adapter,
@@ -2143,13 +1947,11 @@ impl Renderer {
         };
         let pipeline = make_pipeline(format, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
         let opaque_pipeline = make_pipeline(format, None);
-        // Screenshots render into an offscreen target, independent of what the compositor allows.
         let capture_pipeline = make_pipeline(
             wgpu::TextureFormat::Rgba8Unorm,
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
         let capture_opaque_pipeline = make_pipeline(wgpu::TextureFormat::Rgba8Unorm, None);
-        // Background pipelines (one per target format, like the shape pipelines).
         let bg_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("background"),
             entries: &[
@@ -2189,7 +1991,6 @@ impl Renderer {
                     },
                     count: None,
                 },
-                // The small blurred copies (the idle screen's).
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -2520,7 +2321,6 @@ impl Renderer {
         avg
     }
 
-    /// `shapes` into the instance buffer as `drawn_shapes` makes them.
     fn upload_shapes(&mut self, shapes: &[Shape], hide: Option<usize>) {
         let shapes = &shapes[..shapes.len().min(self.capacity)];
         let mut out = std::mem::take(&mut self.trimmed);
@@ -2533,8 +2333,6 @@ impl Renderer {
         self.trimmed = out;
     }
 
-    /// `shapes` as the GPU got them last frame (`drawn_shapes`): what `TAIKO_PROFILE` measures
-    /// the frame's overdraw by.
     pub fn as_drawn<'a>(&self, shapes: &'a [Shape]) -> std::borrow::Cow<'a, [Shape]> {
         let hide = self
             .folded_ground
@@ -2547,8 +2345,6 @@ impl Renderer {
         }
     }
 
-    /// The most shapes a frame can have: what the graphics card takes in one buffer. A frame with
-    /// more loses the rest for that frame, rather than the game crashing on it.
     fn shape_limit(&self) -> usize {
         limit_of(self.device.limits().max_buffer_size)
     }
@@ -2583,7 +2379,6 @@ impl Renderer {
         );
     }
 
-    /// Makes the media texture tall enough for map picture grid row `row`.
     fn grow_media(&mut self, row: u32) {
         let height = grown_media_height(self.avatar_texture.height(), row);
         if height == self.avatar_texture.height() {
@@ -2600,7 +2395,6 @@ impl Renderer {
         self.rebind_shapes();
     }
 
-    /// Makes the cards' texture tall enough for strip row `row`.
     fn grow_cards(&mut self, row: u32) {
         let height = grown_card_height(self.card_texture.height(), row);
         if height == self.card_texture.height() {
@@ -2617,7 +2411,6 @@ impl Renderer {
         self.rebind_shapes();
     }
 
-    /// What the picture textures hold on the GPU now, in bytes.
     pub fn picture_texture_bytes(&self) -> u64 {
         let bytes = |t: &wgpu::Texture| 4 * t.width() as u64 * t.height() as u64;
         bytes(&self.avatar_texture) + bytes(&self.card_texture)
@@ -2699,14 +2492,12 @@ impl Renderer {
         );
     }
 
-    /// `atlas` uploaded as the skin's texture, its sprite rects in `rects`.
     fn skin_view(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         rects: &wgpu::Buffer,
         atlas: &Atlas,
     ) -> wgpu::TextureView {
-        // The texture can't be empty or exceed the GPU's 2D texture limit.
         let (w, h, atlas_rgba) = fit_atlas_rgba(
             atlas.width,
             atlas.height,
@@ -2745,7 +2536,6 @@ impl Renderer {
         texture.create_view(&wgpu::TextureViewDescriptor::default())
     }
 
-    /// The shape pass's bindings, over textures already made.
     #[allow(clippy::too_many_arguments)]
     fn shape_group(
         device: &wgpu::Device,
@@ -2794,19 +2584,16 @@ impl Renderer {
         })
     }
 
-    /// Puts this frame's disc in its uniform.
     fn write_disc(&self) {
         let (Some(([x, y, r, angle], width)), Some(l)) = (self.disc, &self.bg) else {
             return;
         };
         let (sin, cos) = angle.sin_cos();
-        // A square from the image's middle.
         let (u, v) = if l.aspect > 1.0 {
             (1.0 / l.aspect, 1.0)
         } else {
             (1.0, l.aspect)
         };
-        // From the interface's rect to the whole picture.
         let (sw, sh) = self.size();
         let [ax, ay, aw, ah] = self.safe_rect().map(|v| v as f32);
         let (px, py) = (ax + x / width * aw, ay + y / VIRTUAL_HEIGHT * ah);
@@ -2879,7 +2666,6 @@ impl Renderer {
             2,
             &img.chroma,
         );
-        // Small blurred copies to fade into on the idle screen: a few reads a pixel at any blur.
         let (sw, sh) = blurred_size(w, h);
         let luma_blur = plane(
             "background luma blurred",
@@ -2897,7 +2683,6 @@ impl Renderer {
             2,
             &img.chroma_blur,
         );
-        // Each layer has its own uniform: its crop depends on its own aspect.
         let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("background"),
             size: (BG_UNIFORM_FLOATS * 4) as u64,
@@ -2980,7 +2765,6 @@ impl Renderer {
         });
     }
 
-    /// The present modes this renderer can do, in the settings' order (vsync always).
     pub fn present_choices(&self) -> Vec<PresentChoice> {
         let to_wgpu = |p: PresentChoice| match p {
             PresentChoice::Mailbox => wgpu::PresentMode::Mailbox,
@@ -2993,7 +2777,6 @@ impl Renderer {
             .collect()
     }
 
-    /// Applies a present mode, falling back toward vsync if the compositor lacks it.
     pub fn set_present(&mut self, want: PresentChoice) {
         let order: &[PresentChoice] = match want {
             PresentChoice::Mailbox => &[
@@ -3024,7 +2807,6 @@ impl Renderer {
         self.configure();
     }
 
-    /// Whether frames come fast enough to queue more of them (see `clock::FrameRate`).
     pub fn set_fast_frames(&mut self, fast: bool) {
         if self.fast_frames != fast {
             self.fast_frames = fast;
@@ -3036,10 +2818,6 @@ impl Renderer {
         }
     }
 
-    /// One frame in flight for the uncapped modes keeps input-to-photon latency minimal. Very fast
-    /// frames get more: a fullscreen window's images go straight to the screen and come back late,
-    /// so with few of them each frame waits for one (8,500 fps instead of 14,000 on a 7900 XT),
-    /// while a queued frame that fast costs a fraction of a millisecond.
     fn frame_latency(&self) -> u32 {
         swapchain_frame_latency(self.present, self.fast_frames)
     }
@@ -3101,8 +2879,6 @@ impl Renderer {
         );
     }
 
-    /// How much smaller the safe area draws the interface than the screen would: text picks its
-    /// whole font pixels as if on the whole screen (`set_text_bias`), so it keeps its size.
     pub fn text_bias(&self) -> f32 {
         self.size().1 as f32 / self.game_size().1.max(1) as f32
     }
@@ -3110,7 +2886,6 @@ impl Renderer {
     /// Render pixels per virtual unit for crisp text (`set_text_grid`) when drawing at half
     /// resolution.
     pub fn text_grid(&self) -> Option<f32> {
-        // A phone keeps this text with Half resolution off too: at its exact size it's unreadable.
         let scale = if crate::mobile::active() {
             2
         } else {
@@ -3123,15 +2898,12 @@ impl Renderer {
         (self.game_size().1 / self.pixel_scale).max(1) as f32 / VIRTUAL_HEIGHT
     }
 
-    /// Where the game goes, if not on all of the screen. Only a place on the screen as it is now:
-    /// one left over from another size would draw outside it.
     fn placed(&self) -> Option<[u32; 4]> {
         self.letterbox.filter(|&[x, y, w, h]| {
             w > 0 && h > 0 && x + w <= self.config.width && y + h <= self.config.height
         })
     }
 
-    /// The game in pixels: the screen, or its part of it.
     pub fn size(&self) -> (u32, u32) {
         self.placed()
             .map_or((self.config.width, self.config.height), |[_, _, w, h]| {
@@ -3139,7 +2911,6 @@ impl Renderer {
             })
     }
 
-    /// The interface's part of the screen: the safe area, or all of the game's.
     fn safe_rect(&self) -> [u32; 4] {
         let (w, h) = self.size();
         self.safe
@@ -3147,13 +2918,11 @@ impl Renderer {
             .unwrap_or([0, 0, w, h])
     }
 
-    /// The size the interface is laid out for, in pixels.
     pub fn game_size(&self) -> (u32, u32) {
         let [_, _, w, h] = self.safe_rect();
         (w, h)
     }
 
-    /// Canvas width in virtual units.
     pub fn virtual_width(&self) -> f32 {
         let (w, h) = self.game_size();
         VIRTUAL_HEIGHT * w as f32 / h.max(1) as f32
@@ -3167,8 +2936,6 @@ impl Renderer {
         }
         match self.surface.as_ref()?.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) => Some(f),
-            // Still drawable, but the window changed under it (resized, moved to another screen):
-            // this one is used, the next comes in the right size.
             wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
                 self.reconfigure = true;
                 Some(f)
@@ -3214,8 +2981,6 @@ impl Renderer {
         clips: Vec<(std::ops::Range<usize>, [f32; 4])>,
         opaque: Option<(usize, [f32; 4])>,
     ) -> Option<(u32, u32, Vec<u8>)> {
-        // What the shapes are drawn at: the game's size, or half of it to be scaled up after. Either
-        // goes through an image of its own to get to its place on a black screen.
         self.upload_font();
         let (shapes, new_capacity) =
             clamp_shapes_and_capacity(shapes, self.shape_limit(), self.capacity);
@@ -3226,8 +2991,6 @@ impl Renderer {
             (gw / self.pixel_scale).max(1),
             (gh / self.pixel_scale).max(1),
         );
-        // A glitching frame takes the same way, for the upscale to take it apart; once it's over
-        // nothing else wants that image.
         let glitch = self.glitch;
         let through_image = scaled || glitch.is_some();
         if through_image {
@@ -3235,18 +2998,14 @@ impl Renderer {
         } else {
             self.low = None;
         }
-        // Clipped shape ranges (rects as fractions of the screen) -> pixel scissors, in order,
-        // without overlaps.
         let clips: Vec<(std::ops::Range<usize>, [f32; 4])> = clips
             .into_iter()
             .filter(|(range, _)| range.start < range.end && range.end <= shapes.len())
             .collect();
-        // The interface's rect in the image drawn to.
         let [ax, ay, aw, ah] = self.safe_rect().map(|v| (v / self.pixel_scale) as f32);
         let clip: Vec<(std::ops::Range<usize>, [u32; 4])> = flatten_clips(clips)
             .into_iter()
             .map(|(range, r)| {
-                // Nothing of it shows (an inner clip outside its outer one): no size, not drawn.
                 if r[2] <= 0.0 || r[3] <= 0.0 {
                     return (range, [0; 4]);
                 }
@@ -3262,11 +3021,8 @@ impl Renderer {
         if self.bg_mix >= 1.0 {
             self.bg_prev = None;
         }
-        // The old background stays opaque under the new one (or fades out if there's none).
         let mix = self.bg_mix.clamp(0.0, 1.0);
         let prev_alpha = if self.bg.is_some() { 1.0 } else { 1.0 - mix };
-        // Song select's ground drawn by the background itself where that looks the same: one
-        // screen of pixels less.
         let bottom = match (&self.bg_prev, &self.bg) {
             _ if self.bg_brightness <= 0.0 => None,
             (Some(_), _) => Some(prev_alpha),
@@ -3310,18 +3066,15 @@ impl Renderer {
             self.upload_shapes(shapes, fold);
         }
         let screen = w as f32 / h.max(1) as f32;
-        // Leaning with the pointer: drawn as much closer as it can lean, moved by the lean.
         let [px, py, room] = self.bg_pan;
         let lean_zoom = 1.0 / (1.0 - 2.0 * room.max(0.0) / VIRTUAL_HEIGHT).max(0.5);
         let pan = [px / (screen * VIRTUAL_HEIGHT), py / VIRTUAL_HEIGHT];
-        // A new picture comes in a little closer, easing to its place as it fades in.
         let arrive = 1.0 + self.bg_arrive * (1.0 - mix).powi(3);
         for (layer, alpha, zoom) in [
             (&mut self.bg_prev, prev_alpha, lean_zoom),
             (&mut self.bg, mix, lean_zoom * arrive),
         ] {
             if let Some(l) = layer {
-                // "Cover" fit: crop the image's long side so it fills the screen without stretching.
                 let (u, v) = if l.aspect > screen {
                     (screen / l.aspect, 1.0)
                 } else {
@@ -3345,7 +3098,6 @@ impl Renderer {
             }
         }
         self.write_disc();
-        // Shapes to draw through the blur: drawn and blurred first, put in their place after.
         let blur = self
             .blur
             .take()
@@ -3354,8 +3106,6 @@ impl Renderer {
         if blur.is_some() {
             self.ensure_blur(w, h);
         }
-        // The pixels wholly inside the opaque rect (its anti-aliased edge still shows what is
-        // under it).
         let hole = opaque.and_then(|(_, [x, y, rw, rh])| {
             let (sw, sh) = (w as f32, h as f32);
             let (x0, y0) = ((ax + x * aw).ceil() + 1.0, (ay + y * ah).ceil() + 1.0);
@@ -3438,7 +3188,6 @@ impl Renderer {
             t.resolve(&mut encoder);
         }
 
-        // Screenshots are taken at the size the frame was drawn at.
         let readback = capture.then(|| {
             let target = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("capture"),
@@ -3455,7 +3204,6 @@ impl Renderer {
                 view_formats: &[],
             });
             let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
-            // A glitching frame is saved as it's shown, when the image is the screen's size.
             match self.low.as_ref().filter(|_| glitch.is_some() && !scaled) {
                 Some(low) => self.encode_upscale(
                     &mut encoder,
@@ -3570,7 +3318,6 @@ impl Renderer {
             } else {
                 (1.0, l.aspect / screen)
             };
-            // No ground of its own: here its shape draws it (`upload_shapes` with nothing hidden).
             let mut uniform = [0.0f32; BG_UNIFORM_FLOATS];
             uniform[..8].copy_from_slice(&[
                 (1.0 - u) / 2.0,
@@ -3586,7 +3333,6 @@ impl Renderer {
             l.alpha = 1.0;
         }
         self.write_disc();
-        // Only the current background (no cross-fade) in a video frame.
         let prev = self.bg_prev.take();
         let target = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("offscreen"),
@@ -3661,7 +3407,6 @@ impl Renderer {
         Some(rgba)
     }
 
-    /// The blur's images for an image `width` x `height` (`BlurFx`).
     fn ensure_blur(&mut self, width: u32, height: u32) {
         if self
             .blur_fx
@@ -3682,7 +3427,6 @@ impl Renderer {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    // The screen's format, so the shape pipeline draws into it.
                     format: self.config.format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING,
@@ -3754,9 +3498,6 @@ impl Renderer {
         });
     }
 
-    /// Draws shapes `range` (in the instance buffer) into the blur's sharp image, then halves
-    /// and blurs it, `ROUTES_BLUR` units (`ppu` pixels each) soft, for `encode_pass` to put in
-    /// their place `strength` of the way from sharp to blurred.
     fn encode_blur(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -3797,7 +3538,6 @@ impl Renderer {
         }
     }
 
-    /// (Re)creates the half-resolution image when the screen size changed.
     fn ensure_low(&mut self, width: u32, height: u32) {
         if self
             .low
@@ -3816,7 +3556,6 @@ impl Renderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            // The screen's format, so the same pipelines draw into it.
             format: self.config.format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
@@ -3851,8 +3590,6 @@ impl Renderer {
         });
     }
 
-    /// Puts the image on the screen at `origin`, `scale` times its size exactly. What it doesn't
-    /// cover (an odd last row or column of the screen, a letterbox's bars) keeps `clear`.
     #[allow(clippy::too_many_arguments)]
     fn encode_upscale(
         &self,
@@ -3901,7 +3638,6 @@ impl Renderer {
         pass.draw(0..3, 0..1);
     }
 
-    /// Draws the background and shapes into `view`, which is `size` pixels.
     #[allow(clippy::too_many_arguments)]
     fn encode_pass(
         &self,
@@ -3919,8 +3655,6 @@ impl Renderer {
         } else {
             Vec::new()
         };
-        // A background layer always covers the whole target: under an opaque one, clearing first
-        // would only cost a full-screen write.
         let load = if layers.first().is_some_and(|l| l.alpha >= 1.0) {
             // SAFETY: the opaque layer writes every pixel before anything reads them.
             wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() })
@@ -3946,7 +3680,6 @@ impl Renderer {
             timestamp_writes,
             ..Default::default()
         });
-        // The background around the hole (bands above and below it, and beside it), or all of it.
         let (w, h) = size;
         let bands: Vec<[u32; 4]> = match target.hole {
             Some([x0, y0, x1, y1]) => [
@@ -3987,7 +3720,6 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.instances.slice(..));
         };
         shapes(&mut pass);
-        // Unclipped runs between the clipped ranges.
         let mut runs: Vec<(std::ops::Range<u32>, Option<[u32; 4]>)> = Vec::new();
         let mut at = 0u32;
         for (range, [x, y, w, h]) in target.clips {
@@ -4030,7 +3762,6 @@ impl Renderer {
                 let (ix0, iy0, ix1, iy1) = (hx0.max(ox), hy0.max(oy), hx1.min(ox1), hy1.min(oy1));
                 if ix1 > ix0 && iy1 > iy0 {
                     draw_plain(pass, span.start..oi, cut);
-                    // Keep blending on the 1px anti-aliased edge bands around `hole`.
                     for [bx, by, bw, bh] in [
                         [ox, oy, ow, iy0 - oy],
                         [ox, iy1, ow, oy1 - iy1],
@@ -4042,7 +3773,6 @@ impl Renderer {
                             pass.draw(0..SHAPE_VERTICES, oi..oi + 1);
                         }
                     }
-                    // Draw the opaque interior without framebuffer read-modify-write blending.
                     pass.set_pipeline(if capture {
                         &self.capture_opaque_pipeline
                     } else {
@@ -4058,7 +3788,6 @@ impl Renderer {
             }
             draw_plain(pass, span, cut);
         };
-        // The blurred shapes aren't drawn themselves: their blurred image goes where they start.
         let blur = target.blur.clone().zip(self.blur_fx.as_ref());
         let (from, to) = blur
             .as_ref()
@@ -4083,11 +3812,7 @@ impl Renderer {
     }
 }
 
-/// A clip rect (`r`, fractions of `area`: `[x, y, w, h]` in pixels of a `size` image) as a
-/// scissor in whole pixels, rounded in: never past its edges (rounded out, what it clips, a lane's
-/// notes against its tile's edge, stuck out by up to a pixel either side). At least 1 pixel.
 fn scissor(area: [f32; 4], r: [f32; 4], [w, h]: [u32; 2]) -> [u32; 4] {
-    // Float noise on an exact pixel edge isn't a pixel in.
     const EPS: f32 = 1e-3;
     let span = |o: f32, len: f32, from: f32, size: f32, limit: f32| {
         let a = (o + from * len - EPS).ceil().clamp(0.0, limit - 1.0);
@@ -4108,19 +3833,15 @@ mod scissor_tests {
     #[test]
     fn a_clip_is_rounded_in_to_whole_pixels_never_past_its_edges() {
         let screen = [0.0, 0.0, 1000.0, 500.0];
-        // 100.4 .. 200.6 across, 50.5 .. 150.5 down: 101..200 and 51..150.
         let r = [0.1004, 0.101, 0.1002, 0.2];
         assert_eq!(scissor(screen, r, [1000, 500]), [101, 51, 99, 99]);
-        // On whole pixels: exactly them, float noise or not.
         let r = [0.1, 0.1, 0.2, 0.2];
         assert_eq!(scissor(screen, r, [1000, 500]), [100, 50, 200, 100]);
-        // In an interface area inset in the image (a letterbox), from its corner.
         let inset = [20.0, 10.0, 960.0, 480.0];
         assert_eq!(
             scissor(inset, [0.5, 0.5, 0.25, 0.25], [1000, 500]),
             [500, 250, 240, 120]
         );
-        // Thinner than a pixel, or off the image: still a pixel, on it.
         assert_eq!(
             scissor(screen, [0.5004, 0.0, 0.0001, 1.0], [1000, 500])[2],
             1
@@ -4130,12 +3851,6 @@ mod scissor_tests {
     }
 }
 
-/// Clipped shape ranges (rects as fractions of the screen) as one list in order with no
-/// overlaps, as the draw takes them: where ranges nest (a glitch's slices inside the playfield's
-/// frame), shapes are clipped to every rect over them, and the rest of the outer range keeps the
-/// outer rect alone. Overlapping ranges after the first used to be dropped, so in a framed
-/// playfield (a play area smaller than the screen) each slice drew its whole copy of the lane
-/// unclipped, and the last one covered the notes.
 fn flatten_clips(
     clips: Vec<(std::ops::Range<usize>, [f32; 4])>,
 ) -> Vec<(std::ops::Range<usize>, [f32; 4])> {
@@ -4160,7 +3875,6 @@ fn flatten_clips(
     out
 }
 
-/// The part of clip rect `a` (x, y, w, h) inside `b`; empty (zero size) when they don't meet.
 fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     let (x0, y0) = (a[0].max(b[0]), a[1].max(b[1]));
     let (x1, y1) = (
@@ -4170,12 +3884,10 @@ fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)]
 }
 
-/// How many shapes fit in a buffer of `bytes`.
 fn limit_of(bytes: u64) -> usize {
     (bytes / std::mem::size_of::<Shape>() as u64) as usize
 }
 
-/// Clamps `shapes` to the GPU instance buffer `limit` and returns the required buffer capacity.
 fn clamp_shapes_and_capacity(shapes: &[Shape], limit: usize, capacity: usize) -> (&[Shape], usize) {
     let shapes = &shapes[..shapes.len().min(limit)];
     let capacity = if shapes.len() > capacity {
@@ -4186,8 +3898,6 @@ fn clamp_shapes_and_capacity(shapes: &[Shape], limit: usize, capacity: usize) ->
     (shapes, capacity)
 }
 
-/// Validates and, if needed, scales a skin atlas down to fit within `max_dim`.
-/// Sprite UVs are normalized (0..1), so scaling the full atlas preserves every sprite rect.
 fn fit_atlas_rgba<'a>(
     width: u32,
     height: u32,
@@ -4217,12 +3927,9 @@ fn fit_atlas_rgba<'a>(
 thread_local! {
     static ART_GRID: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
     static ART_ORIGIN: std::cell::Cell<[f32; 2]> = const { std::cell::Cell::new([0.0; 2]) };
-    /// How text sizes come out in the space being drawn (`Canvas::begin_space_sized`).
     static TEXT_SIZES: std::cell::Cell<TextSizes> = const { std::cell::Cell::new(TextSizes::SAME) };
 }
 
-/// How a space draws text (`Canvas::begin_space_sized`): text asked for at `size` comes out
-/// `k * size + b` tall, centred on the line `size` takes; widths are measured as it comes out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextSizes {
     pub k: f32,
@@ -4230,15 +3937,9 @@ pub struct TextSizes {
 }
 
 impl TextSizes {
-    /// Text as asked for.
     pub const SAME: Self = Self { k: 1.0, b: 0.0 };
-    /// The interface's own space (720 tall at scale 1) for what was drawn for the screen's 480:
-    /// the rest is two thirds the size there, text less so. A caption (`style::text::CAPTION`,
-    /// 6) is 9 units, as many pixels as before; body text (8) 10.5, a heading (12) 13.5 and the
-    /// title (18) 18.
     pub const UI: Self = Self { k: 0.75, b: 4.5 };
 
-    /// How tall text asked for at `size` comes out.
     pub fn shown(self, size: f32) -> f32 {
         if size > 0.0 {
             self.k * size + self.b
@@ -4247,7 +3948,6 @@ impl TextSizes {
         }
     }
 
-    /// The size to ask for so text comes out `shown` tall.
     pub fn asked(self, shown: f32) -> f32 {
         if shown > 0.0 {
             ((shown - self.b) / self.k).max(0.0)
@@ -4257,34 +3957,22 @@ impl TextSizes {
     }
 }
 
-/// How tall text asked for at `size` comes out where it's drawn now (`TextSizes`).
 pub fn shown_text_size(size: f32) -> f32 {
     TEXT_SIZES.with(std::cell::Cell::get).shown(size)
 }
 
-/// The size to ask for so text comes out `shown` tall where it's drawn now.
 fn asked_text_size(shown: f32) -> f32 {
     TEXT_SIZES.with(std::cell::Cell::get).asked(shown)
 }
 
-/// What the frame this thread is building is drawn with apart from its canvas: the theme, the
-/// text grid and the frame's time. One per thread, so frames built side by side (tests) each keep
-/// their own, and no thread draws with another's.
-/// Each part is a cell of its own, so a read takes only what it needs (the accent is read for
-/// nearly every shape).
 struct Frame {
-    /// `set_frame_theme`.
     theme: std::cell::Cell<Theme>,
-    /// Render pixels per virtual unit when text snaps to whole pixels, else 0 (`set_text_grid`).
     grid: std::cell::Cell<f32>,
-    /// `set_text_bias`.
     bias: std::cell::Cell<f32>,
-    /// `set_frame_time`.
     time: std::cell::Cell<Option<std::time::Instant>>,
 }
 
 thread_local! {
-    /// The frame this thread is building.
     static FRAME: Frame = const {
         Frame {
             theme: std::cell::Cell::new(Theme::DEFAULT),
@@ -4295,21 +3983,15 @@ thread_local! {
     };
 }
 
-/// Render pixels per virtual unit of this thread's text grid (0 without one).
 #[inline]
 fn text_grid() -> f32 {
     FRAME.with(|f| f.grid.get())
 }
 
-/// Half resolution: text is laid on a grid of `px_per_unit` render pixels per virtual unit, each
-/// font pixel a whole number of them (rounded up, so small text gets bigger) and each glyph on a
-/// pixel boundary, so it stays crisp after the 2x scale. `None`: text at its exact size. Per
-/// thread: the render thread sets it before building each frame.
 pub fn set_text_grid(px_per_unit: Option<f32>) {
     FRAME.with(|f| f.grid.set(px_per_unit.filter(|p| *p > 0.0).unwrap_or(0.0)));
 }
 
-/// Pixel art needs aligned edges even when text keeps its exact, unrounded size.
 pub fn set_art_grid(px_per_unit: Option<f32>) {
     ART_GRID.with(|g| {
         g.set(
@@ -4344,8 +4026,6 @@ pub fn snap_art_delta(delta: f32) -> f32 {
     }
 }
 
-/// Unrounded on the art grid: a size rounded to whole screen pixels jumps (2 to 3 pixels is half
-/// as big again) as the art scales. `Canvas::art_rect` aligns the edges instead.
 pub fn art_pixel_size(want: f32) -> f32 {
     if ART_GRID.with(std::cell::Cell::get) > 0.0 {
         want
@@ -4354,7 +4034,6 @@ pub fn art_pixel_size(want: f32) -> f32 {
     }
 }
 
-/// See `Renderer::text_bias`.
 pub fn set_text_bias(bias: f32) {
     FRAME.with(|f| f.bias.set(bias));
 }
@@ -4365,7 +4044,6 @@ fn text_units(s: &str, script: font::Script) -> usize {
         .sum()
 }
 
-/// The client owns language selection; the glyph table accepts a script explicitly.
 fn font_script() -> font::Script {
     if crate::lang::current().code() == "zh-CN" {
         font::Script::SimplifiedChinese
@@ -4374,13 +4052,10 @@ fn font_script() -> font::Script {
     }
 }
 
-/// One font pixel (in virtual units) of text asked for at `size` (`shown_text_size`).
 fn font_px(size: f32) -> f32 {
     let size = shown_text_size(size);
     let (grid, bias) = FRAME.with(|f| (f.grid.get(), f.bias.get()));
     if grid > 0.0 {
-        // A hair of slack so 2.01 pixels stays 2.
-        // On a phone the smallest text is two pixels to a font pixel: one can't be read.
         let least = if crate::mobile::active() { 2.0 } else { 1.0 };
         (size / 7.0 * grid * bias - 0.05).ceil().max(least) / grid
     } else {
@@ -4388,34 +4063,18 @@ fn font_px(size: f32) -> f32 {
     }
 }
 
-/// What the interface is drawn with apart from the canvas: the settings that change every
-/// screen's look, and the music's beat.
-///
-/// The thread building a frame draws with the theme it started the frame with
-/// (`set_frame_theme`, from `build_frame`), so frames built side by side (tests) each keep their
-/// own. A thread that sets none, or one before its first frame, draws with `Theme::DEFAULT`. The
-/// window thread draws the pointer in the accent: the render loop sends it the frame's accent and
-/// animations, and it sets them as its own theme.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
-    /// The interface's accent: borders of what's selected, headings, sliders.
     pub accent: u32,
-    /// UI animations (Settings -> Video). Off, every animation shows its end state.
     pub animations: bool,
-    /// The Legacy menu setting: tabs along the top instead of the main menu.
     pub legacy_menu: bool,
-    /// What's left of the music's beat (1 on it, falling to 0; `style::set_beat`).
     pub pulse: f32,
-    /// How far into a kiai (0 to 1; `style::set_beat`).
     pub kiai: f32,
-    /// Active seasonal theme for this frame (`season::resolve`).
     pub season: crate::season::Season,
-    /// True on Dec 31 - Jan 2 while the New Year theme is active.
     pub new_year_greeting: bool,
 }
 
 impl Theme {
-    /// The settings' defaults, and no beat.
     pub const DEFAULT: Theme = Theme {
         accent: DEFAULT_ACCENT,
         animations: true,
@@ -4433,18 +4092,15 @@ impl Default for Theme {
     }
 }
 
-/// This thread draws with `theme` from now on (`None`: with `Theme::DEFAULT`).
 pub fn set_frame_theme(theme: Option<Theme>) {
     FRAME.with(|f| f.theme.set(theme.unwrap_or(Theme::DEFAULT)));
 }
 
-/// What this thread draws with.
 #[inline]
 pub fn theme() -> Theme {
     FRAME.with(|f| f.theme.get())
 }
 
-/// Changes what this thread draws with for the rest of its frame.
 pub fn edit_frame_theme(edit: impl FnOnce(&mut Theme)) {
     let mut t = theme();
     edit(&mut t);
@@ -4455,7 +4111,6 @@ pub fn legacy_menu() -> bool {
     theme().legacy_menu
 }
 
-/// `v` moved onto the text grid (unchanged without one).
 pub fn snap_to_grid(v: f32) -> f32 {
     let grid = text_grid();
     if grid > 0.0 {
@@ -4465,8 +4120,6 @@ pub fn snap_to_grid(v: f32) -> f32 {
     }
 }
 
-/// `want` (virtual units) as a whole number of screen pixels, so pixel art stays square and
-/// even at any window size (unchanged without a grid).
 pub fn pixel_size(want: f32) -> f32 {
     let grid = text_grid();
     if grid > 0.0 {
@@ -4476,13 +4129,11 @@ pub fn pixel_size(want: f32) -> f32 {
     }
 }
 
-/// UI animations on or off. Off, every animation shows its end state.
 #[inline]
 pub fn animations() -> bool {
     theme().animations
 }
 
-/// A list's own position, apart from what's selected in it: where it's going and where it's got to.
 #[derive(Clone, Copy, Debug)]
 pub struct Glide {
     pub now: f32,
@@ -4494,7 +4145,6 @@ impl Glide {
         Glide { now, goal: now }
     }
 
-    /// A frame's motion towards the goal, kept within `0..=max` (from past an end it springs back).
     pub fn settle(&mut self, max: f32, dt_ms: f32, tau_ms: f32) {
         self.goal = self.goal.clamp(0.0, max);
         approach(&mut self.now, self.goal, dt_ms, tau_ms);
@@ -4504,8 +4154,6 @@ impl Glide {
     }
 }
 
-/// Moves `value` toward `target`, covering ~63% of the way every `tau_ms` (jumps there with
-/// animations off).
 pub fn approach(value: &mut f32, target: f32, dt_ms: f32, tau_ms: f32) {
     if !animations() || !value.is_finite() {
         *value = target;
@@ -4514,10 +4162,6 @@ pub fn approach(value: &mut f32, target: f32, dt_ms: f32, tau_ms: f32) {
     }
 }
 
-/// The text caret's width, how long it's on (and then off) as it blinks, how long after a move it
-/// stops blinking, how long its trail's leading and trailing edges take to get to it, how
-/// strong the trail is at the caret, and how long a caret not drawn is forgotten after (the
-/// next one shows where it is, no trail).
 const CARET_W: f32 = 1.0;
 const CARET_BLINK_MS: f32 = 500.0;
 const CARET_BLINK_STOP_MS: f32 = 15_000.0;
@@ -4525,8 +4169,6 @@ const CARET_TRAIL_MS: (f32, f32) = (100.0, 400.0);
 const CARET_TRAIL_ALPHA: f32 = 0.6;
 const CARET_GONE_MS: f32 = 200.0;
 
-/// The text caret as last drawn: its trail's left and right edges chasing it, its line, and
-/// when it last moved.
 struct CaretTrail {
     x: f32,
     top: f32,
@@ -4547,13 +4189,10 @@ impl CaretTrail {
     }
 }
 
-/// The caret's state between frames; one caret is shown at a time.
 #[derive(Default)]
 struct Caret(Option<CaretTrail>);
 
 impl Caret {
-    /// The caret drawn at `x` on the line from `top` at `now`: its trail's edges, and when it
-    /// last moved. A caret on another line, or one not drawn for a while, starts afresh.
     fn step(
         &mut self,
         x: f32,
@@ -4577,7 +4216,6 @@ impl Caret {
         }
         let dt = ms(now, t.drawn).min(100.0);
         t.drawn = now;
-        // The edge on the side it went is the leading one, fast; the other trails, slow.
         let right = x > (t.edges[0] + t.edges[1]) / 2.0 - CARET_W / 2.0;
         let targets = [x, x + CARET_W];
         for (k, edge) in t.edges.iter_mut().enumerate() {
@@ -4587,7 +4225,6 @@ impl Caret {
             } else {
                 CARET_TRAIL_MS.1
             };
-            // 1% of the way left when its time is up.
             let step = 1.0 - (-dt * std::f32::consts::LN_10 * 2.0 / ms).exp();
             *edge += (targets[k] - *edge) * step;
             if (targets[k] - *edge).abs() < 0.05 {
@@ -4602,21 +4239,16 @@ thread_local! {
     static CARET: std::cell::RefCell<Caret> = std::cell::RefCell::new(Caret::default());
 }
 
-/// Animations in the frame being built use this time instead of each reading the clock (which
-/// can cost microseconds a read). Per thread: the render thread sets it before each frame.
 pub fn set_frame_time(now: Option<std::time::Instant>) {
     FRAME.with(|f| f.time.set(now));
 }
 
-/// The frame's time (what the run loop set), or the clock's outside a frame.
 pub fn frame_now() -> std::time::Instant {
     FRAME
         .with(|f| f.time.get())
         .unwrap_or_else(std::time::Instant::now)
 }
 
-/// Eased-out progress (0 to 1) of an animation started at `since` lasting `ms`; 1 with
-/// animations off.
 pub fn progress(since: std::time::Instant, ms: f32) -> f32 {
     if !animations() {
         return 1.0;
@@ -4626,13 +4258,10 @@ pub fn progress(since: std::time::Instant, ms: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
-/// A clickable area drawn this frame. `H` says what it is: the renderer only keeps it
-/// (the app's `Hit`, in its `hit` module).
 #[derive(Clone, Copy, Debug)]
 pub struct HitBox<H> {
     pub rect: [f32; 4],
     pub hit: H,
-    /// Shapes drawn before it, so a transform of later shapes (the playfield area) moves it too.
     pub(crate) shape: usize,
 }
 
@@ -4643,68 +4272,36 @@ impl<H> HitBox<H> {
     }
 }
 
-/// Immediate-mode drawing helpers. Coordinates are virtual units. `H`: what a clickable area
-/// is (see `HitBox`).
 pub struct Canvas<H> {
     pub shapes: Vec<Shape>,
     pub(crate) input_editor: Option<(crate::text_input::Field, crate::text_input::TextInput)>,
     pub(crate) input_regions: Vec<crate::text_input::Region>,
-    /// The music player's disc: centre, radius, angle (drawn under every shape, see `DISC_SHADER`).
     pub disc: Option<[f32; 4]>,
-    /// The whole picture glitches this frame: how much (0 to 1) and a number picking how.
     pub glitch: Option<[f32; 2]>,
     pub width: f32,
-    /// How tall it is in its units: the screen's 480, or a space's (`begin_space`).
     pub height: f32,
-    /// How far in from the screen's left edge it starts, in its units: 0, or a space narrower
-    /// than the screen's (`begin_space_in`), which sits in its middle.
     pub left: f32,
-    /// Clickable areas, in drawing order (later ones are on top).
     pub hits: Vec<HitBox<H>>,
-    /// Pointer position (virtual units), for hover highlights.
     pub mouse: (f32, f32),
-    /// Time since the previous frame (ms), for animations.
     pub dt_ms: f32,
-    /// Shape ranges clipped to a rect (virtual units), e.g. scrolling lists.
     pub clips: Vec<(std::ops::Range<usize>, [f32; 4])>,
-    /// Size (relative to the radius) of each skin image the renderer has; None = not in the skin.
     pub sprites: PerSprite<Option<[f32; 2]>>,
     pub skin_layout: SkinLayout,
-    /// Layout checks (`debug::layout_problems`): record every text and rounded box drawn.
     pub audit: bool,
-    /// Texts drawn while auditing: their glyph shapes and the string.
     pub texts: Vec<(std::ops::Range<usize>, String)>,
-    /// Rounded boxes drawn while auditing (shape indices): the frames text should stay inside.
     pub boxes: Vec<usize>,
-    /// A plain opaque rect (shape index) that hides the background under it, so the renderer
-    /// needn't draw the background there (`opaque_rect`).
     pub opaque: Option<usize>,
-    /// Shapes drawn through a blur, and how far from sharp (0) to blurred (1) (`blur_since`).
     pub blur: Option<(std::ops::Range<usize>, f32)>,
-    /// Which profile pictures the renderer has, by lowercased name: their slots.
     pub avatar_slots: std::sync::Arc<std::collections::HashMap<String, u32>>,
-    /// Pictures asked for this frame (lowercased names), so they get fetched.
     pub avatars_wanted: Vec<String>,
-    /// The map pictures in the texture, by file name (lowercase): slot and width / height.
     pub picture_slots: std::sync::Arc<std::collections::HashMap<String, (u32, f32)>>,
-    /// Map pictures drawn this frame (file names, lowercase), for the app to load.
     pub pictures_wanted: Vec<String>,
-    /// Upcoming `.tko` clip pictures (file names, lowercase) in timeline order, to decode and
-    /// upload ahead of their clips.
     pub pictures_preload: Vec<String>,
-    /// The files behind the pictures drawn by path this frame (`picture_cover`): key and path.
     pub picture_paths: Vec<(String, std::path::PathBuf)>,
-    /// Where the animated ones are in their frames (ms since their layer began), by name; the
-    /// first layer to show a picture in a frame sets it.
     pub picture_times: Vec<(String, f64)>,
-    /// Song select's card pictures in their texture, by picture key (`path_picture_key`): slots.
     pub card_slots: std::sync::Arc<std::collections::HashMap<String, u32>>,
-    /// The card pictures' average colours known, by picture key (`card_colour`).
     pub card_colours: std::sync::Arc<std::collections::HashMap<String, [f32; 3]>>,
-    /// Card pictures asked for this frame: picture key, file, and whether a card draws it now
-    /// (`card_picture`) or it is only read ahead (`want_card`).
     pub cards_wanted: Vec<(String, std::path::PathBuf, bool)>,
-    /// Where each key is in `cards_wanted`.
     pub card_index: std::collections::HashMap<String, usize>,
 }
 
@@ -4746,7 +4343,6 @@ impl<H> Default for Canvas<H> {
     }
 }
 
-/// A button's label: on a phone without the key that presses it ("Retry  (Enter)").
 fn label_of(label: &str, phone: bool) -> &str {
     if phone {
         label.split("  (").next().unwrap_or(label)
@@ -4770,7 +4366,6 @@ pub fn rgba(hex: u32, a: f32) -> [f32; 4] {
     ]
 }
 
-/// The interface's red, and the accents it can have instead (Settings -> Skin -> UI colour).
 pub const DEFAULT_ACCENT: u32 = 0xEB452C;
 pub const ACCENTS: [(&str, u32); 8] = [
     ("red", DEFAULT_ACCENT),
@@ -4783,14 +4378,11 @@ pub const ACCENTS: [(&str, u32); 8] = [
     ("orange", 0xFF8A3D),
 ];
 
-/// The interface's accent: borders of what's selected, headings, sliders.
 #[inline]
 pub fn accent() -> u32 {
     theme().accent
 }
 
-/// `default` with the default accent; with another, that accent mixed `t` of the way to `toward`
-/// (for darker or lighter shades of it).
 pub fn themed(default: u32, toward: u32, t: f32) -> u32 {
     let acc = accent();
     if acc == DEFAULT_ACCENT {
@@ -4802,9 +4394,6 @@ pub fn themed(default: u32, toward: u32, t: f32) -> u32 {
     })
 }
 
-/// The interface's greys all have the same slight blue cast (equal red and green, a little more
-/// blue). With an accent other than the default, the cast takes the accent's hue instead, a bit
-/// stronger, at the same brightness: the whole interface leans that colour.
 fn tint_grey(hex: u32, acc: u32) -> Option<[f32; 3]> {
     let (r, g, b) = ((hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff);
     if r != g || b <= r || b - r > 0x20 {
@@ -4812,7 +4401,6 @@ fn tint_grey(hex: u32, acc: u32) -> Option<[f32; 3]> {
     }
     let a = [(acc >> 16) & 0xff, (acc >> 8) & 0xff, acc & 0xff].map(|c| c as f32 / 255.0);
     let (lo, hi) = (a[0].min(a[1]).min(a[2]), a[0].max(a[1]).max(a[2]));
-    // Same brightness as the original, which is grey plus a third of its cast.
     let cast = (b - r) as f32 / 255.0;
     let mean = r as f32 / 255.0 + cast / 3.0;
     if hi - lo < 0.01 {
@@ -4824,7 +4412,6 @@ fn tint_grey(hex: u32, acc: u32) -> Option<[f32; 3]> {
     Some(dir.map(|d| (mean + k * (d - dir_mean)).clamp(0.0, 1.0)))
 }
 
-/// `hex` turned `degrees` round the colour wheel (same saturation and brightness).
 pub fn rotate_hue(hex: u32, degrees: f32) -> u32 {
     let [r, g, b] = [(hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff].map(|c| c as f32 / 255.0);
     let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
@@ -4853,13 +4440,11 @@ pub fn rotate_hue(hex: u32, degrees: f32) -> u32 {
         .fold(0, |out, c| (out << 8) | ((c + lo) * 255.0).round() as u32)
 }
 
-/// What the window is cleared to under everything (a grey, so it follows the accent too).
 pub fn clear_colour() -> [f64; 3] {
     let [r, g, b, _] = rgba(0x121219, 1.0);
     [r as f64, g as f64, b as f64]
 }
 
-/// An accent as the config and settings write it: a preset's name, else "#rrggbb".
 pub fn accent_name(hex: u32) -> String {
     ACCENTS
         .iter()
@@ -4867,7 +4452,6 @@ pub fn accent_name(hex: u32) -> String {
         .map_or_else(|| format!("#{hex:06x}"), |a| a.0.to_string())
 }
 
-/// `accent_name`'s inverse.
 pub fn parse_accent(s: &str) -> Option<u32> {
     let s = s.trim();
     ACCENTS
@@ -4884,7 +4468,6 @@ pub fn parse_accent(s: &str) -> Option<u32> {
 
 const CLEAR: [f32; 4] = [0.0; 4];
 
-/// Names of pictures read from a path of their own (`Canvas::picture_cover`) start with this.
 pub const PATH_PICTURE_PREFIX: &str = "@path/";
 
 /// The name a picture read from `path` goes by: the prefix and a hash of the path (the canvas
@@ -4896,8 +4479,6 @@ pub fn path_picture_key(path: &std::path::Path) -> String {
     format!("{PATH_PICTURE_PREFIX}{:016x}", h.finish())
 }
 
-/// What `Canvas::rotate_since` does, on shapes that aren't on the canvas yet (copies of the
-/// playfield).
 pub fn rotate_shapes(
     shapes: &mut [Shape],
     pivot: [f32; 2],
@@ -4954,8 +4535,6 @@ impl<H> Canvas<H> {
             Some((r, _)) if start <= r.end && start >= r.start => r.start,
             _ => start,
         };
-        // Kept even with nothing drawn yet (the routes before the music starts): how far is
-        // known; the renderer leaves an empty run out.
         self.blur = (strength > 0.0).then(|| (start..end.max(start), strength.min(1.0)));
     }
 
@@ -4996,7 +4575,6 @@ impl<H> Canvas<H> {
             }
             let [mut x0, mut y0] = [s.center[0] - s.half[0], s.center[1] - s.half[1]];
             let [mut x1, mut y1] = [s.center[0] + s.half[0], s.center[1] + s.half[1]];
-            // A thin line along an edge (a progress bar) stays one.
             let (wide, tall) = (x1 - x0 > 12.0, y1 - y0 > 12.0);
             if x0 <= 0.01 && wide {
                 x0 -= out[0];
@@ -5036,7 +4614,6 @@ impl<H> Canvas<H> {
             self.clips.push((start..end, outer));
             return;
         }
-        // The runs between the inner clips take the outer one.
         inner.sort_by_key(|r| r.start);
         let mut at = start;
         for r in inner {
@@ -5065,7 +4642,6 @@ impl<H> Canvas<H> {
         mx >= x && mx <= x + w && my >= y && my <= y + h
     }
 
-    /// A clickable button, highlighted under the pointer. `accent`: the main action.
     #[allow(clippy::too_many_arguments)]
     pub fn button(
         &mut self,
@@ -5088,7 +4664,6 @@ impl<H> Canvas<H> {
             (false, false) => (0x23232f, 0x3a3a4e),
             (false, true) => (0x34344a, 0x6a6a88),
         };
-        // Small buttons get a small radius too: never a pill.
         let radius = (h * 0.3).min(6.0);
         self.round_rect(
             [x, y],
@@ -5098,7 +4673,6 @@ impl<H> Canvas<H> {
             rgba(border, 1.0),
             1.0,
         );
-        // A label too long for the button shrinks a little, then gets cut short.
         let room = w - 8.0;
         let size = Self::fit_size(size, size * 0.8, room, label);
         self.text_centered(
@@ -5111,12 +4685,10 @@ impl<H> Canvas<H> {
         self.hit(x, y, w, h, hit);
     }
 
-    /// A centred row of buttons: (label, hit, accent).
     pub fn button_row(&mut self, y: f32, buttons: &[(&str, H, bool)])
     where
         H: Copy,
     {
-        // On a phone: big enough for a thumb, and no keys to name.
         let phone = crate::mobile::active();
         let (size, height) = if phone { (12.0, 44.0) } else { (8.0, 20.0) };
         let y = if phone {
@@ -5127,8 +4699,6 @@ impl<H> Canvas<H> {
         const GAP: f32 = 8.0;
         let gaps = GAP * (buttons.len().saturating_sub(1)) as f32;
         let room = self.width - 32.0 - gaps;
-        // Too wide for the screen: less padding, then every button narrower alike (labels
-        // shrink and get cut in `button`).
         let text: Vec<f32> = buttons
             .iter()
             .map(|(l, _, _)| Self::text_width(size, label_of(l, phone)))
@@ -5151,8 +4721,6 @@ impl<H> Canvas<H> {
         }
     }
 
-    /// A rectangle of pixel art with each edge on the art grid. Neighbouring cells meet on the
-    /// same screen pixel, so no seam shows, yet the art keeps growing and moving smoothly.
     pub fn art_rect(&mut self, x: f32, y: f32, w: f32, h: f32, fill: [f32; 4]) {
         let [left, top] = snap_art_position([x, y]);
         let [right, bottom] = snap_art_position([x + w, y + h]);
@@ -5215,7 +4783,6 @@ impl<H> Canvas<H> {
         self.circle(x, y, r, CLEAR, color, width);
     }
 
-    /// Horizontal capsule from x0 to x1 (centres of the end caps).
     pub fn capsule(
         &mut self,
         [x0, x1]: [f32; 2],
@@ -5266,8 +4833,6 @@ impl<H> Canvas<H> {
         true
     }
 
-    /// `sprite`, but no bigger than something of radius `r`: a skin image drawn larger elsewhere
-    /// (osu!'s approach circle, made to shrink onto a note) is fitted to it, keeping its shape.
     pub fn sprite_within(
         &mut self,
         sprite: Sprite,
@@ -5284,14 +4849,10 @@ impl<H> Canvas<H> {
         true
     }
 
-    /// The skin image's size relative to the radius of what it's drawn for (`sprite`), if the
-    /// skin has it.
     pub fn sprite_size(&self, sprite: Sprite) -> Option<[f32; 2]> {
         self.sprites[sprite as usize]
     }
 
-    /// `s` in the skin's `font`: each glyph's sprite, the overlap, and the scale (units per
-    /// sprite size unit) that makes a `0` `h` tall. None when the font lacks a glyph `s` needs.
     fn glyphs(&self, font: Font, h: f32, s: &str) -> Option<(Vec<Glyph>, f32, f32)> {
         let (glyph, zero, overlap): (fn(char) -> Option<Sprite>, Sprite, f32) = match font {
             Font::Score => (
@@ -5338,9 +4899,6 @@ impl<H> Canvas<H> {
         true
     }
 
-    /// Adds `color` (its alpha the strength) over skin image `sprite`'s shape centred on (`x`,
-    /// `y`) for something of radius `r`, or a disc without it. Light, like osu!'s kiai flash: a
-    /// stack of them brightens what's under it instead of covering it.
     pub fn light(&mut self, sprite: Sprite, x: f32, y: f32, r: f32, color: [f32; 4]) {
         let start = self.shapes.len();
         if !self.sprite(sprite, x, y, r, color) {
@@ -5401,7 +4959,6 @@ impl<H> Canvas<H> {
         }
     }
 
-    /// Asks for the picture at `path` without drawing it, so it's read before it's shown.
     pub fn want_picture_path(&mut self, path: &std::path::Path) {
         let key = path_picture_key(path);
         if !self.picture_paths.iter().any(|(k, _)| *k == key) {
@@ -5412,7 +4969,6 @@ impl<H> Canvas<H> {
         }
     }
 
-    /// `picture_cover` over `[x, y, w, h]`, but cut to `clip` (a strip of it, say).
     pub fn picture_cover_clipped(
         &mut self,
         path: &std::path::Path,
@@ -5434,9 +4990,6 @@ impl<H> Canvas<H> {
         drawn
     }
 
-    /// `picture_cover_clipped` with the top corners of `rect` `radius` round (a banner at the
-    /// top of a rounded panel); its bottom is wherever `clip` cuts it. When `fade_from` is
-    /// `Some(from)`, fades out downwards (eased) from `from` to the bottom of `rect`.
     pub fn picture_cover_round_top(
         &mut self,
         path: &std::path::Path,
@@ -5459,12 +5012,6 @@ impl<H> Canvas<H> {
         drawn
     }
 
-    /// Song select's card picture of the map picture at `path` over all of `[x, y, w, h]`: the
-    /// picture's middle strip, cut to it, tinted by `tint`, its colour going to grey across it from
-    /// `greys`' first at its left edge to the second at its right (0: all its colour). `come`:
-    /// from where to where across it (0 its left edge, 1 its right) the picture comes in out of
-    /// nothing, eased, none of it shown left of the first; None, all of it shown. Asks for it;
-    /// false while it isn't in (nothing drawn).
     pub fn card_picture(
         &mut self,
         path: &std::path::Path,
@@ -5478,7 +5025,6 @@ impl<H> Canvas<H> {
         self.card_picture_keyed(&key, path, rect, tint, radius, greys, come)
     }
 
-    /// `card_picture`, its key (`path_picture_key`) worked out already.
     #[allow(clippy::too_many_arguments)]
     pub fn card_picture_keyed(
         &mut self,
@@ -5495,15 +5041,11 @@ impl<H> Canvas<H> {
         let Some(slot) = slot else {
             return false;
         };
-        // Covering the rect: as tall as it, or as wide when it's wider for its height than a strip.
         let (sw, sh) = if w > h * CARD_ASPECT {
             (w, w / CARD_ASPECT)
         } else {
             (h * CARD_ASPECT, h)
         };
-        // Only the rect is drawn, its corners `radius` round: the shader shows the part of the
-        // strip under it, from how much of the strip's width (`k`) or height (`-k`) that is. Both
-        // that and the 1 beside it are scaled to pixels on the way, so their ratio is `k` again.
         let k = if w > h * CARD_ASPECT {
             -(h / sh)
         } else {
@@ -5523,8 +5065,6 @@ impl<H> Canvas<H> {
         true
     }
 
-    /// A box with corners `radius` round, its fill going from `left` at its left edge to
-    /// `right` at its right in one smooth sweep (one shape: no seams between bands).
     pub fn shade_across(
         &mut self,
         [x, y]: [f32; 2],
@@ -5543,9 +5083,6 @@ impl<H> Canvas<H> {
         });
     }
 
-    /// As `shade_across`, the sweep eased in and out: where it starts and ends it runs level, so
-    /// no edge shows against a plain part of its colour on either side of it (a straight sweep
-    /// meeting a plain part showed a line there).
     pub fn shade_eased(
         &mut self,
         [x, y]: [f32; 2],
@@ -5564,11 +5101,6 @@ impl<H> Canvas<H> {
         });
     }
 
-    /// `fill` over `[x, y]`, `[w, h]`, darker towards its edges up to `edge`'s alpha (of
-    /// `fill`'s colour): eased in from each side over a fifth of its width, and in eight steps
-    /// from the top and the bottom over 16% of its height, half as strong (`style::ground`). One
-    /// shape draws each pixel once where a tint and shades and bands over it drew it some three
-    /// times, which on a slow graphics chip was a good part of song select's frame.
     pub fn ground_shade(&mut self, [x, y]: [f32; 2], [w, h]: [f32; 2], fill: [f32; 4], edge: f32) {
         let mut border = fill;
         border[3] = edge;
@@ -5582,8 +5114,6 @@ impl<H> Canvas<H> {
         });
     }
 
-    /// As `shade_eased`, also fading out downwards (eased) from `whole` (0 to 1 of `h`) to the
-    /// bottom edge, in one shape.
     pub fn shade_eased_fade_down(
         &mut self,
         [x, y]: [f32; 2],
@@ -5603,19 +5133,15 @@ impl<H> Canvas<H> {
         });
     }
 
-    /// Asks for the card picture of the map picture at `path` without drawing it, so it's in
-    /// before its card comes into view.
     pub fn want_card(&mut self, path: &std::path::Path) {
         self.ask_card(&path_picture_key(path), path, false);
     }
 
-    /// `want_card`, its key (`path_picture_key`) worked out already.
     pub fn want_card_keyed(&mut self, key: &str, path: &std::path::Path) {
         self.ask_card(key, path, false);
     }
 
     fn ask_card(&mut self, key: &str, path: &std::path::Path, drawn: bool) {
-        // Looked up by key, not along the list: it holds a hundred and more a frame.
         match self.card_index.get(key) {
             Some(&i) => self.cards_wanted[i].2 |= drawn,
             None => {
@@ -5627,18 +5153,14 @@ impl<H> Canvas<H> {
         }
     }
 
-    /// The average colour of the card picture of the map picture at `path`, once known.
     pub fn card_colour(&self, path: &std::path::Path) -> Option<[f32; 3]> {
         self.card_colour_keyed(&path_picture_key(path))
     }
 
-    /// `card_colour` by its picture key (`path_picture_key`).
     pub fn card_colour_keyed(&self, key: &str) -> Option<[f32; 3]> {
         self.card_colours.get(key).copied()
     }
 
-    /// Where an animated picture `file` is to be in its frames this frame: `since` ms into them
-    /// (they loop). A still picture leaves it be.
     pub fn picture_time(&mut self, file: &str, since: f64) {
         let key = file.to_ascii_lowercase();
         if !self.picture_times.iter().any(|(k, _)| *k == key) {
@@ -5646,8 +5168,6 @@ impl<H> Canvas<H> {
         }
     }
 
-    /// `name`'s profile picture, round, centred on (`x`, `y`) with radius `r`; until it's here
-    /// (and without one) their initial on a disc of `colour`.
     pub fn avatar(&mut self, name: &str, x: f32, y: f32, r: f32, colour: u32, a: f32) {
         let key = name.to_ascii_lowercase();
         let slot = self.avatar_slots.get(&key).copied();
@@ -5682,7 +5202,6 @@ impl<H> Canvas<H> {
         }
     }
 
-    /// A skin image stretched over the box centred on (`x`, `y`), `hw` by `hh` either side.
     pub fn sprite_box(&mut self, sprite: Sprite, x: f32, y: f32, hw: f32, hh: f32, tint: [f32; 4]) {
         self.shapes.push(Shape {
             center: [x, y],
@@ -5701,7 +5220,6 @@ impl<H> Canvas<H> {
         self.begin_space_sized(h, TextSizes::SAME)
     }
 
-    /// `begin_space`, its text coming out as `text` says (`TextSizes`).
     pub fn begin_space_sized(&mut self, h: f32, text: TextSizes) -> Space {
         self.begin_space_in(h, text, f32::INFINITY)
     }
@@ -5738,7 +5256,6 @@ impl<H> Canvas<H> {
         self.height = h.max(1.0);
         self.left = left;
         self.mouse = (self.mouse.0 / scale - left, self.mouse.1 / scale);
-        // Render pixels per unit: a unit of the space is `scale` of the screen's.
         if grid > 0.0 {
             FRAME.with(|f| f.grid.set(grid * scale));
         }
@@ -5774,9 +5291,6 @@ impl<H> Canvas<H> {
         TEXT_SIZES.with(|t| t.set(space.text));
     }
 
-    /// Scales what was drawn since shape `start` (and click `hits`, text field `regions`) `k`
-    /// times about the top left corner, then moves it `dx` right: shapes, clicks, clips and the
-    /// text fields' places.
     pub(crate) fn rescale_since(
         &mut self,
         start: usize,
@@ -5785,8 +5299,6 @@ impl<H> Canvas<H> {
         k: f32,
         dx: f32,
     ) {
-        // A space of the screen's own size (song select's Legacy layout every frame) maps
-        // everything onto itself: nothing to go through.
         if k == 1.0 && dx == 0.0 {
             return;
         }
@@ -5930,12 +5442,9 @@ impl<H> Canvas<H> {
         self.fade_between(start, end, alpha, dim);
     }
 
-    /// As `fade_since`, for the shapes from `start` up to (not including) `end` only.
     pub fn fade_between(&mut self, start: usize, end: usize, alpha: f32, dim: f32) {
         let end = end.min(self.shapes.len());
         for sh in &mut self.shapes[start.min(end)..end] {
-            // Map and card pictures store shader parameters in `border` (vertical fade range,
-            // greyness/arrival sweep) rather than a colour.
             let border_is_params = sh.params[3] < -PICTURE_BASE + 0.5;
             let cols: &mut [&mut [f32; 4]] = if border_is_params {
                 &mut [&mut sh.fill]
@@ -5962,10 +5471,6 @@ impl<H> Canvas<H> {
         });
     }
 
-    /// A visible insertion point, including an empty focused field: a thin beam. With animations
-    /// on it blinks (`CARET_BLINK_MS` on, as long off) once it rests, steady again on every move
-    /// and after `CARET_BLINK_STOP_MS`, and a move leaves a trail behind it (`CaretTrail`): its
-    /// leading edge gets there in `CARET_TRAIL_MS.0`, its trailing one in `CARET_TRAIL_MS.1`.
     pub fn caret(&mut self, x: f32, y: f32, size: f32, color: [f32; 4]) {
         let (top, h) = (y - 1.0, Self::text_height(size) + 2.0);
         if !animations() {
@@ -5976,7 +5481,6 @@ impl<H> Canvas<H> {
         let (edges, moved) = CARET.with(|c| c.borrow_mut().step(x, top, now));
         let [left, right] = edges;
         if right - left > CARET_W + 0.5 {
-            // The trail: from clear at its far end to the caret's colour at the caret.
             let [r, g, b, a] = color;
             let fade = [r, g, b, 0.0];
             let near = [r, g, b, a * CARET_TRAIL_ALPHA];
@@ -6005,7 +5509,6 @@ impl<H> Canvas<H> {
         let first = self.shapes.len();
         let texts = self.texts.len();
         let mut cx = x;
-        // As tall as it comes out in this space, centred on the line `size` takes.
         let shown = shown_text_size(size);
         let y = y + (size - shown) / 2.0;
         let scale = custom::scale(shown);
@@ -6076,11 +5579,9 @@ impl<H> Canvas<H> {
         let mut cx = x;
         let first = self.shapes.len();
         if !self.audit {
-            // One quad per character, as wide as its glyph; the shader fills in its font pixels.
             for ch in s.chars() {
                 let i = font::index_for(ch, script);
                 let cols = font::columns(i) as f32;
-                // Blank (space): nothing to draw.
                 if i != 0 {
                     let half = [px * cols / 2.0, px * 3.5];
                     self.shapes.push(Shape {
@@ -6096,7 +5597,6 @@ impl<H> Canvas<H> {
             }
             return cx - x;
         }
-        // Layout checks (and their CPU-drawn pictures) see each font pixel run as its own rect.
         for ch in s.chars() {
             let i = font::index_for(ch, script);
             if let Some(bitmap) = font::chinese_pixels(i) {
@@ -6212,7 +5712,6 @@ impl<H> Canvas<H> {
         s.len()
     }
 
-    /// Wraps at whitespace when possible and at glyph boundaries for words wider than the line.
     pub(crate) fn wrap_words(size: f32, width: f32, text: &str) -> Vec<String> {
         let mut out = Vec::new();
         let mut line = String::new();
@@ -6293,7 +5792,6 @@ impl<H> Canvas<H> {
         self.text(right - w, y, size, color, s);
     }
 
-    /// `s` as it fits in `max_w` at `size`: whole, or cut short with "...".
     pub fn fit(size: f32, max_w: f32, s: &str) -> String {
         if Self::text_width(size, s) <= max_w {
             return s.to_string();
@@ -6308,7 +5806,6 @@ impl<H> Canvas<H> {
         )
     }
 
-    /// Like `fit`, but keeps the end (what is being typed) and cuts the start.
     pub fn fit_end(size: f32, max_w: f32, s: &str) -> String {
         if Self::text_width(size, s) <= max_w {
             return s.to_string();
@@ -6317,7 +5814,6 @@ impl<H> Canvas<H> {
         if max_w < dots + Self::char_width(size) {
             return String::new();
         }
-        // The longest end that fits after the dots.
         let room = max_w - dots;
         let start = s
             .char_indices()
@@ -6327,10 +5823,7 @@ impl<H> Canvas<H> {
         format!("...{}", &s[start..])
     }
 
-    /// A line of key hints ("Enter play  Esc back"; items apart by two or more spaces) as it
-    /// fits in `max_w`: the first items that fit, whole.
     pub fn fit_hints(size: f32, max_w: f32, s: &str) -> String {
-        // These name keys; a phone has none.
         if crate::mobile::active() {
             return String::new();
         }
@@ -6356,7 +5849,6 @@ impl<H> Canvas<H> {
         out
     }
 
-    /// The size to draw `s` at so it is at most `max_w` wide: `size`, or smaller down to `min`.
     pub fn fit_size(size: f32, min: f32, max_w: f32, s: &str) -> f32 {
         let w = Self::text_width(size, s);
         if w <= max_w {
@@ -6364,7 +5856,6 @@ impl<H> Canvas<H> {
         }
         let grid = text_grid();
         if grid > 0.0 && !crate::system_font::active() {
-            // Font pixels come in whole render pixels: the biggest that fits.
             let per_px = max_w / text_units(s, font_script()).max(1) as f32;
             return asked_text_size((per_px * grid).floor().max(1.0) / grid * 7.0).max(min);
         }
@@ -6374,8 +5865,6 @@ impl<H> Canvas<H> {
 
 #[cfg(test)]
 mod tests {
-    /// A space as tall as the screen (song select's Legacy layout) puts everything drawn in it
-    /// back where it was drawn; a taller one scales it down onto the screen.
     #[test]
     fn a_space_of_the_screens_own_size_leaves_what_is_drawn_in_it_alone() {
         let draw = |h: f32| {
@@ -6406,8 +5895,6 @@ mod tests {
         assert_eq!(clip, [45.0, 25.0, 30.0, 20.0]);
     }
 
-    /// Moving what was drawn since a point moves its clips with it (a .tko map's slices in a play
-    /// area smaller than the screen), and leaves the clips of what came before alone.
     #[test]
     fn moving_shapes_moves_their_clips_and_only_theirs() {
         let mut c = super::Canvas::<()>::default();
@@ -6420,7 +5907,6 @@ mod tests {
         c.transform_since(start, [0.0, 0.0], 0.5, 80.0, 48.0);
         assert_eq!(c.clips[0].1, [0.0, 0.0, 400.0, 480.0]);
         assert_eq!(c.clips[1].1, [125.0, 88.0, 30.0, 50.0]);
-        // The strip still holds the shape it showed.
         let s = c.shapes[start];
         let [x, y, w, h] = c.clips[1].1;
         assert!(s.center[0] - s.half[0] >= x && s.center[0] + s.half[0] <= x + w);
@@ -6432,7 +5918,6 @@ mod tests {
         let frame = [0.0, 0.0, 0.5, 1.0];
         let slice = [0.25, 0.0, 0.5, 0.25];
         let other = [0.0, 0.5, 1.0, 0.5];
-        // The frame over everything, a slice inside it: before the fix the slice was dropped.
         let got = super::flatten_clips(vec![(0..10, frame), (3..5, slice), (12..14, other)]);
         assert_eq!(
             got,
@@ -6443,7 +5928,6 @@ mod tests {
                 (12..14, other),
             ]
         );
-        // Two strips side by side inside one frame, and empty ranges left out.
         let got = super::flatten_clips(vec![
             (0..4, frame),
             (0..2, slice),
@@ -6465,11 +5949,9 @@ mod tests {
         for i in 0..10 {
             c.rect(i as f32, 0.0, 1.0, 1.0, [1.0; 4]);
             if i == 3 {
-                // Shapes 4 and 5: a strip of their own, partly outside the frame.
                 c.rect(0.0, 0.0, 1.0, 1.0, [1.0; 4]);
             }
         }
-        // 11 shapes; the strip is 5..7.
         c.clips.push((5..7, [50.0, 0.0, 100.0, 480.0]));
         c.clip_since(2, 0.0, 10.0, 120.0, 100.0);
         let mut got = c.clips.clone();
@@ -6482,7 +5964,6 @@ mod tests {
                 (7..11, [0.0, 10.0, 120.0, 100.0]),
             ]
         );
-        // Without inner clips it's one range, as before.
         let mut c = super::Canvas::<()>::default();
         c.rect(0.0, 0.0, 1.0, 1.0, [1.0; 4]);
         c.clip_since(0, 1.0, 2.0, 3.0, 4.0);
@@ -6549,7 +6030,6 @@ mod tests {
         use super::bg_window;
         assert_eq!(bg_window(1.0, 0.5, 1.0, [0.0; 2]), [0.0, 0.25, 1.0, 0.75]);
         assert_eq!(bg_window(1.0, 1.0, 2.0, [0.0; 2]), [0.25, 0.25, 0.75, 0.75]);
-        // The picture moves right: the window onto it goes left.
         let [u0, _, u1, _] = bg_window(1.0, 1.0, 2.0, [0.1, 0.0]);
         assert!(
             (u0 - 0.2).abs() < 1e-6 && (u1 - 0.7).abs() < 1e-6,
@@ -6565,7 +6045,6 @@ mod tests {
             (10, 4),
             "never bigger than the picture"
         );
-        // A flat picture stays flat; a bright half bleeds into the dark one.
         let flat = super::shrink_blur(&[90; 64 * 32 * 2], 64, 32, 2, 16, 8);
         assert!(flat.iter().all(|&v| v == 90));
         let half: Vec<u8> = (0..64 * 32)
@@ -6582,10 +6061,8 @@ mod tests {
     #[test]
     fn a_present_mode_the_renderer_lacks_falls_back_like_the_renderer_does() {
         use super::PresentChoice::*;
-        // OpenGL on Linux: vsync only.
         assert_eq!(Mailbox.within(&[Fifo]), Fifo);
         assert_eq!(Immediate.within(&[Fifo]), Fifo);
-        // Windows' OpenGL: no mailbox.
         assert_eq!(Mailbox.within(&[Fifo, Immediate]), Immediate);
         assert_eq!(Immediate.within(&[Fifo, Mailbox, Immediate]), Immediate);
     }
@@ -6595,11 +6072,9 @@ mod tests {
     #[test]
     fn accents_tint_the_greys_and_round_trip() {
         use super::*;
-        // Pink: the blue cast turns pink, brightness stays.
         let [r, g, b] = tint_grey(0x6f6f86, 0xFF5FA2).unwrap();
         assert!(r > b && b > g, "{r} {g} {b}");
         assert!(((r + g + b) / 3.0 - (0x6f as f32 + 0x17 as f32 / 3.0) / 255.0).abs() < 0.01);
-        // White, black, notes and other colours aren't the greys.
         for hex in [0xffffff, 0x000000, 0x438EAD, 0xFFD34D, 0x2b2433] {
             assert!(tint_grey(hex, 0xFF5FA2).is_none(), "{hex:06x}");
         }
@@ -6668,7 +6143,6 @@ mod tests {
         square(&mut c);
         c.blur_since(0, 0.5);
         assert_eq!(c.blur, Some((0..2, 0.5)));
-        // A later call from inside it takes the shapes since in.
         square(&mut c);
         c.blur_since(2, 2.0);
         assert_eq!(c.blur, Some((0..3, 1.0)), "strength at most 1");
@@ -6687,7 +6161,6 @@ mod tests {
             let [across, up] = gauss_steps(small, div, sigma_px);
             assert_eq!((across[1], up[0]), (0.0, 0.0), "one axis each");
             assert_eq!(across[2], up[2]);
-            // 7 steps each way reach about 3 sigmas, and steps are at least a texel.
             let sigma_steps = (1.0 / (2.0 * across[2])).sqrt();
             assert!(7.0 / sigma_steps >= 2.0, "{small:?}: {sigma_steps}");
             assert!(across[0] * small.0 as f32 >= 1.0 - 1e-5);
@@ -6746,7 +6219,6 @@ mod tests {
         let shallow = |reads: &[usize], stmts: &[naga::Statement]| -> usize {
             stmts.iter().map(|s| evaluated(reads, s)).sum()
         };
-        // Nothing is read unconditionally at the function's top level.
         assert_eq!(shallow(&sharp_reads, &fs.body), 0);
         assert_eq!(shallow(&blur_reads, &fs.body), 0);
         let (accept, reject) = fs
@@ -6757,10 +6229,8 @@ mod tests {
                 _ => None,
             })
             .expect("top-level blur check");
-        // Fully blurred (`z >= 1.0`): reads only the blurred copy, never the sharp one.
         assert_eq!(shallow(&blur_reads, accept), 2);
         assert_eq!(shallow(&sharp_reads, accept), 0);
-        // Sharp or blending (`else`): reads the sharp copy, and blurred only inside `z > 0.0`.
         assert_eq!(shallow(&sharp_reads, reject), 2);
         assert_eq!(shallow(&blur_reads, reject), 0);
         let inner_accept = reject
@@ -6906,8 +6376,6 @@ mod quad_pad_tests {
         assert!(!src.contains("QUAD_"));
     }
 
-    /// The shader's coverage is `clamp(0.5 - d, 0, 1)`: zero from half a pixel out, so the margin
-    /// never cuts off a pixel that is drawn (it could be 0.5, `QUAD_EDGE_PAD`).
     #[test]
     fn a_plain_shapes_quad_reaches_past_everything_it_draws() {
         let ppu = 1.5;
@@ -6920,7 +6388,6 @@ mod quad_pad_tests {
                 let (ex, ey) = (b[0] + pad, b[1] + pad);
                 for k in 0..=40 {
                     let t = k as f32 / 40.0;
-                    // Along the quad's edges and out past its corners.
                     for p in [
                         [ex, (2.0 * t - 1.0) * ey],
                         [(2.0 * t - 1.0) * ex, ey],
@@ -6959,7 +6426,6 @@ mod quad_pad_tests {
         );
     }
 
-    /// The octagon the vertex shader lays round a circle's quad, as its corners.
     fn octagon(reach_px: f32) -> [[f32; 2]; 8] {
         std::array::from_fn(|k| {
             let a = (k as f32 + 0.5) * std::f32::consts::FRAC_PI_4;
@@ -6970,9 +6436,6 @@ mod quad_pad_tests {
         })
     }
 
-    /// Every pixel a circle draws anything on is inside its octagon: the octagon holds the disc
-    /// the square quad's margin reached, and the shader's coverage (and a glow's falloff) is zero
-    /// beyond that disc.
     #[test]
     fn a_circles_octagon_holds_everything_the_circle_draws() {
         let ppu = 2.25;
@@ -6987,7 +6450,6 @@ mod quad_pad_tests {
                 for step in 0..720 {
                     let a = step as f32 * std::f32::consts::PI / 360.0;
                     let at_edge = [reach * a.cos(), reach * a.sin()];
-                    // Inside every side of the octagon: no corner cuts the disc off.
                     for k in 0..8 {
                         let (p, q) = (corners[k], corners[(k + 1) % 8]);
                         let cross = (q[0] - p[0]) * (at_edge[1] - p[1])
@@ -7049,7 +6511,6 @@ mod quad_pad_tests {
             (area - octagon_area).abs() < 1e-2,
             "{area} against {octagon_area}"
         );
-        // The vertices past the quad's four repeat its last, so a plain quad is unchanged.
         assert_eq!(
             (0..8u32).map(|vi| vi.min(3)).collect::<Vec<_>>(),
             [0, 1, 2, 3, 3, 3, 3, 3]
@@ -7086,9 +6547,6 @@ mod quad_pad_tests {
 mod shape_limit_tests {
     use super::*;
 
-    /// Where in its image (in the image's own pixels) the sprite shape `sh` drawn over the atlas
-    /// rect for `[x0, y0, w, h]` of it samples at screen point `p`, as the shader works it out;
-    /// None where it draws nothing.
     fn sampled(sh: &Shape, part: [f32; 4], p: [f32; 2]) -> Option<[f32; 2]> {
         let (sin, cos) = sh.angle.sin_cos();
         let (dx, dy) = (p[0] - sh.center[0], p[1] - sh.center[1]);
@@ -7105,17 +6563,13 @@ mod shape_limit_tests {
     #[test]
     fn the_background_draws_the_ground_only_where_it_looks_the_same() {
         let mut c = Canvas::<()>::default();
-        // Something clear first (a fade at rest), then the ground, then the rest.
         c.rect(0.0, 0.0, 10.0, 10.0, [1.0, 1.0, 1.0, 0.0]);
         c.ground_shade([0.0, 0.0], [854.0, 480.0], [0.04, 0.05, 0.08, 0.72], 0.6);
         c.rect(10.0, 10.0, 100.0, 100.0, [0.1, 0.1, 0.1, 0.94]);
         let s = &c.shapes;
-        // Over an opaque background with nothing in the way: the ground is the background's.
         assert_eq!(foldable_ground(s, Some(1.0), &[], None, false), Some(1));
-        // A background fading in over the clear colour, or none: its shape draws it.
         assert_eq!(foldable_ground(s, Some(0.6), &[], None, false), None);
         assert_eq!(foldable_ground(s, None, &[], None, false), None);
-        // Cut (scissored or blurred), the opaque rect, or something drawn between.
         let cut = |r: std::ops::Range<usize>| [r];
         assert_eq!(foldable_ground(s, Some(1.0), &cut(1..3), None, false), None);
         assert_eq!(
@@ -7124,7 +6578,6 @@ mod shape_limit_tests {
         );
         assert_eq!(foldable_ground(s, Some(1.0), &[], Some(1), false), None);
         assert_eq!(foldable_ground(s, Some(1.0), &[], None, true), None);
-        // Anything seen before it: drawn as it was.
         let mut under = Canvas::<()>::default();
         under.rect(0.0, 0.0, 10.0, 10.0, [1.0, 1.0, 1.0, 0.5]);
         under.ground_shade([0.0, 0.0], [854.0, 480.0], [0.04, 0.05, 0.08, 0.72], 0.6);
@@ -7132,7 +6585,6 @@ mod shape_limit_tests {
             foldable_ground(&under.shapes, Some(1.0), &[], None, false),
             None
         );
-        // What the GPU gets: the folded ground drawn by nothing else, the rest as they were.
         let mut out = Vec::new();
         assert!(drawn_shapes(s, &PerSprite::default(), Some(1), &mut out));
         assert!(out[1].fill[3] == 0.0 && out[1].border[3] == 0.0);
@@ -7143,7 +6595,6 @@ mod shape_limit_tests {
 
     #[test]
     fn a_trimmed_sprite_samples_its_image_where_the_whole_one_did() {
-        // A 100x50 image of which [10, 5]..[70, 35] was kept, drawn turned and mirrored.
         let (iw, ih) = (100.0, 50.0);
         let kept = [10.0, 5.0, 60.0, 30.0];
         let mut trims = PerSprite::<[f32; 4]>::default();
@@ -7186,7 +6637,6 @@ mod shape_limit_tests {
         ] {
             let mut out = Vec::new();
             assert!(trim_sprites(&[plain, whole, other], &trims, &mut out));
-            // Only the trimmed image's shape changes.
             let bytes = bytemuck::bytes_of::<Shape>;
             assert!(bytes(&out[0]) == bytes(&plain) && bytes(&out[2]) == bytes(&other));
             let cut = out[1];
@@ -7203,7 +6653,6 @@ mod shape_limit_tests {
                             (a[0] - b[0]).abs() < 1e-2 && (a[1] - b[1]).abs() < 1e-2,
                             "{p:?}: {a:?} vs {b:?}"
                         ),
-                        // What the cut shape leaves out is the clear outside the kept part.
                         (Some(a), None) => assert!(
                             a[0] <= kept[0] + 1e-2
                                 || a[1] <= kept[1] + 1e-2
@@ -7217,7 +6666,6 @@ mod shape_limit_tests {
                 }
             }
         }
-        // A skin without margins anywhere sends the shapes up as they are.
         let mut out = Vec::new();
         assert!(!trim_sprites(&[plain], &PerSprite::default(), &mut out));
         assert!(out.is_empty());
@@ -7231,7 +6679,6 @@ mod shape_limit_tests {
         assert!(img.is_valid());
         let (sw, sh) = blurred_size(w, h);
         let (cw, ch) = BgImage::chroma_size(w, h);
-        // What the render thread made of it when it went up, made ahead.
         assert_eq!(img.luma_blur, shrink_blur(&img.luma, w, h, 1, sw, sh));
         assert_eq!(img.chroma_blur, shrink_blur(&img.chroma, cw, ch, 2, sw, sh));
         assert_eq!(
@@ -7266,7 +6713,6 @@ mod shape_limit_tests {
 
     #[test]
     fn a_frame_never_asks_for_a_bigger_buffer_than_the_card_has() {
-        // The crash: 2^22 shapes wanted 285212672 bytes of a card's 268435456.
         let max = 268_435_456;
         let limit = limit_of(max);
         assert!((limit * std::mem::size_of::<Shape>()) as u64 <= max);
@@ -7289,7 +6735,6 @@ mod shape_limit_tests {
         assert_eq!(clamped.len(), 6);
         assert_eq!(cap, 6);
         assert!(clamped.len() <= cap);
-        // Within capacity: keeps existing buffer size and all shapes.
         let (within, same_cap) = clamp_shapes_and_capacity(&shapes[..3], 6, 4);
         assert_eq!(within.len(), 3);
         assert_eq!(same_cap, 4);
@@ -7307,7 +6752,6 @@ mod shape_limit_tests {
                 base_h
             );
             assert!(custom_h <= crate::system_font::HEIGHT as u32);
-            // Shader compiles cleanly with the clamped custom height.
             let src = super::shape_shader(custom_h);
             let module = wgpu::naga::front::wgsl::parse_str(&src).expect("parses");
             wgpu::naga::valid::Validator::new(
@@ -7327,16 +6771,13 @@ mod shape_limit_tests {
     #[test]
     fn oversized_skin_atlas_is_scaled_within_gpu_texture_limit() {
         let rgba = vec![128u8; 64 * 120 * 4];
-        // Fits within limit: zero-copy, unchanged dimensions.
         let (w, h, data) = fit_atlas_rgba(64, 120, &rgba, 256);
         assert_eq!((w, h), (64, 120));
         assert!(matches!(data, std::borrow::Cow::Borrowed(_)));
-        // Exceeds limit: scaled down proportionally so both sides <= max_dim.
         let (w, h, data) = fit_atlas_rgba(64, 120, &rgba, 60);
         assert!(w <= 60 && h <= 60 && w > 0 && h > 0);
         assert_eq!((w, h), (32, 60));
         assert_eq!(data.len(), (w * h * 4) as usize);
-        // Empty or mismatched input falls back to a 1x1 transparent pixel.
         let (w, h, data) = fit_atlas_rgba(0, 0, &[], 2048);
         assert_eq!((w, h), (1, 1));
         assert_eq!(data.as_ref(), &[0u8; 4]);
@@ -7354,14 +6795,11 @@ mod shape_limit_tests {
 
     #[test]
     fn dx12_recreates_surface_only_when_frame_latency_decreases() {
-        // First configure has no existing swapchain to reset.
         assert!(!dx12_needs_surface_recreate(wgpu::Backend::Dx12, None, 1));
         assert!(!dx12_needs_surface_recreate(wgpu::Backend::Dx12, None, 2));
-        // Decreasing latency (e.g. Fifo 2 -> Immediate 1, fast_frames 4 -> 1 or 2) must recreate.
         assert!(dx12_needs_surface_recreate(wgpu::Backend::Dx12, Some(2), 1));
         assert!(dx12_needs_surface_recreate(wgpu::Backend::Dx12, Some(4), 1));
         assert!(dx12_needs_surface_recreate(wgpu::Backend::Dx12, Some(4), 2));
-        // Equal or increasing latency (resize, Immediate 1 -> fast_frames 4) reuses the swapchain.
         assert!(!dx12_needs_surface_recreate(
             wgpu::Backend::Dx12,
             Some(1),
@@ -7377,7 +6815,6 @@ mod shape_limit_tests {
             Some(1),
             2
         ));
-        // Other backends never need DX12's swapchain recreate workaround.
         for backend in [
             wgpu::Backend::Vulkan,
             wgpu::Backend::Metal,
@@ -7389,7 +6826,6 @@ mod shape_limit_tests {
     }
 }
 
-/// Swapchain `desired_maximum_frame_latency` for a present mode and `fast_frames` state.
 pub(crate) fn swapchain_frame_latency(present: PresentChoice, fast_frames: bool) -> u32 {
     match present {
         PresentChoice::Fifo => 2,
@@ -7398,14 +6834,6 @@ pub(crate) fn swapchain_frame_latency(present: PresentChoice, fast_frames: bool)
     }
 }
 
-/// Whether DX12 needs a fresh `wgpu::Surface` before `Surface::configure` with `new_latency`.
-///
-/// On DX12, wgpu's `Surface::configure` reuses the existing `IDXGISwapChain3` via `ResizeBuffers`
-/// and calls `SetMaximumFrameLatency` on it. DXGI's frame-latency waitable semaphore does not
-/// shrink when `SetMaximumFrameLatency` decreases, so lowering latency on an existing swapchain
-/// (`Fifo` 2 -> `Immediate` 1, or `fast_frames` 4 -> 1/2) cumulatively increases queued visual
-/// delay. Recreating the surface drops the old swapchain so `configure` creates a new one with a
-/// fresh waitable semaphore, keeping both low latency and `fast_frames` / `Fifo` throughput.
 pub(crate) fn dx12_needs_surface_recreate(
     backend: wgpu::Backend,
     configured_latency: Option<u32>,
@@ -7420,7 +6848,6 @@ mod font_gpu;
 
 #[cfg(all(test, feature = "gpu-tests"))]
 impl Renderer {
-    /// A renderer with no window, drawing to textures of its own (`submit_image`).
     pub(crate) fn headless(width: u32, height: u32) -> Renderer {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -7460,7 +6887,6 @@ impl Renderer {
         .unwrap()
     }
 
-    /// An image the renderer's size to draw a frame to (`submit_image`).
     pub(crate) fn new_image(&self) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("headless frame"),
@@ -7489,7 +6915,6 @@ impl Renderer {
         self.submit_to(Output::Image(image), shapes, clear, false, clips, opaque);
     }
 
-    /// A frame that does nothing but clear and submit: what a frame costs before it draws.
     pub(crate) fn empty_frame(&self, image: &wgpu::Texture) {
         let view = image.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self
@@ -7511,7 +6936,6 @@ impl Renderer {
         self.queue.submit([encoder.finish()]);
     }
 
-    /// Buffer writes (calls, bytes) since the last call.
     pub(crate) fn take_written(&self) -> (u32, u64) {
         WRITTEN.take()
     }

@@ -1,8 +1,3 @@
-//! The main menu's easter eggs, for the secret medals (`ura`): the logo that falls apart when
-//! it's tapped too much, the gold note among the background notes that has to be clicked,
-//! and the menu that turns over when both rims are hit at once. They live as long as the game
-//! runs, across visits to the menu (`State::menu_eggs`), so the menu stays upside down.
-
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
 
@@ -12,38 +7,26 @@ use crate::medals::{SPLIT_CYAN, SPLIT_RED, TEAR_CYAN, TEAR_RED};
 use crate::render::{self, VIRTUAL_HEIGHT, rgba};
 use crate::splash::hash;
 
-/// Taps on the logo that break it, and the most time between two of them (ms).
 const LOGO_TAPS: usize = 10;
 const LOGO_GAP_MS: f64 = 700.0;
-/// The logo breaking (ms after the last tap): its pixels fly and fall until `FALL_MS`, it's gone
-/// until `GONE_MS`, comes back together by `BACK_MS`, and the screen jolts for `CRUNCH_MS`.
 const FALL_MS: f64 = 1100.0;
 const GONE_MS: f64 = 1400.0;
 const BACK_MS: f64 = 2000.0;
 const CRUNCH_MS: f64 = 180.0;
-/// What pulls the falling pixels down (units per ms²).
 const GRAVITY: f32 = 0.0007;
 
-/// Both rims at once this many times turns the menu over; a longer pause than `PAIR_GAP`
-/// between two starts the count again.
 const FLIP_PAIRS: u32 = 10;
 const PAIR_GAP: Duration = Duration::from_secs(2);
-/// How long a twitch shakes, and the turn over takes (ms).
 const TWITCH_MS: f32 = 520.0;
 const TURN_MS: f32 = 1100.0;
 
-/// The stray note: how long before it comes (the first time, and again after a miss or a burst;
-/// ms of menu), how soon the next one comes once one is caught, its size, how many in a row it
-/// takes, and how long it may take to show before it's given up on (no song, notes off).
 const FIRST_MS: (f64, f64) = (40_000.0, 120_000.0);
 const AGAIN_MS: (f64, f64) = (90_000.0, 240_000.0);
 const NEXT_MS: (f64, f64) = (1_500.0, 4_000.0);
 const STRAY_R: f32 = 13.0;
 const CATCHES: u32 = 3;
 const LOST_MS: f64 = 20_000.0;
-/// How long a catch short of the last bursts (ms).
 const CATCH_MS: f64 = 350.0;
-/// The confetti a caught note bursts into: pieces and how long they last (ms).
 const CONFETTI: u32 = 48;
 const CONFETTI_MS: f64 = 1500.0;
 
@@ -52,7 +35,6 @@ const DON: u32 = 0xeb452c;
 const KAT: u32 = 0x44b9e3;
 const INK: u32 = 0x1c1c28;
 
-/// Eases into place, overshooting a little first.
 fn ease_out_back(k: f32) -> f32 {
     let (c1, c3) = (1.70158, 2.70158);
     let k = k - 1.0;
@@ -60,12 +42,10 @@ fn ease_out_back(k: f32) -> f32 {
 }
 
 pub struct MenuEggs {
-    /// Time spent in the menu (ms), the eggs' clock.
     clock: f64,
     pub logo: LogoEgg,
     pub flip: FlipEgg,
     pub stray: StrayNote,
-    /// Where the menu's shapes start this frame, for the turn.
     start: usize,
 }
 
@@ -87,19 +67,15 @@ impl MenuEggs {
         }
     }
 
-    /// Before the menu draws anything this frame.
     pub fn begin(&mut self, c: &Canvas) {
         self.clock += f64::from(c.dt_ms);
         self.start = c.shapes.len();
     }
 
-    /// The logo of the top bar (`settings::brand_with`).
     pub fn draw_logo(&mut self, c: &mut Canvas, x: f32, y: f32, size: f32) {
         self.logo.draw(c, self.clock, x, y, size);
     }
 
-    /// After the menu drew everything: the logo's hit area, the stray note's (where no button
-    /// lies) and its burst, and the whole menu turned as the flip has it.
     pub fn end(&mut self, c: &mut Canvas) {
         let [x, y, size] = crate::settings::BRAND_LOGO;
         c.hit(x, y, size, size, Hit::MenuLogo);
@@ -134,9 +110,7 @@ impl MenuEggs {
 
 #[derive(Default)]
 pub struct LogoEgg {
-    /// The taps so far (egg clock), each soon after the one before.
     taps: Vec<f64>,
-    /// When it broke, while it's broken.
     broken: Option<f64>,
 }
 
@@ -157,7 +131,6 @@ impl LogoEgg {
         true
     }
 
-    /// How hard the logo glitches from the taps, 0 to 1: more with each, fading when let be.
     fn strain(&self, now: f64) -> f32 {
         let Some(&last) = self.taps.last() else {
             return 0.0;
@@ -166,7 +139,6 @@ impl LogoEgg {
         self.taps.len() as f32 / LOGO_TAPS as f32 * fade
     }
 
-    /// The screen's jolt as it snaps back together, 1 to 0.
     fn crunch(&self, now: f64) -> Option<f32> {
         let t = now - self.broken? - BACK_MS;
         (0.0..CRUNCH_MS)
@@ -189,7 +161,6 @@ impl LogoEgg {
         }
         let px = size / 32.0;
         let frame = (now / 45.0) as u32;
-        // Split into the logo's glitch colours behind it, further the harder it's tapped.
         for (side, colour) in [(-1.0, SPLIT_RED), (1.0, SPLIT_CYAN)] {
             let dx = side * (0.6 + 2.4 * strain) * px;
             crate::logo::draw_each(c, x + dx, y, size, |_, _, col| {
@@ -200,7 +171,6 @@ impl LogoEgg {
                 })
             });
         }
-        // Rows torn sideways, a few at a time, in the tear colours.
         crate::logo::draw_each(c, x, y, size, |_, row, col| {
             let band = row / 3;
             let torn = hash(band, frame, 77) < strain * 0.55;
@@ -219,7 +189,6 @@ impl LogoEgg {
     }
 }
 
-/// The broken logo `t` ms after the last tap: pixels flung out and falling, then flying back.
 fn draw_broken(c: &mut Canvas, t: f32, x: f32, y: f32, size: f32) {
     if !render::animations() {
         return;
@@ -234,7 +203,6 @@ fn draw_broken(c: &mut Canvas, t: f32, x: f32, y: f32, size: f32) {
         } else if t < GONE_MS as f32 {
             return None;
         } else {
-            // From where it fell, every pixel landing at once.
             let k = (t - GONE_MS as f32) / (BACK_MS - GONE_MS) as f32;
             let left = 1.0 - ease_out_back(k);
             let (d, a) = fall(FALL_MS as f32);
@@ -250,14 +218,10 @@ fn draw_broken(c: &mut Canvas, t: f32, x: f32, y: f32, size: f32) {
 
 #[derive(Default)]
 pub struct FlipEgg {
-    /// The last rim hit not yet paired: its side and when.
     rim: Option<(i32, Instant)>,
-    /// Both rims at once so far, and when last.
     pairs: u32,
     last_pair: Option<Instant>,
-    /// When it last twitched (egg clock).
     twitched: f64,
-    /// When it turned over: it stays so.
     turned: Option<f64>,
 }
 
@@ -266,7 +230,6 @@ impl FlipEgg {
         if self.turned.is_some() {
             return false;
         }
-        // Together as a big note's two hits are.
         let window = Duration::from_secs_f64(taiko_logic::sim::STRONG_WINDOW / 1000.0);
         match self.rim.take() {
             Some((first, then))
@@ -291,7 +254,6 @@ impl FlipEgg {
         false
     }
 
-    /// How far the menu is turned now (radians, clockwise).
     fn angle(&self, now: f64) -> f32 {
         if let Some(at) = self.turned {
             if !render::animations() {
@@ -304,7 +266,6 @@ impl FlipEgg {
         if self.pairs == 0 || !(0.0..TWITCH_MS).contains(&t) || !render::animations() {
             return 0.0;
         }
-        // A jolt one way and back, bigger with each pair, as a hint.
         let amp = 0.012 + 0.007 * self.pairs as f32;
         let side = if self.pairs.is_multiple_of(2) {
             1.0
@@ -316,23 +277,15 @@ impl FlipEgg {
 }
 
 enum Stray {
-    /// Not here; comes at this time, `caught` in a row so far.
     Waiting { at: f64, caught: u32 },
-    /// One of the song's notes on a route, gold, since `since`; `seen` once it showed.
     Riding { caught: u32, since: f64, seen: bool },
-    /// Caught at `at`, the `caught`th in a row; the last bursts into confetti.
     Popped { at: f64, caught: u32 },
 }
 
-/// The stray note: now and then one of the song's notes riding the menu's routes turns gold
-/// (`menu_notes::Gold`). Clicked before it reaches the end of its route, it bursts and the next
-/// comes soon after on another; missed, the run starts over. Three in a row make the egg.
 pub struct StrayNote {
     state: Stray,
     rng: u32,
-    /// Where it was last drawn.
     pos: [f32; 2],
-    /// Its note on the routes.
     pub gold: crate::menu_notes::Gold,
 }
 
@@ -350,13 +303,11 @@ impl StrayNote {
         self.gold = Default::default();
     }
 
-    /// Whether it's on the screen to be clicked.
     #[cfg(test)]
     pub fn shown(&self) -> bool {
         matches!(self.state, Stray::Riding { seen: true, .. }) && self.gold.at.is_some()
     }
 
-    /// How many were caught in a row.
     #[cfg(test)]
     pub fn caught(&self) -> u32 {
         match self.state {
@@ -366,7 +317,6 @@ impl StrayNote {
         }
     }
 
-    /// Brings it in now (tests, and the next frame).
     #[cfg(test)]
     pub fn come_now(&mut self) {
         let caught = self.caught();
@@ -392,12 +342,9 @@ impl StrayNote {
         caught == CATCHES
     }
 
-    /// After the routes were drawn this frame (`menu_notes::draw`), over the rest of the menu:
-    /// what it does next, its burst, and its hit area where no button lies.
     fn draw(&mut self, c: &mut Canvas, now: f64) {
         match self.state {
             Stray::Waiting { at, caught } => {
-                // It's all movement: with animations off it doesn't come.
                 if now >= at && render::animations() {
                     let route = (self.random() * 3.0) as usize % 3;
                     self.gold = crate::menu_notes::Gold {
@@ -421,16 +368,12 @@ impl StrayNote {
                     self.pos = at;
                     let r = STRAY_R + 6.0;
                     let area = [at[0] - r, at[1] - r, 2.0 * r, 2.0 * r];
-                    // Only on the screen (its route starts past the right edge), and never
-                    // over a button: a click there is the button's.
                     let on_screen = (0.0..c.width).contains(&at[0]);
                     if on_screen && !c.hits.iter().any(|h| overlap(h.rect, area)) {
                         c.hit(area[0], area[1], area[2], area[3], Hit::StrayNote);
                     }
                 }
-                // Gone past the end of its route: missed, the run starts over.
                 None if *seen => self.wait(AGAIN_MS, now, 0),
-                // It never came: no song, or the notes are off.
                 None if now - since > LOST_MS => self.wait(AGAIN_MS, now, caught),
                 None => {}
             },
@@ -451,12 +394,10 @@ impl StrayNote {
     }
 }
 
-/// Whether two rectangles (x, y, w, h) overlap.
 fn overlap(a: [f32; 4], b: [f32; 4]) -> bool {
     a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
 }
 
-/// A catch short of the last: a gold ring spreading out, `k` of the way.
 fn burst(c: &mut Canvas, [x, y]: [f32; 2], k: f32) {
     c.ring(
         x,
@@ -468,8 +409,6 @@ fn burst(c: &mut Canvas, [x, y]: [f32; 2], k: f32) {
     c.glow(x, y, STRAY_R * (1.0 - k), 8.0, rgba(GOLD, 0.6 * (1.0 - k)));
 }
 
-/// The stray note: a gold don note with eyes looking where it goes, glinting, a few sparks
-/// behind it.
 pub fn draw_stray(c: &mut Canvas, x: f32, y: f32, now: f32, look: f32, squash: f32) {
     let r = STRAY_R;
     for i in 0..4 {
@@ -493,7 +432,6 @@ pub fn draw_stray(c: &mut Canvas, x: f32, y: f32, now: f32, look: f32, squash: f
         c.circle(ex, y - 1.5, 2.6, rgba(0xffffff, 1.0), [0.0; 4], 0.0);
         c.circle(ex + look * 0.9, y - 1.3, 1.3, rgba(INK, 1.0), [0.0; 4], 0.0);
     }
-    // A glint sweeping over it now and then.
     let glint = (now / 1300.0).fract();
     if glint < 0.2 {
         let gx = x - r + 2.0 * r * glint / 0.2;
@@ -504,7 +442,6 @@ pub fn draw_stray(c: &mut Canvas, x: f32, y: f32, now: f32, look: f32, squash: f
     }
 }
 
-/// A caught note's burst, `t` ms in.
 fn confetti(c: &mut Canvas, [x, y]: [f32; 2], t: f32, seed: u32) {
     if t < 300.0 {
         let k = t / 300.0;
@@ -533,24 +470,18 @@ fn confetti(c: &mut Canvas, [x, y]: [f32; 2], t: f32, seed: u32) {
     }
 }
 
-/// Pokes at an unknown medal's question mark that hatch it, and the most time between two.
 const POKES: u32 = 7;
 const POKE_GAP: Duration = Duration::from_millis(1500);
-/// How long a poke shakes it, and the hatching takes (ms).
 const SHAKE_MS: f32 = 260.0;
 const HATCH_MS: f32 = 900.0;
 
-/// The medals screen's egg: an unknown medal's question mark poked until it cracks open.
 #[derive(Default)]
 pub struct Curiosity {
-    /// The medal being poked (its id), how often, and when last.
     poking: Option<(String, u32, Instant)>,
-    /// The medal that hatched, and when.
     hatched: Option<(String, Instant)>,
 }
 
 impl Curiosity {
-    /// Nothing poked: rows outside a section's tab.
     pub const UNTOUCHED: Curiosity = Curiosity {
         poking: None,
         hatched: None,
@@ -616,8 +547,6 @@ impl Curiosity {
     }
 }
 
-/// `n` cracks over a question mark: jagged lines from near the middle out to the rim, the same
-/// for the same medal.
 fn cracks(c: &mut Canvas, [cx, cy]: [f32; 2], scale: f32, n: u32, id: &str) {
     let seed = id
         .bytes()
@@ -643,8 +572,6 @@ fn cracks(c: &mut Canvas, [cx, cy]: [f32; 2], scale: f32, n: u32, id: &str) {
     }
 }
 
-/// The question mark bursting `t` ms after the last poke: its shell flying apart over a flash,
-/// then a gold "!" where it was.
 fn hatch(c: &mut Canvas, [cx, cy]: [f32; 2], scale: f32, t: f32) {
     let r = 8.0 * scale;
     let k = (t / HATCH_MS).min(1.0);
@@ -703,17 +630,14 @@ mod tests {
         for i in 0..6 {
             assert!(!egg.poke("s_a", ms(i * 400)));
         }
-        // Another medal starts over, as does a long pause.
         assert!(!egg.poke("s_b", ms(2500)));
         assert!(!egg.poke("s_b", ms(5000)));
-        // Too long after the last: this one counts as the first.
         let mut t = 7000;
         for _ in 1..POKES {
             assert!(!egg.poke("s_b", ms(t)));
             t += 300;
         }
         assert!(egg.poke("s_b", ms(t)));
-        // Hatched once and for all.
         assert!(!egg.poke("s_b", ms(t + 100)));
         let mut c = Canvas::default();
         c.clear(854.0);
@@ -734,14 +658,12 @@ mod tests {
         for i in 0..9 {
             assert!(!egg.tap(f64::from(i) * 300.0));
         }
-        // Too slow: the count starts over.
         assert!(!egg.tap(9.0 * 300.0 + 800.0));
         let t = 9.0 * 300.0 + 800.0;
         for i in 1..9 {
             assert!(!egg.tap(t + f64::from(i) * 200.0));
         }
         assert!(egg.tap(t + 9.0 * 200.0));
-        // Broken, it takes no taps until it's whole again.
         assert!(!egg.tap(t + 9.0 * 200.0 + 50.0));
         assert!(egg.crunch(t + 9.0 * 200.0 + BACK_MS + 10.0).is_some());
     }
@@ -751,11 +673,9 @@ mod tests {
         let start = Instant::now();
         let ms = |t: u64| start + Duration::from_millis(t);
         let mut egg = FlipEgg::default();
-        // Further apart than a big note allows: no pair.
         assert!(!egg.kat(-1, ms(0), 0.0));
         assert!(!egg.kat(1, ms(31), 0.0));
         assert_eq!(egg.pairs, 0);
-        // The same rim twice isn't both.
         assert!(!egg.kat(1, ms(500), 0.0));
         assert!(!egg.kat(1, ms(505), 0.0));
         assert_eq!(egg.pairs, 0);
@@ -766,7 +686,6 @@ mod tests {
             assert_eq!(egg.pairs, n);
             t += 400;
         }
-        // A long pause starts the count again.
         t += 2500;
         assert!(!egg.kat(1, ms(t), 0.0));
         assert!(!egg.kat(-1, ms(t + 5), 0.0));
@@ -786,8 +705,6 @@ mod tests {
         assert!((egg.angle(1e9) - PI).abs() < 1e-4);
     }
 
-    /// A frame of the menu at song time `time`: the routes of `notes`, then `buttons`, then
-    /// the eggs.
     fn menu_frame(
         eggs: &mut MenuEggs,
         notes: &[crate::menu_notes::Ghost],
@@ -805,7 +722,6 @@ mod tests {
         c
     }
 
-    /// Frames from song time `*time` until the gold note can be clicked; None if it never can.
     fn until_gold(
         eggs: &mut MenuEggs,
         notes: &[crate::menu_notes::Ghost],
@@ -843,7 +759,6 @@ mod tests {
         for n in 1..=CATCHES {
             let c = until_gold(&mut eggs, &notes, &mut time).expect("a gold note rides in");
             assert!(eggs.stray.shown());
-            // It is one of the song's notes, where its route has it.
             let (route, at) = eggs.stray.gold.note.unwrap();
             assert!(route < 3);
             assert!(notes.iter().any(|g| g.time == at));
@@ -874,7 +789,6 @@ mod tests {
         assert!(!eggs.catch_stray());
         assert_eq!(eggs.stray.caught(), 1);
         until_gold(&mut eggs, &notes, &mut time).expect("the next comes soon");
-        // Left alone, it rides off the end of its route.
         for _ in 0..1000 {
             time += 16.0;
             menu_frame(&mut eggs, &notes, time, &[]);

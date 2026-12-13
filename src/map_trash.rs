@@ -1,39 +1,23 @@
-//! Deleting maps without losing them: a difficulty's file or a whole set's folder goes to the
-//! system's recycle bin (Windows), Trash (macOS) or freedesktop trash (Linux). Where there's
-//! none (Android), or the system won't take it (a drive without a trash of its own), it goes to
-//! a `Trash` folder of the game's own instead, each item in a folder of its own beside a note
-//! of where it came from. Nothing is ever removed for good: an item is only taken away from
-//! where it was once it's whole somewhere else.
-
 use std::path::{Path, PathBuf};
 
-/// Where deleted maps go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Bin {
-    /// The system's recycle bin, else (it won't take something) the game's own folder.
     System { fallback: Option<PathBuf> },
-    /// Only the game's own folder.
     Folder(PathBuf),
 }
 
-/// Where an item went.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Binned {
     System,
-    /// The game's own folder: the item's new path.
     Folder(PathBuf),
 }
 
-/// Why an item didn't go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// It's not there (any more).
     Missing,
-    /// It's still where it was: why (in use, no permission, no room).
     Stayed(String),
 }
 
-/// The note beside each item in the game's own folder: the path it was deleted from.
 pub const FROM_NOTE: &str = "deleted-from.txt";
 
 impl Bin {
@@ -58,12 +42,10 @@ impl Bin {
     }
 }
 
-/// Whether this platform has a recycle bin the game can put files in.
 pub const fn has_system_bin() -> bool {
     !cfg!(target_os = "android")
 }
 
-/// The game's own `Trash` folder, next to its own Songs and Skins.
 fn own_folder() -> Option<PathBuf> {
     #[cfg(target_os = "android")]
     {
@@ -75,7 +57,6 @@ fn own_folder() -> Option<PathBuf> {
     }
 }
 
-/// Moves `path` (a file or a folder) to `bin`.
 pub fn throw(bin: &Bin, path: &Path) -> Result<Binned, Failure> {
     if std::fs::symlink_metadata(path).is_err() {
         return Err(Failure::Missing);
@@ -112,10 +93,6 @@ fn to_system(_path: &Path) -> Result<(), String> {
     Err("no recycle bin here".into())
 }
 
-/// Moves `path` into a new folder of its own in `bin` (with a note of where it came from) and
-/// returns its new path. `rename`: try a plain rename first (false: copy, as across drives).
-/// A copy is checked whole before the original goes; if the original can't all go (a file in
-/// use), what of it went is put back and the copy is dropped, so it stays as it was.
 pub(crate) fn into_folder(bin: &Path, path: &Path, rename: bool) -> Result<PathBuf, Failure> {
     let stayed = |e: std::io::Error| Failure::Stayed(e.to_string());
     if std::fs::symlink_metadata(path).is_err() {
@@ -146,7 +123,6 @@ pub(crate) fn into_folder(bin: &Path, path: &Path, rename: bool) -> Result<PathB
         return Err(Failure::Stayed("the copy didn't match".into()));
     }
     if let Err(e) = remove_all(path) {
-        // Some of it may have gone: back from the copy, and the copy goes.
         let back = put_back(&to, path);
         if back.is_ok() {
             let _ = std::fs::remove_dir_all(&slot);
@@ -157,7 +133,6 @@ pub(crate) fn into_folder(bin: &Path, path: &Path, rename: bool) -> Result<PathB
     Ok(to)
 }
 
-/// A new, empty folder in `bin`, named for now.
 fn free_slot(bin: &Path) -> std::io::Result<PathBuf> {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -222,7 +197,6 @@ fn remove_all(p: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Whether `copy` holds every file of `original` at its size.
 fn same_tree(original: &Path, copy: &Path) -> bool {
     let (Ok(a), Ok(b)) = (
         std::fs::symlink_metadata(original),
@@ -250,7 +224,6 @@ fn same_tree(original: &Path, copy: &Path) -> bool {
         .all(|e| same_tree(&e.path(), &copy.join(e.file_name())))
 }
 
-/// Copies back from `copy` whatever of `original` is gone.
 fn put_back(copy: &Path, original: &Path) -> std::io::Result<()> {
     if std::fs::symlink_metadata(copy)?.is_dir() {
         std::fs::create_dir_all(original)?;
@@ -270,7 +243,6 @@ fn put_back(copy: &Path, original: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    /// A folder of its own under the temporary one, empty.
     fn temp(tag: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("taiko-rs-map-trash-{tag}-{}", std::process::id()));
@@ -279,7 +251,6 @@ mod tests {
         dir
     }
 
-    /// A set folder: two charts, music and a background in a subfolder.
     fn set(root: &Path) -> PathBuf {
         let set = root.join("1 Artist - Title");
         std::fs::create_dir_all(set.join("bg")).unwrap();
@@ -348,7 +319,6 @@ mod tests {
         assert!(moved.starts_with(root.join("trash")));
         assert_eq!(std::fs::read_to_string(&moved).unwrap(), "oni");
         assert_eq!(from_note(&moved).trim(), chart.to_string_lossy());
-        // The rest of the set stays.
         assert!(set.join("a [Easy].osu").is_file() && set.join("audio.mp3").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -415,7 +385,6 @@ mod tests {
         let root = temp("no-bin");
         let chart = root.join("x.osu");
         std::fs::write(&chart, "keep").unwrap();
-        // A file where the bin's folder would be.
         let bin = root.join("trash");
         std::fs::write(&bin, "in the way").unwrap();
         assert!(matches!(
@@ -426,8 +395,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A set whose folder can't be changed (as a file in use on Windows): it stays whole, and
-    /// the copy made of it doesn't stay in the bin.
     #[cfg(unix)]
     #[test]
     fn a_locked_set_stays_whole_and_the_bin_keeps_no_copy() {
@@ -441,7 +408,6 @@ mod tests {
             std::fs::set_permissions(&set, std::fs::Permissions::from_mode(mode)).unwrap();
         };
         lock(0o555);
-        // Root can change anything: nothing to check then.
         let writable = std::fs::write(set.join("probe"), "").is_ok();
         let chart = set.join("a [Oni].osu");
         let one = into_folder(&bin, &chart, true);
@@ -459,7 +425,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A chart open with no sharing (as osu! or an editor might hold it on Windows) stays.
     #[cfg(windows)]
     #[test]
     fn a_locked_chart_stays_where_it_was() {

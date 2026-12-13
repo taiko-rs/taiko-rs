@@ -1,13 +1,8 @@
-//! taiko.rs's own folder of custom maps (`config::custom_dir`), apart from osu!'s Songs folder:
-//! scanned whatever Songs folder is picked, looked at again like the Songs folders, and a lobby
-//! host may send a set from it. osu! sets are still downloaded into osu!'s Songs folder.
-
 use super::harness::*;
 use super::maps;
 use crate::*;
 use std::path::{Path, PathBuf};
 
-/// A Songs folder of osu!'s and taiko.rs's own custom maps folder, side by side.
 struct Folders {
     root: PathBuf,
     songs: PathBuf,
@@ -38,7 +33,6 @@ impl Drop for Folders {
     }
 }
 
-/// Writes regression chart `n` as the only map of set folder `set` in `dir`.
 fn put(dir: &Path, set: &str, n: usize) -> PathBuf {
     let chart = &maps::all()[n];
     let path = dir.join(set).join(format!("{}.osu", chart.name));
@@ -47,8 +41,6 @@ fn put(dir: &Path, set: &str, n: usize) -> PathBuf {
     path
 }
 
-/// Song select with nothing listed yet, scanning `f`'s Songs folder (as if picked in settings)
-/// and `f`'s custom maps folder.
 fn client(f: &Folders) -> (State, Instant) {
     let mut s = state_with(config(), Vec::new());
     s.songs_dir = f.songs.clone();
@@ -83,12 +75,10 @@ fn a_set_in_the_custom_folder_is_listed_beside_the_picked_songs_folder() {
     let mut both = vec![osu.clone(), custom.clone()];
     both.sort();
     assert_eq!(listed(&s), both);
-    // Kept apart from osu!'s: downloads, osu!.db and the Songs folder setting stay osu!'s.
     assert_eq!(s.songs_dir, f.songs);
     assert_eq!(s.song_dirs, vec![f.songs.clone()]);
     assert_eq!(s.scan_roots(), vec![f.songs.clone(), f.custom.clone()]);
 
-    // A set put into the custom folder joins on the next look.
     let more = put(&f.custom, "Regression - new", 2);
     refresh(&mut s, &mut now);
     assert!(listed(&s).contains(&more), "{:?}", listed(&s));
@@ -105,7 +95,6 @@ fn the_custom_folder_alone_is_scanned_when_no_songs_folder_is_found() {
     assert_eq!(listed(&s), vec![custom]);
 }
 
-/// Renames a folder once background readers (or Windows Defender) drop any open handles inside it.
 fn rename_when_free(from: &Path, to: &Path) {
     let deadline = Instant::now() + std::time::Duration::from_secs(2);
     loop {
@@ -154,13 +143,10 @@ fn a_lobby_host_may_send_a_set_from_the_custom_folder() {
     let (s, _) = client(&f);
     let roots = s.lobby_send_roots();
     assert!(download::is_set_folder(custom.parent().unwrap(), &roots));
-    // The folder itself, or one outside every root, is never a set to send.
     assert!(!download::is_set_folder(&f.custom, &roots));
     assert!(!download::is_set_folder(&f.root, &roots));
 }
 
-/// Custom set 12 in the custom maps folder, made from osu! set 622136 (whose IDs its chart
-/// keeps), with the manifest the website's archive brings when `id` is given.
 fn custom_set(f: &Folders, id: Option<u32>) -> PathBuf {
     let path = put(&f.custom, "c12 Regression - Time Traveler", 1);
     let text = std::fs::read_to_string(&path)
@@ -177,8 +163,6 @@ fn custom_set(f: &Folders, id: Option<u32>) -> PathBuf {
     path
 }
 
-/// Song select over `f`, offline (the tests' server isn't the official one, and the website
-/// can't be asked), once the custom maps folder's manifests are read.
 fn offline_client(f: &Folders) -> (State, Instant, usize) {
     let (mut s, mut now) = client(f);
     s.cfg.check_updates = true;
@@ -206,7 +190,6 @@ fn a_set_in_the_custom_folder_is_custom_and_epic_offline_by_its_manifest() {
     assert_eq!(s.map_status(i).map(|x| x.0), Some("CUSTOM"));
     s.select.server_epic.custom.insert(12);
     assert!(s.select.is_epic(&s.library[i]), "custom set 12 is EPIC");
-    // A mark song select had put on it by mistake doesn't make it nobody's.
     s.select.edited.insert(path.clone());
     assert_eq!(s.map_status(i).map(|x| x.0), Some("CUSTOM"));
 }
@@ -222,16 +205,13 @@ fn a_custom_folder_set_made_from_an_osu_set_is_never_checked_against_it() {
     s.poll_set_check(now + Duration::from_secs(2));
     assert!(s.set_check_due.is_none() && s.set_check.is_none());
     assert!(!s.select.updates.contains_key(&622_136));
-    // osu! set 622136 having a newer version is nothing to it.
     s.select.updates.insert(622_136, ui::SetUpdate::Available);
     assert_eq!(s.select.update_of(&s.library[i]), None);
-    // Its own: the website's.
     s.select.custom_updates.insert(12, ui::SetUpdate::Available);
     assert_eq!(
         s.select.update_of(&s.library[i]),
         Some(&ui::SetUpdate::Available)
     );
-    // Loved or EPIC osu! set 622136 doesn't make it either.
     s.select.server_epic.sets.insert(622_136, Vec::new());
     assert!(!s.select.is_epic(&s.library[i]));
 }
@@ -250,7 +230,6 @@ fn a_set_in_the_custom_folder_never_sent_is_not_submitted_and_not_osus() {
 
 #[test]
 fn the_same_set_in_osus_songs_folder_is_still_checked_against_osu() {
-    // Outside taiko.rs's own folder nothing changes: no marker, an osu! set as before.
     let f = Folders::new("legacy");
     let path = put(&f.songs, "622136 Regression - Time Traveler", 1);
     let (mut s, now, i) = offline_client(&f);

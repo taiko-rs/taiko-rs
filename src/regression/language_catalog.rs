@@ -1,5 +1,3 @@
-//! Checks that compiled catalog keys still match calls in the client.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -77,7 +75,6 @@ fn catalog_key(args: TokenStream) -> Option<(String, String, bool)> {
     let english = syn::parse_str::<syn::LitStr>(&literal.to_string())
         .ok()?
         .value();
-    // 3-language inline calls have `, "<ja>", "<ru>"` right after the English literal.
     let is_three_lang = match args.next() {
         Some(TokenTree::Punct(p)) if p.as_char() == ',' => match args.next() {
             Some(TokenTree::Literal(second)) => {
@@ -288,7 +285,6 @@ fn en_catalog_matches_client_translation_calls() {
     if std::env::var_os("TAIKO_BLESS").is_some() {
         std::fs::write(&path, &out).expect("write assets/lang/en.toml");
     }
-    // A Windows checkout can turn the catalog's line endings into CRLF.
     let existing = std::fs::read_to_string(&path)
         .expect("assets/lang/en.toml")
         .replace("\r\n", "\n");

@@ -1,8 +1,3 @@
-//! What drifts behind the main menu: the song's own notes, from its hardest difficulty, riding
-//! winding routes across the background. It's a nod to Multiverse: each route is one of the
-//! player's universes, with its colours, note shape and scroll speed, all playing the same map.
-//! It stays faint and out of the way of the menu's text: the menu is still what's being looked at.
-
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Instant;
@@ -14,7 +9,6 @@ use crate::multiverse;
 use crate::render::{self, rgba};
 use crate::stars::Stars;
 
-/// A note as the background needs it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Ghost {
     pub time: f64,
@@ -22,8 +16,6 @@ pub struct Ghost {
     pub big: bool,
 }
 
-/// One route: where it runs, its two waves (height, how many along the screen, how fast they
-/// travel), how long a note takes along it, how big and how faint its notes are.
 struct Route {
     y: f32,
     waves: [(f32, f32, f32); 2],
@@ -56,17 +48,10 @@ const ROUTES: [Route; 3] = [
     },
 ];
 
-/// How far past the end of its route a note carries on, fading (of the route's length).
 const PAST: f32 = 0.05;
-/// How long the notes take to come in with a new song (ms).
 const FADE_IN_MS: f32 = 900.0;
-/// How long the routes carry on by themselves while the music's position is missing for a
-/// moment (another difficulty of the song loading), before they give up (ms).
 const HOLD_MS: f64 = 400.0;
 
-/// Where the routes behind the menu and song select are: how far they've drifted (ms since the
-/// menu opened), how far the universes have moved along them, and how far into a kiai they
-/// swell. Song select carries them on from the menu's, and the menu from song select's.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Drift {
     pub clock: f32,
@@ -74,22 +59,14 @@ pub struct Drift {
     pub kiai: f32,
 }
 
-/// The stray gold note's part in the routes (`eggs::StrayNote`): one of the song's own notes,
-/// turned gold, riding its route with the rest.
 #[derive(Default)]
 pub struct Gold {
-    /// A note wanted on this route: the next one to come onto it is picked.
     pub want: Option<usize>,
-    /// The note picked: its route and map time.
     pub note: Option<(usize, f64)>,
-    /// Whether it's drawn gold, rather than hidden (caught, bursting).
     pub shown: bool,
-    /// Where it was drawn this frame; None while it isn't on its route.
     pub at: Option<[f32; 2]>,
 }
 
-/// A point of route `route`: `along` 0 at its end (left) to 1 at its start, `secs` into the
-/// routes' drift, `swell` how much its waves are raised.
 fn route_point(route: &Route, along: f32, secs: f32, width: f32, swell: f32) -> [f32; 2] {
     let mut y = route.y;
     for (height, count, speed) in route.waves {
@@ -98,8 +75,6 @@ fn route_point(route: &Route, along: f32, secs: f32, width: f32, swell: f32) -> 
     [width * (0.06 + along), y]
 }
 
-/// The difficulty that stands for `set`: the most stars of all, the last of equals. Until every rating
-/// is known, the last, as the biggest file is nearly always the hardest. `set` is lightest first.
 pub fn hardest(set: &[usize], stars: &dyn Fn(usize) -> Option<f32>) -> Option<usize> {
     let known: Option<Vec<f32>> = set.iter().map(|&i| stars(i)).collect();
     match known {
@@ -115,8 +90,6 @@ pub fn hardest(set: &[usize], stars: &dyn Fn(usize) -> Option<f32>) -> Option<us
     }
 }
 
-/// The difficulties of `entry`'s set that play its song, smallest file first: the taiko ones if
-/// it has any, so a convert never stands in for them.
 pub fn set_of(library: &[Entry], entry: usize) -> Vec<usize> {
     let Some(e) = library.get(entry) else {
         return Vec::new();
@@ -132,7 +105,6 @@ pub fn set_of(library: &[Entry], entry: usize) -> Vec<usize> {
     set
 }
 
-/// `set_of` restricted to `candidates` (the indices already known to share `entry`'s folder).
 pub fn set_of_in(library: &[Entry], candidates: &[usize], entry: usize) -> Vec<usize> {
     let Some(e) = library.get(entry) else {
         return Vec::new();
@@ -169,10 +141,8 @@ fn ghosts(path: &Path) -> Vec<Ghost> {
         .collect()
 }
 
-/// The notes of the song on the menu, kept up with what's playing.
 #[derive(Default)]
 pub struct Notes {
-    /// What's playing, its set and which difficulty the notes are (being) read from.
     entry: Option<usize>,
     library_len: usize,
     set: Vec<usize>,
@@ -180,14 +150,11 @@ pub struct Notes {
     loading: Option<Receiver<Vec<Ghost>>>,
     notes: Vec<Ghost>,
     arrived: Option<Instant>,
-    /// The speed the song plays at, and the last position the music gave (map ms) and when.
     rate: f64,
     last: Option<(f64, Instant)>,
 }
 
 impl Notes {
-    /// Once a frame on the menu. `entry` is what's playing. Asks for the set's star ratings, and
-    /// moves on to the hardest as they come in.
     #[cfg(test)]
     pub fn update(
         &mut self,
@@ -207,7 +174,6 @@ impl Notes {
         stars: &mut Stars,
         rate: f64,
     ) {
-        // Another difficulty of the same song keeps its notes: they're the set's hardest anyway.
         let same_set = entry.is_some_and(|i| self.set.contains(&i));
         if library.len() != self.library_len || (entry != self.entry && !same_set) {
             self.library_len = library.len();
@@ -250,10 +216,6 @@ impl Notes {
         self.entry
     }
 
-    /// Where the song is (map ms) at `now`, from what the music plays (`playing`: the map and
-    /// its position) while that's a difficulty of this song. Without one for a moment (another
-    /// difficulty of it loading), the routes carry on from the last at the song's speed rather
-    /// than stop or blink out.
     pub fn time(&mut self, playing: Option<(usize, f64)>, now: Instant) -> Option<f64> {
         match playing.filter(|&(i, t)| self.set.contains(&i) && t.is_finite()) {
             Some((_, t)) => {
@@ -268,7 +230,6 @@ impl Notes {
         }
     }
 
-    /// The notes for a frame at map time `time`.
     pub fn view(&self, time: f64) -> Option<View<'_>> {
         let at = self.arrived?;
         Some(View {
@@ -279,7 +240,6 @@ impl Notes {
     }
 }
 
-/// What the background draws in a frame.
 #[derive(Clone, Copy)]
 pub struct View<'a> {
     notes: &'a [Ghost],
@@ -288,7 +248,6 @@ pub struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    /// `notes` at map time `time`, all the way in.
     #[cfg(test)]
     pub fn of(notes: &'a [Ghost], time: f64) -> View<'a> {
         View {
@@ -298,23 +257,19 @@ impl<'a> View<'a> {
         }
     }
 
-    /// The same notes `dim` (0 to 1) fainter: the lane's, as the player dims them.
     pub fn dimmed(mut self, dim: f32) -> Self {
         self.fade *= 1.0 - dim.clamp(0.0, 1.0);
         self
     }
 
-    /// The song's position (map ms).
     pub fn time(&self) -> f64 {
         self.time
     }
 
-    /// How far the notes have come in with this song (0 to 1).
     pub fn fade(&self) -> f32 {
         self.fade
     }
 
-    /// The notes from map time `from` to `until` (both ms), in order.
     pub fn between(&self, from: f64, until: f64) -> &[Ghost] {
         let start = self.notes.partition_point(|n| n.time <= from);
         let end = start + self.notes[start..].partition_point(|n| n.time <= until);
@@ -322,9 +277,6 @@ impl<'a> View<'a> {
     }
 }
 
-/// The routes and what's on them, under the menu. `clock` is the menu's (ms), `kiai` and `kick`
-/// how far into a kiai and what's left of its beat, and `shift` moves the universes along the
-/// routes, as a kiai does every few bars. `gold` picks and draws the stray gold note.
 pub fn draw(
     c: &mut Canvas,
     view: &View,
@@ -343,8 +295,6 @@ pub fn draw(
     for (k, route) in ROUTES.iter().enumerate() {
         let universe = universes[(k + shift) % universes.len()];
         if garland {
-            // Festive garland wire running edge-to-edge across the screen (`route_point` starts at
-            // `0.06 * width` when `along = 0`, so start slightly negative to reach the left edge).
             const SEGS: usize = 38;
             const START_ALONG: f32 = -0.08;
             let wire_alpha = (0.34 * bright).min(0.6);
@@ -356,7 +306,6 @@ pub fn draw(
                 prev = next;
             }
         } else {
-            // The route itself: a dotted line, barely there.
             const DOTS: usize = 56;
             for dot in 0..DOTS {
                 let [x, y] = route_point(route, dot as f32 / DOTS as f32, secs, width, swell);
@@ -365,7 +314,6 @@ pub fn draw(
         }
         let ms = route.ms / universe.speed();
         if gold.want == Some(k) {
-            // The next note to come on at the route's start, so it rides the whole way.
             let next = view.notes.partition_point(|n| n.time <= view.time + ms);
             if let Some(n) = view.notes.get(next) {
                 gold.want = None;
@@ -376,7 +324,6 @@ pub fn draw(
         let from = view
             .notes
             .partition_point(|n| n.time < view.time - ms * PAST as f64);
-        // Furthest first, so the nearer ones lie on top.
         let until = from + view.notes[from..].partition_point(|n| n.time <= view.time + ms);
         for note in view.notes[from..until].iter().rev() {
             let along = ((note.time - view.time) / ms) as f32;
@@ -419,25 +366,16 @@ pub fn draw(
     }
 }
 
-/// How many more routes song select has behind it than the menu: the same song, more universes.
-/// Few: song select is for reading, a crowd of notes under its text is noise.
 pub const MORE: usize = 5;
-/// How bright those are next to a route of the menu's (each is fainter).
 const MORE_ALPHA: f32 = 0.3;
-/// They carry every `MORE_THIN`th note of the song: the beat's still there, a dense map's
-/// stream isn't poured down each of them.
 const MORE_THIN: usize = 2;
-/// How long the more routes take to clear off on the way back to the menu (ms).
 pub const DRAIN_MS: f32 = 700.0;
 
-/// One of song select's routes past the menu's three, and how deep it lies: the deeper, the
-/// further its notes slide with the camera.
 struct More {
     route: Route,
     depth: f32,
 }
 
-/// Song select's routes past the menu's: spread down the screen, the same ones every run.
 fn more() -> &'static [More] {
     static MORE_ROUTES: std::sync::OnceLock<Vec<More>> = std::sync::OnceLock::new();
     MORE_ROUTES.get_or_init(|| {
@@ -478,26 +416,15 @@ fn more() -> &'static [More] {
     })
 }
 
-/// How song select's own routes stand.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Crowd {
-    /// How far they've come in (0 to 1).
     pub shown: f32,
-    /// How far the camera is towards song select (0 on the menu to 1): the routes stand off to
-    /// the right of the menu, the deeper ones further, and slide in with it. On song select
-    /// itself they're where the song is, like the menu's.
     pub cam: f32,
-    /// How far into a kiai the song is, and what's left of this beat's kick (both 0 to 1): the
-    /// routes swell with it as the menu's do.
     pub kiai: f32,
     pub kick: f32,
-    /// Leaving for the menu: the song's position then (map ms), and how far they've cleared
-    /// off since (0 to 1). No more notes come on; the ones there speed off to the right.
     pub drain: Option<(f64, f32)>,
 }
 
-/// Song select's routes past the menu's three (`MORE` of them), as `crowd` has them. `clock` and
-/// `shift` as for `draw`.
 pub fn draw_more(c: &mut Canvas, view: &View, clock: f32, shift: usize, crowd: Crowd) {
     let universes = multiverse::get();
     let (width, secs) = (c.width, clock / 1000.0);
@@ -510,17 +437,13 @@ pub fn draw_more(c: &mut Canvas, view: &View, clock: f32, shift: usize, crowd: C
         let route = &more.route;
         let universe = universes[(k + 3 + shift) % universes.len()];
         let ms = route.ms / universe.speed();
-        // Off to the right while the camera is on its way: only the screen moves, never the
-        // song's time, so on song select a note is where the music is.
         let dx = (1.0 - crowd.cam.clamp(0.0, 1.0)) * width * more.depth;
-        // Clearing off: pushed right, faster and faster, and fading.
         let (push, left, from, until) = match crowd.drain {
             Some((at, e)) => {
                 if e >= 1.0 {
                     return;
                 }
                 let push = 1.15 * e.powf(1.6) * (1.0 + more.depth);
-                // Only what was on the route when it began: nothing new comes on.
                 let first = at - f64::from(PAST) * ms;
                 let last = at + ms;
                 (push, 1.0 - e, first, last)
@@ -560,7 +483,6 @@ pub fn draw_more(c: &mut Canvas, view: &View, clock: f32, shift: usize, crowd: C
         let start = view.notes.partition_point(|n| n.time < from);
         let end = start + view.notes[start..].partition_point(|n| n.time <= until);
         for (n, note) in view.notes[start..end].iter().enumerate().rev() {
-            // By its place in the song, so a note stays on its route or off it as time goes.
             if (start + n) % MORE_THIN != 0 {
                 continue;
             }
@@ -663,7 +585,6 @@ mod tests {
     #[test]
     fn song_selects_routes_are_few_and_carry_every_other_note() {
         assert!(more().len() <= 5, "a few routes, not a crowd");
-        // Every other note a kat: on the routes, only one of the two kinds.
         let notes = |kat_odd: bool| -> Vec<Ghost> {
             (0..800)
                 .map(|i| Ghost {
@@ -746,14 +667,12 @@ mod tests {
             },
         );
         assert!(none.shapes.is_empty(), "not shown: nothing");
-        // Half way through clearing off, at the same moment: fewer notes, none new (later).
         let leaving = |e: f32| Crowd {
             drain: Some((10_000.0, e)),
             ..still
         };
         let half = draw(10_000.0, leaving(0.5));
         assert!(half.shapes.len() < full.shapes.len());
-        // Later in the song the routes would be full of other notes; draining, they stay empty.
         let later = draw(16_000.0, leaving(0.9));
         let count = |c: &Canvas| c.shapes.len();
         assert!(count(&later) < count(&draw(16_000.0, still)));
@@ -765,8 +684,6 @@ mod tests {
 
     #[test]
     fn song_selects_routes_bring_each_note_in_when_the_music_does_and_the_camera_only_moves_them() {
-        // One note, due right now: on every route it's at the route's end (left), as on the
-        // menu's own routes, whichever route and however deep.
         let notes = [Ghost {
             time: 10_000.0,
             kat: false,
@@ -786,7 +703,6 @@ mod tests {
                 drain: None,
             };
             draw_more(&mut c, &View::of(&notes, 10_000.0), 0.0, 0, crowd);
-            // The routes' dots are 2 across; anything bigger is the note.
             c.shapes
                 .iter()
                 .filter(|s| s.half[0] > 1.5)
@@ -798,7 +714,6 @@ mod tests {
         for x in &there {
             assert!((x - width * 0.06).abs() < 1.0, "due now, at the end: {x}");
         }
-        // On the way in they stand off to the right, and the song's time doesn't move them.
         let coming = centres(0.5);
         assert!(
             coming.iter().all(|&x| x > width * 0.06 + 50.0),
@@ -816,7 +731,6 @@ mod tests {
         let mut stars = Stars::new(|_| None);
         let mut notes = Notes::default();
         notes.update(Some(0), &library, &mut stars, 1.5);
-        // The files aren't there: stand in for what reading them would give.
         notes.loading = None;
         notes.notes = vec![Ghost {
             time: 1.0,
@@ -825,21 +739,17 @@ mod tests {
         }];
         let now = Instant::now();
         assert_eq!(notes.time(Some((0, 5000.0)), now), Some(5000.0));
-        // Another difficulty picked: the same song, its notes stay.
         notes.update(Some(1), &library, &mut stars, 1.5);
         assert_eq!(notes.notes.len(), 1, "kept for the same song");
         assert_eq!(notes.entry(), Some(1));
-        // Its map loads, the music's position missing for a moment: carried on at the speed.
         let later = now + std::time::Duration::from_millis(100);
         let t = notes.time(None, later).expect("carried on");
         assert!((t - 5150.0).abs() < 0.01, "{t}");
         assert_eq!(notes.time(Some((1, 5160.0)), later), Some(5160.0));
-        // Too long without the music: gone.
         assert_eq!(
             notes.time(None, later + std::time::Duration::from_secs(1)),
             None
         );
-        // Another song is another set: its notes are read afresh.
         notes.update(Some(2), &library, &mut stars, 1.5);
         assert!(notes.notes.is_empty());
         assert_eq!(notes.time(Some((1, 5200.0)), later), None, "not its song");
@@ -858,7 +768,6 @@ mod tests {
         }
     }
 
-    /// A map of `notes` notes, 150 ms apart, in a file padded out to about `padding` bytes.
     fn osu(dir: &Path, name: &str, notes: usize, padding: usize) -> Entry {
         let mut text = format!(
             "osu file format v14\n\n[General]\nAudioFilename: a.mp3\nMode: 1\n\n[Metadata]\nTitle:t\nArtist:a\nCreator:c\nVersion:{name}\n\n\

@@ -1,13 +1,7 @@
-//! The game. Desktop builds start it from `main.rs` (`desktop_main`); Android loads this crate
-//! as a library and starts it from `android_main`.
-
 // First, so `tr!` is there for every module after it.
 #[macro_use]
 extern crate taiko_proto;
 
-/// Writes a diagnostic line to `stderr` without panicking if the pipe or terminal is closed
-/// (`BrokenPipe` / `EIO` on Unix). Shadows `std::eprintln!` for every module in this crate so a
-/// closed `stderr` can never abort a release build (`panic = "abort"`).
 #[allow(unused_macros)]
 macro_rules! eprintln {
     () => {
@@ -240,59 +234,38 @@ use video::no_ffmpeg;
 
 type Loaded = Result<(Beatmap, Arc<Track>), String>;
 
-/// How slowly a new background comes in on the main menu, where it's the whole picture.
 const MENU_BACKGROUND_FADE_MS: f32 = 900.0;
-/// How bright the map's picture behind song select in the main menu's look is, under its cold
-/// ground (`style::ground`): a white or yellow one washed the screen out round the list and the
-/// column.
 const SELECT_BG_BRIGHTNESS: f32 = 0.3;
 
-/// How long "Reset map offsets" waits for its second press.
 const RESET_CONFIRM: Duration = Duration::from_secs(4);
 
-/// How far the player's arrow keys and wheel move the music.
 const MUSIC_SEEK_MS: f64 = 5000.0;
 
-/// How often a running game looks for a newer build (with "Check for updates" on).
 const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
 
-/// How often the open song list asks again which of its custom sets the website approved.
 const CUSTOM_REFRESH: Duration = Duration::from_secs(2 * 60);
-/// How often the logged-in player's own pp and rank are fetched again.
 const ME_REFRESH: Duration = Duration::from_secs(60);
-/// How long after a play is taken they are fetched again: the server plays its replay back
-/// and settles its pp within about a second.
 const ME_AFTER_SUBMIT: Duration = Duration::from_secs(2);
-/// How long the results of a play just sent keep asking for the pp total until the server has
-/// settled the play (its replay is played back after the answer), and how often.
 const TOTAL_FOLLOW: Duration = Duration::from_secs(30);
 const TOTAL_FOLLOW_STEP: Duration = Duration::from_secs(3);
 
-/// How far behind a watched friend the view plays (room for the network).
 const WATCH_DELAY_MS: f64 = 2000.0;
 
-/// Watching a friend's solo play: a replay fed live, a little behind, holding while they pause.
 struct WatchView {
     player: String,
     play: Option<online::SoloPlay>,
     entry: Option<usize>,
     rx: Job<Loaded>,
     game: Option<Box<Play>>,
-    /// Presses that arrived before the game existed.
     inputs: Vec<(f64, u8)>,
-    /// Their map time when last heard, when that was, and whether they're paused.
     clock: (f64, Instant, bool),
     held: bool,
     fetching: bool,
     looked: Option<Instant>,
-    /// They stopped playing: their map time at the end and when we heard (we're a little
-    /// behind them, so the last seconds are still to be watched before this one is over).
     ending: Option<(f64, Instant)>,
-    /// Their next play, started while we were still watching the end of the last.
     next: Option<WatchStart>,
 }
 
-/// A friend's play as the server announced it.
 struct WatchStart {
     play: online::SoloPlay,
     t: f64,
@@ -318,7 +291,6 @@ impl WatchView {
         }
     }
 
-    /// Starts watching `start`'s play (the map is looked for again).
     fn begin(&mut self, start: WatchStart) {
         self.play = Some(start.play);
         self.inputs = start.inputs;
@@ -333,7 +305,6 @@ impl WatchView {
         self.next = None;
     }
 
-    /// Where the player is now (map time).
     fn their_time(&self) -> f64 {
         let (t, at, paused) = self.clock;
         let rate = self.play.as_ref().map(|p| p.map.rate).unwrap_or(1.0);
@@ -367,7 +338,6 @@ impl WatchView {
 struct Toast {
     text: String,
     lasts: Duration,
-    /// Set by the first frame that draws it, by that frame's clock: the one it's checked against.
     until: Option<Instant>,
 }
 
@@ -381,13 +351,8 @@ impl Toast {
     }
 }
 
-/// How long the startup update gate waits for the initial GitHub check before letting the game
-/// continue into the splash and menus.
 pub(crate) const STARTUP_CHECK_TIMEOUT: Duration = Duration::from_millis(1800);
-/// Delay before showing "Checking for updates..." on the startup gate, so fast replies never flash
-/// a label over the dark background.
 pub(crate) const STARTUP_CHECK_LABEL_DELAY: Duration = Duration::from_millis(250);
-/// Duration of the fade-out overlay before relaunching the binary.
 pub(crate) const RESTART_FADE: Duration = Duration::from_millis(350);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -433,23 +398,16 @@ struct FrameStats {
 }
 
 type SetCheck = (u32, Receiver<Result<(bool, Vec<PathBuf>), String>>);
-/// An online leaderboard, or why there isn't one.
 type Board = Result<Vec<online::OnlineScore>, String>;
 type BoardFetch = ((u64, bool), Receiver<Board>);
 type LovedCall = (Receiver<Result<online::Reply, String>>, LovedAsk);
 
-/// What a call about the server's loved maps asked.
 #[derive(Clone, Debug, PartialEq)]
 enum LovedAsk {
-    /// The loved sets and their difficulties.
     Maps,
-    /// Just the sets (a server from before single difficulties were loved).
     Sets,
-    /// A nominator loves a set (true) or takes it back, or just its difficulty named.
     Change(u32, bool, Option<String>),
 }
-/// What a call about the server's EPIC maps asked: the list, or an admin's mark (or taking it
-/// back), and what came of it.
 #[derive(Clone, Debug, PartialEq)]
 enum EpicAsk {
     List,
@@ -457,32 +415,24 @@ enum EpicAsk {
 }
 type EpicCall = (EpicAsk, Result<online::Reply, String>);
 
-/// The selected map's EPIC look in song select: the music's spectrum round its pill, and what
-/// landing on it sets off.
 #[derive(Default)]
 struct EpicFx {
     spectrum: player::Spectrum,
     burst: epic::Burst,
 }
 
-/// The custom maps' folders in the library (their set numbers), the sets approved, and the
-/// sets a folder has an older version of (None: the website couldn't be asked).
 type CustomKnown = (
     std::collections::HashMap<PathBuf, u32>,
     Vec<u32>,
     Option<Vec<u32>>,
 );
-/// Receiving the lobby map from the host: where its parts go, and its download's progress.
 type HostTransfer = (
     std::sync::mpsc::Sender<Option<Vec<u8>>>,
     Arc<std::sync::atomic::AtomicU64>,
 );
 
-/// What the pp simulator's answer is for: the map, accuracy and misses, speed, mods, scroll speed.
 type SimKey = (std::path::PathBuf, u64, u32, u64, mods::Mods, u64);
 
-/// Empty picture maps the canvas holds while `build_frame` updates the real ones in place: a
-/// shared handle, where `Arc::default()` allocated four of them every frame.
 #[derive(Default)]
 struct EmptySlots {
     ids: Arc<std::collections::HashMap<String, u32>>,
@@ -490,29 +440,18 @@ struct EmptySlots {
     colours: Arc<std::collections::HashMap<String, [f32; 3]>>,
 }
 
-/// Everything the input and render threads share. The render thread holds the lock only while
-/// building a frame (well under a millisecond) and never across a GPU wait, so key presses are
-/// handled — and timestamped — immediately no matter how the swapchain paces frames.
 struct State {
     cfg: Config,
     library: Vec<Entry>,
     library_indices: library_indices::LibraryIndices,
     select: Select,
     scene: Scene,
-    /// The game of the song, match or calibration up (`PlayScreen`, `MpPlay`, `Calibration`),
-    /// kept while the settings are open over its pause menu. `State::game` reads it.
     play: Option<Box<Play>>,
-    /// The calibration run's last note has gone by: it finishes after this frame.
     calibration_over: bool,
-    /// The scene the settings were opened over, while they are up (`State::behind_settings`);
-    /// closing them goes back to it. Left over when the settings went another way.
     behind: Option<Scene>,
     audio: Option<Engine>,
     toast: Option<Toast>,
-    /// What an input method (Japanese, ...) is composing, not typed yet: shown until it's
-    /// committed, then typed like keys.
     ime_preedit: String,
-    /// Since when files are being dragged over the window.
     drag_hover: Option<Instant>,
     stats: FrameStats,
     status: String,
@@ -520,63 +459,35 @@ struct State {
     modifiers_ctrl: bool,
     modifiers_alt: bool,
     modifiers_super: bool,
-    /// When the volume overlay was last poked (Alt + wheel).
     volume: volume::Overlay,
     volume_save_at: Option<Instant>,
-    /// The startup splash while it plays.
     splash: Option<splash::Splash>,
-    /// The main menu, up over song select (`on_menu`).
     main_menu: Option<menu::Menu>,
     pub(crate) journey: journey::Journey,
-    /// The camera on its way between the main menu and song select.
     menu_shift: Option<menu_shift::Shift>,
-    /// Song select's routes behind it: where they drift to (carried on from the menu's, and back
-    /// to it: `menu::Menu::routes_at`), and, leaving for the menu, how far they've cleared off.
     song_routes: menu_notes::Drift,
     song_routes_drain: Option<(f64, f32)>,
-    /// Where song select's Play note is, its middle and radius (as drawn, before the camera
-    /// moves it): the menu's hit note lands there.
     play_icon_at: Option<([f32; 2], f32)>,
-    /// When song select's Random was last pressed: its die rolls for a moment.
     dice_roll: Option<Instant>,
-    /// Its easter eggs, which outlast it (`eggs`).
     menu_eggs: eggs::MenuEggs,
-    /// One map started again and again, for a secret medal (`ura::Again`).
     again: ura::Again,
-    /// A screen just opened fades in: how long it has been showing (ms).
     screen_fade: Option<f32>,
-    /// The screen last drawn, to fade in the next one.
     shown_scene: Option<screens::screen::SceneKind>,
-    /// What drifts behind it.
     menu_notes: menu_notes::Notes,
-    /// Optional `(month, day)` override for `season::resolve` (tests pin this for determinism).
     pub(crate) season_date: Option<(u8, u8)>,
-    /// Optional Unix seconds for The Last Man's countdown (tests pin this for determinism).
     pub(crate) event_clock: Option<u64>,
-    /// When dragging the player's timeline last moved the music.
     music_seeked: Option<Instant>,
-    /// The first steps guide: its page, if it's up, and what it waits for.
     guide: guide::Tour,
-    /// When "Reset map offsets" was pressed once, waiting for the second.
     reset_armed: Option<Instant>,
-    /// The music player, instead of the main menu.
     player: Option<Box<player::Player>>,
-    /// The main menu's music is paused.
     music_paused: bool,
-    /// Media keys and the desktop's media controls, from the first time the player opens.
     media: Option<media::Media>,
-    /// The track the desktop was last told about, and whether it's playing.
     media_told: Option<(usize, bool)>,
-    /// The window's handle, for the media controls on Windows.
     window_handle: Option<usize>,
     updater: update::Updater,
-    /// Blocks entry into the splash/menu while a launch-time update check or download runs.
     startup_update: Option<StartupUpdate>,
-    /// Smooth fade-out and relaunch transition before quitting into the new binary.
     restarting: Option<Restarting>,
-    /// One-shot guard so the "update ready" toast fires once per background install.
     update_ready_notified: bool,
-    /// Clickable areas of the last frame drawn.
     hits: Vec<hit::HitBox>,
     input_focus: Option<text_input::Field>,
     text_input: text_input::TextInput,
@@ -585,181 +496,92 @@ struct State {
     input_engaged: bool,
     browse: browse::Browse,
     downloads: Vec<download::Job>,
-    /// Song select: the set being checked against osu! (`poll_set_check`): whether it's
-    /// outdated, and its difficulties here that aren't osu!'s.
     set_check: Option<SetCheck>,
-    /// The set the selection rests on, and since when: it's checked once the selection rests.
     set_check_due: Option<(u32, Instant)>,
-    /// Android: when the folder of .osz files opened with the game was last looked at.
     #[cfg(target_os = "android")]
     imports_checked: Instant,
-    /// Android: the on-screen keyboard (see `update_keyboard`).
     #[cfg(target_os = "android")]
     keyboard: android::Keyboard,
-    /// Where downloaded osu! sets go.
     songs_dir: PathBuf,
-    /// Where deleted maps go (`map_trash`): the system's recycle bin, else the game's own folder.
     map_bin: map_trash::Bin,
-    /// taiko.rs's own folder of custom maps (`config::custom_dir`): always scanned, and kept apart
-    /// from osu!'s Songs folders.
     custom_dir: PathBuf,
-    /// Where TJA charts are read from and imported to (`tja_maps`).
     tja_dir: Option<PathBuf>,
-    /// TJA charts being copied into the TJA folder (`import_tja`), each with its name.
     tja_imports: Vec<Job<(String, Result<PathBuf, String>)>>,
-    /// Whether the preview currently shows Download tab entries.
     preview_remote: bool,
-    /// Receiving the lobby map from the host: where its parts go, and its download's progress
-    /// (which tells its job in `downloads` apart).
     host_transfer: Option<HostTransfer>,
-    /// The lobby map was asked of the host: only then is what the host sends taken.
     host_map_asked: bool,
-    /// When the host was asked for it.
     host_asked_at: Option<Instant>,
-    /// The lobby map last fetched by itself: each is tried once.
     auto_fetched: Option<u64>,
-    /// Local scores (index of saved replays).
     scores: Vec<scores::ScoreRow>,
-    /// Working out the pp of scores saved before pp (started once, on the first frame).
     pp_backfill: Job<Vec<(PathBuf, f64)>>,
     pp_backfill_started: bool,
-    /// Plays on their way to the online leaderboards.
     submits: Vec<screens::results::Submission>,
-    /// Plays awaiting a server answer (`score_outbox`).
     score_outbox: score_outbox::Outbox,
-    /// When the outbox may be tried again.
     resend_at: Instant,
-    /// The server lists `online::SUBMIT_KEY_FEATURE`: an unsent play can go to it again.
     submit_keys: bool,
-    /// The server lists `online::TJA_BOARDS_FEATURE`: TJA plays go to its leaderboards, and
-    /// song select shows them.
     tja_boards: bool,
     journey_supported: bool,
-    /// Background sync of local `.osu` charts requested by the server (`wanted-charts/1`).
     wanted_charts: wanted_charts::WantedChartsSync,
-    /// The server lists `online::PLAY_MARK_FEATURE`.
     play_marks: bool,
-    /// The server lists `last_man::GHOSTS_FEATURE`: ghost strikes and twist votes work.
     last_man_ghosts: bool,
     last_man_cheers: bool,
-    /// The Last Man lobby the server said was open, and when (unix seconds).
     last_man_open: Option<(u32, u64)>,
-    /// The Last Man lobby to join again after its connection dropped mid-event.
     last_man_rejoin: Option<last_man::Rejoin>,
-    /// The answer to `Request::PlayMark` for the play going on.
     play_mark: Option<Receiver<Option<String>>>,
-    /// The map of the play going on, read for its pp while it's played so that the play's
-    /// end only has its counts left to put through the formula.
     pp_prepared: Job<Option<pp::Prepared>>,
-    /// The server lists `online::TJA_LOBBY_FILES_FEATURE`: as a lobby host we send our TJA
-    /// charts to the players without them.
     pub(crate) tja_lobby_files: bool,
-    /// The logged-in player's own pp total and rank online (for the account badge and the
-    /// results' total), whose they are, and the fetch of them.
     me: Option<(f64, Option<u32>)>,
-    /// The same on the Relax boards, which count apart.
     me_relax: Option<(f64, Option<u32>)>,
     me_for: String,
     me_fetch: Job<Result<online::Profile, String>>,
-    /// When they are fetched again: the server works pp out again after a play is taken (its
-    /// replay is played back), and recalculations and plays elsewhere change it too.
     me_due: Option<Instant>,
-    /// The results of a play just sent wait for its pp to settle: on which board (Relax or
-    /// not), until when.
     total_follow: Option<(String, bool, Instant)>,
-    /// The song select leaderboard shows the server's scores, not the local ones.
     board_online: bool,
     board_scope: BoardScope,
     board_scope_open: bool,
-    /// The right column's body in the main menu's look shows the preview (its Preview tab), not
-    /// the leaderboard. Kept from map to map; on again each time song select is come to.
     column_preview: bool,
-    /// A player's profile, over everything else.
     profile: Option<profile::View>,
-    /// The medals screen, over everything but a medal being earned.
     medals: Option<medals::View>,
-    /// Medals earned, shown as soon as nothing is playing.
     unlock: medals::Unlock,
-    /// What's new, over everything else.
     changelog: Option<changelog::View>,
-    /// Update notes being fetched without opening an overlay or intercepting input.
     pending_changelog: Option<changelog::View>,
-    /// The terms, open to be agreed to (shown whenever nothing is playing).
     terms: Option<terms::View>,
-    /// The version of the terms the online server has this account agreeing to, when the
-    /// server keeps it (`online::TERMS_FEATURE`): a newer agreement here is sent to it.
     terms_kept: Option<u32>,
-    /// Online leaderboards fetched (by map hash and whether it's the Relax board: when, and the
-    /// rows or why not), and the one being fetched.
     online_boards: std::collections::HashMap<(u64, bool), (Instant, Board)>,
     board_fetch: Option<BoardFetch>,
-    /// The pp simulator's last answer: for which map, pick, speed and mods, and the pp.
     sim_pp: Option<(SimKey, Option<f64>)>,
-    /// `sim_pp` being worked out.
     sim_pp_job: Job<(SimKey, Option<f64>)>,
-    /// The replay to attach to the game being loaded.
     pending_replay: Option<scores::Replay>,
-    /// Mods of the play being loaded.
     pending_mods: Mods,
-    /// The mod select is open: the mod the keyboard is on (index into `mods::ALL`).
     mod_select: Option<usize>,
-    /// The mod customization over the mod select: the Multiverse tab or the Shapeshift tab (at
-    /// most one is open).
     universe_setup: Option<mod_setup::multiverse::Setup>,
     shapeshift_setup: Option<mod_setup::shapeshift::Setup>,
     random_setup: Option<String>,
-    /// The name being typed for a new mod preset (S or "+ Save" in the mod select).
     preset_naming: Option<String>,
-    /// The mod preset a right-click asked to delete, waiting for a yes.
     preset_deleting: Option<usize>,
     tact_setup: Option<mod_setup::tact::Setup>,
     od_setup: Option<mod_setup::od_override::Setup>,
-    /// Replay files of the leaderboard rows drawn this frame, and the online rows.
     leaderboard: Vec<PathBuf>,
-    /// The leaderboard's rows scrolled past, for which map and tab (a new one starts at the
-    /// top), how far it goes, and where its rows were drawn (for the wheel).
     board_scroll: usize,
     board_for: (u64, bool, bool, BoardScope, Option<mods::Mods>),
     board_max: usize,
     board_rect: Option<[f32; 4]>,
-    /// Screen units to one of song select's own (it lays itself out in a space of its own
-    /// height, `render::Canvas::begin_space`), as last drawn: 1 where it uses the screen's.
     select_scale: f32,
-    /// How far in from the screen's left edge song select's space starts (its units): it sits
-    /// in the middle of a screen wider than it.
     select_left: f32,
-    /// A song select divider being dragged: which, where the pointer started (virtual units)
-    /// and the size it had then; and the last press on one (a second soon after resets it).
     split_drag: Option<(hit::Hit, f32, f32)>,
     split_click: Option<(hit::Hit, Instant)>,
     online_leaderboard: Vec<online::OnlineScore>,
-    /// A video export in progress (`screens::video_edit`).
     export: Option<video::Export>,
-    /// When the background image last changed (it fades in).
     bg_changed: Option<Instant>,
-    /// A newly loaded skin's note images, for the render thread to upload.
     sprites_upload: Option<Arc<render::Atlas>>,
-    /// Profile pictures: fetched as they're drawn, uploaded by the render thread.
     avatars: avatars::Avatars,
-    /// The playing or edited `.tko` map's own pictures.
     pictures: pictures::Pictures,
-    /// Song select's card pictures (strips of the maps' pictures).
     card_pictures: card_pictures::CardPictures,
-    /// The account logged in is an admin (the server says so; it checks every admin action).
     admin: bool,
-    /// Checking the address the server says it moved to (`Reply::Account::server`): the server
-    /// that said so and that address, once the address has answered for the same account.
     server_move: Job<Option<(String, String)>>,
-    /// Which servers are ours, to be told by and moved to: `online::is_official` (only our
-    /// certificate gets through to them). The regression tests' servers are plain.
     trusted_server: fn(&str) -> bool,
-    /// The server runs mapping sessions (`mapping::FEATURE` in its account reply); without it
-    /// the game never sends it anything about them.
     mapping_sessions: bool,
-    /// Getting into a mapping session, until the editor opens on it.
     mapping_join: Option<Box<mapping_sessions::MappingJoin>>,
-    /// The mapping session we left the editor in (not kicked, not ended): the menus offer to
-    /// go back to it.
     left_mapping: Option<editor::view::collab::LeftSession>,
     skin_loader: Option<skin::Loader>,
     skin_names_job: Job<Vec<String>>,
@@ -767,175 +589,92 @@ struct State {
     skin_choice_step: i32,
     skin_preview_pending: bool,
     skin_key: Option<(skin::Key, std::sync::Weak<render::Atlas>)>,
-    /// The playing map's folder when it carries skin images (they're in the loaded skin), and
-    /// the folder last checked for them.
     skin_map: Option<PathBuf>,
     skin_map_seen: Option<PathBuf>,
-    /// The window has keyboard focus.
     focused: bool,
-    /// Gamepads plugged in.
     pads: usize,
-    /// The right button is held on song select (scrolling through the list).
     right_scroll: bool,
-    /// The settings' bar being dragged (index into `settings::ITEMS`).
     settings_level: Option<usize>,
-    /// The song list's scroll bar is held.
     scrollbar_drag: bool,
-    /// Right button pressed on song select and not moved yet (virtual units, what's under it):
-    /// released there it opens the row's menu; moved, it becomes right-click scrolling.
     right_press: Option<(f32, f32, Option<hit::Hit>)>,
-    /// Left button pressed on a song list row: dragging scrolls the list, releasing without
-    /// dragging clicks the row.
     list_drag: Option<ListDrag>,
-    /// The window has had focus at least once (the splash waits for it).
     focus_seen: bool,
-    /// Background star rating / length / BPM analysis of the library, for sorting.
     mapinfo: Option<mapinfo::MapInfo>,
-    /// Whether the song list was re-sorted after the analysis finished.
     mapinfo_sorted: bool,
-    /// Folders being scanned (where osu!.db / collection.db are looked for).
     song_dirs: Vec<PathBuf>,
     osudb_rx: Job<Option<osudb::OsuDb>>,
-    /// The collections: the player's own, then osu!'s (`collections.rs`).
     collections: Vec<collections::Collection>,
-    /// `collections` came from `taiko.db` this run (so writing them back keeps what's there).
     collections_read: bool,
-    /// Maps' status from osu!.db (by path), and sets' from the mirrors (by set id; None while
-    /// asking or if they couldn't say).
     db_status: std::collections::HashMap<PathBuf, u8>,
     set_status: std::collections::HashMap<u32, Option<String>>,
     set_status_tx: mpsc::Sender<(u32, Option<String>)>,
     set_status_rx: Receiver<(u32, Option<String>)>,
-    /// The server's word on whether a set's plays give pp (`Reply::SetVerdicts`); not here
-    /// while it hasn't said or is still checking. It goes before the status.
     pp_verdict: std::collections::HashMap<u32, bool>,
     pp_verdict_tx: mpsc::Sender<(u32, Option<bool>)>,
     pp_verdict_rx: Receiver<(u32, Option<bool>)>,
-    /// When the server was last asked for each set's verdict as it was selected.
     verdict_asked: std::collections::HashMap<u32, Instant>,
-    /// What the mirrors said about sets, kept between runs (see `setstatus`), when it was last
-    /// written, and when the list was last sorted again for new answers.
     status_cache: setstatus::Cache,
     status_saved: Instant,
     status_resorted: Instant,
     status_new: bool,
-    /// Maps came in (downloaded or dropped): when to ask about their sets' statuses (a while
-    /// later, so a batch of downloads is asked about once).
     status_sweep_due: Option<Instant>,
-    /// Asking the online server which sets are loved there (or loving one: the set and which
-    /// way, for the message), and whether it's been asked since starting.
     loved_call: Option<LovedCall>,
     loved_asked: bool,
-    /// Asking the online server which maps are marked EPIC there (or an admin marking one), and
-    /// whether the list's been asked since starting (or logging in).
     epic_call: Job<EpicCall>,
     epic_asked: bool,
     epic_fx: EpicFx,
-    /// Asking the website which custom sets in the library are approved, and when it was last
-    /// asked for this library (None: ask now).
     custom_call: Job<CustomKnown>,
     custom_asked: Option<Instant>,
-    /// The folder of the map in the editor, looked at for maps dropped into it.
     folder_watch: Option<folder_watch::Watch>,
-    /// The editor a test play (F5) came from: the play goes back to it, saves nothing and sends
-    /// nothing, and a retry plays the map as the editor has it.
     editor_back: Option<Box<editor::view::View>>,
-    /// The editor's test play is played by autoplay (Tab in it), retries included.
     test_auto: bool,
-    /// The live play going on (its time played so far), until it's sent to the leaderboards or
-    /// left some other way: then it's counted on the server as played (`Request::Played`), with
-    /// the map it was on.
     playing: Option<(f64, Option<online::PlayedMap>)>,
-    /// How the live play stands as of the last frame, for the server to learn how it ended
-    /// (`Request::Played`'s attempt).
     play_attempt: Option<LiveAttempt>,
-    /// Time in songs since the game started (ms), pauses left out.
     session_play_ms: f64,
-    /// The key last pressed, as it is on the keyboard (a rebound one arrives as its default),
-    /// and when.
     last_key: (KeyCode, Instant),
-    /// The quick retry key being held in a song: which key, and since when.
     retry_hold: Option<(KeyCode, Instant)>,
     pending_restart: Option<RestartDelay>,
-    /// The menu screen showing as of the last frame (`menu_screen`), and when it last changed to
-    /// another, for the glitch between them.
     menu_screen_seen: Option<u8>,
     menu_changed_at: Option<Instant>,
-    /// How fast the replay being watched is going against how it was played, what's asked for
-    /// (the music takes a moment), and that music on its way.
     replay_speed: f64,
     replay_speed_wanted: f64,
     replay_speed_rx: Job<ReplayMusic>,
-    /// Song select's selector with the drum in menus (`drum_nav`), and the button rows it
-    /// moves along, as drawn last.
     select_zone: drum_nav::Zone,
     select_rows: drum_nav::Rows,
-    /// The selected set and since when: asked about once the selection rests.
     status_wait: Option<(u32, Instant)>,
-    /// Looking up the lobby map on the mirrors (it had no set ID).
     lobby_lookup: Job<Result<download::SetInfo, String>>,
-    /// Looking for, or moving, taiko.rs's maps in osu!'s Songs folder.
     custom_move: Job<screens::select::move_custom::MoveJob>,
-    /// This game looked for them once already.
     custom_move_looked: bool,
-    /// A score a `taiko-rs://` link asked for, until its results screen opens.
     score_link: Option<ScoreLink>,
-    /// A set a `taiko-rs://` map link asked for, until the download tab shows it (or song
-    /// select plays it, if it's here by then).
     set_link: Option<SetLink>,
-    /// Which screen was drawn last and since when, for the fade between screens.
     scene_kind: Option<screens::screen::SceneKind>,
     scene_since: Instant,
-    /// Dragging along the song select difficulty timeline: when it last seeked (for throttling)
-    /// and to which map time.
     scrubbing: Option<(Instant, f64)>,
     auto: bool,
     shots: Option<debug::ShotPlan>,
-    /// Screens still to capture once each when a shot plan is active.
     pending_screen_shots: Vec<&'static str>,
     exit_when_done: bool,
     quit: bool,
-    /// "Exit taiko.rs?" is up (Ctrl+Q, Esc in song select, the window's close button).
     quit_asked: bool,
-    /// The main menu's heart was clicked: what supporting the game means, before Boosty opens.
     support: Option<support::Note>,
-    /// When the exit question came up, for its slide in.
     quit_asked_at: Option<Instant>,
-    /// An admin's action waiting for its confirmation.
     confirm: Option<ConfirmModal>,
-    /// The game crashed last time: its report, offered to copy (`draw_crash`).
     crash: Option<String>,
-    /// That report is on its way to the server (`send_crash_report`).
     crash_sent: bool,
-    /// F12 was pressed: the next frame is saved as a picture.
     screenshot_due: bool,
     smooth: Option<debug::Smoothness>,
-    /// When the frame being built got its swapchain image (for the smoothness report).
     frame_acquired: Option<Instant>,
-    /// With vsync, how much later (ms) than its image was handed out the frame's notes are drawn
-    /// for, to keep them on the refresh grid (`clock::VsyncPacer`).
     pace_shift_ms: f64,
-    /// The refresh interval (ms) the frames were seen to come at with vsync (the window system's
-    /// `refresh_hz` can be another screen's, or a guess).
     seen_refresh_ms: Option<f64>,
     started: Instant,
-    /// Requests from the input thread that only the render thread can apply.
     want_size: Option<(u32, u32)>,
-    /// A touch screen was used: show the touch columns during play.
     touch_used: bool,
-    /// The key being handled is a touch column's hit, not a keyboard's.
     touch_drum_key: bool,
     pad_drum: Option<usize>,
-    /// The finger acting as the mouse (menus).
     touch_mouse: Option<u64>,
-    /// When each touch column was last hit (for its flash).
     touch_flash: [Option<Instant>; 4],
-    /// A new window's surface and size, or `None` to stop drawing (Android destroys the window
-    /// in the background; the input thread waits until the render thread has let go of it).
     surface_swap: Option<(Option<wgpu::Surface<'static>>, u32, u32)>,
     present: PresentChoice,
-    /// The present modes the renderer can do (`Renderer::present_choices`): the only ones the
-    /// settings offer.
     present_modes: Vec<PresentChoice>,
     refresh_hz: f64,
     settings_ui: SettingsUi,
@@ -947,137 +686,77 @@ struct State {
     mp_connecting: Option<multiplayer::Connecting>,
     mp_menu: multiplayer::Menu,
     mp_status: String,
-    /// Song select is being used by the host to pick the lobby map (in mapguessr, by anyone to
-    /// pick their guess).
     picking_lobby_map: bool,
-    /// Song select is picking a map to open in the editor (from the editor's front door).
     pick_to_edit: bool,
-    /// Our side of a mapguessr room, while in one.
     guessr: Option<mapguessr::Guessr>,
-    /// Discord status: the connection thread (while enabled), the activity last set, and when
-    /// it was last worked out.
     discord: Option<discord::Presence>,
-    /// Each map's own offset (by content hash), on top of the global one.
     map_offsets: std::collections::HashMap<u64, f64>,
-    /// The offset in effect: global + the current map's (worked out each frame).
     play_offset: f64,
-    /// Friends, chat and notifications (the F9 overlay) over the social connection.
     social: social::Social,
-    /// The solo play being streamed to friends: which game, presses sent, last frame sent.
     stream: Option<(usize, usize, Instant)>,
     presence: Option<discord::Activity>,
     presence_at: Option<Instant>,
     empty_slots: EmptySlots,
     scan: library_refresh::LibraryScan,
-    /// The Songs folder dialog while it is open: the folder picked (None = cancelled), or why
-    /// there is no dialog.
     folder_pick: Job<Result<Option<PathBuf>, String>>,
-    /// What the folder dialog is for: the Songs folder or the game data folder.
     folder_pick_for: Item,
-    /// The game's data being moved to another folder (`config::move_data`).
     data_move: Option<DataMove>,
-    /// A single .osu was given on the command line: play it once the scan finishes.
     play_when_scanned: bool,
-    /// Fractional wheel notches (touchpads) not yet turned into a step.
     wheel_acc: f32,
-    /// Pointer position (physical px), the active playfield-area drag (grip, where it started,
-    /// area at that moment) and what the pointer hovers.
     mouse: (f64, f64),
     grip: Option<(Grip, (f64, f64), Area)>,
     hover: Option<Grip>,
-    /// The game's size in pixels: the window, or its part of it with Letterbox on.
     window_w: f32,
     window_h: f32,
-    /// The window's own size, and where the game is in it with Letterbox on.
     real_window: (f32, f32),
     letterbox: Option<[u32; 4]>,
-    /// The phone interface's own state.
     mob: mobile::Ui,
-    /// Android: the app is in the background.
     backgrounded: bool,
-    /// Android: what the activity was last told about keeping the music alive.
     #[cfg(target_os = "android")]
     music_service: bool,
-    /// Android: the screen may turn upright now (the player's up).
     #[cfg(target_os = "android")]
     may_turn: bool,
-    /// Android: what the media controls were last told: the song, paused and its length; where
-    /// it was then, and when.
     #[cfg(target_os = "android")]
     media_sent: Option<((PathBuf, bool, i64), f64, Instant)>,
-    /// The screen's rounded corners and camera: how far in from the sides and from the top and
-    /// bottom the interface stays, in pixels. None: right to the edges.
     safe_insets: Option<[u32; 2]>,
-    /// When the phone was last asked for them.
     #[cfg(target_os = "android")]
     safe_asked: Option<Instant>,
-    /// Shapes of this frame to clip to the playfield area.
     frame_clip: Option<(std::ops::Range<usize>, Area)>,
-    /// Song select preview: background, preview music, autoplay preview.
     preview: preview::Preview,
-    /// Star ratings (rosu-pp), calculated in the background for the selected song.
     stars: stars::Stars,
-    /// The pp the selected map could give (song select's details).
     potentials: pp::Potentials,
-    /// Library entries' hashes, worked out off the frame for song select's letters and board.
     hasher: library::Hasher,
-    /// Each map's best letter from the plays, for song select's rows.
     grades: scores::Grades,
-    /// Background brightness for this frame (0 hides it).
     bg_brightness: f32,
-    /// The idle screen, after a while with no input.
     idle: idle::Idle,
-    /// Where the playfield size readout was drawn (virtual units), so it can be clicked.
     readout_rect: Option<[f32; 4]>,
-    /// The key going through `key_inner` comes from a click on a button (Play, Random): it does
-    /// what the button says, not what the player put on that key (a preset key, say).
     clicked_key: bool,
-    /// Watching a replay: the timeline drawn this frame (virtual units), and when the pointer
-    /// dragging along it last seeked.
     replay_bar: Option<[f32; 4]>,
     replay_scrub: Option<Instant>,
-    /// How far the replay's seek bar has grown towards its hovered height (0 to 1).
     replay_bar_grow: f32,
-    /// The last F12's picture: width, height and RGB, for `/shot`.
     last_shot: Option<Arc<(u32, u32, Vec<u8>)>>,
-    /// A screenshot on its way to the server, and who it's for.
     shot_upload: Option<(Receiver<Result<u128, String>>, ShotTo)>,
-    /// A screenshot being looked at, over everything.
     shot_view: Option<ShotView>,
-    /// Last time the pointer moved (gameplay hides it after a second of stillness).
     mouse_moved_at: Instant,
-    /// Where the pointer was at `mouse_moved_at`: a hidden pointer comes back only once it
-    /// travels away from here, not on every twitch.
     mouse_moved_from: (f64, f64),
-    /// Snap guides to draw while dragging the playfield area.
     guides: Vec<layout::Guide>,
-    /// The made-up play the editors show the interface with.
     hud_sample: Option<Box<game::Play>>,
-    /// Playfield presets (resolutions that fit the window), filled when the window opens.
     resolutions: Vec<(u32, u32)>,
     monitor_modes: Vec<(u32, u32)>,
-    /// The screen the window is on (pixels).
     monitor_size: (u32, u32),
-    /// A window size picked in settings, for the window thread to apply.
     window_request: Option<(u32, u32)>,
-    /// The lobby called the player back: the window thread flashes the taskbar if the game is in
-    /// the background.
     want_attention: bool,
-    /// The window was resized by hand: its size is saved once it settles.
     window_resized_at: Option<Instant>,
 }
 
-/// A press on a song list row (see `State::list_drag`).
 struct ListDrag {
     from_y: f32,
     hit: hit::Hit,
     moved: bool,
 }
 
-/// How far (virtual units) a held button must move before it counts as dragging, not a click.
 const DRAG_START: f32 = 5.0;
 
-/// The game's data on its way to another folder: the result, bytes moved of all, and where to.
 struct DataMove {
     rx: Receiver<Result<(), String>>,
     done: Arc<std::sync::atomic::AtomicU64>,
@@ -1085,28 +764,21 @@ struct DataMove {
     to: Option<PathBuf>,
 }
 
-/// One view of a video frame to render offscreen: its size, where the frame goes, the
-/// background's brightness, and with motion blur whether it is blended and the frame's last.
 struct ExportView {
     size: (u32, u32),
     tx: std::sync::mpsc::SyncSender<Vec<u8>>,
     brightness: f32,
-    /// What's under the background (`App::backdrop`).
     clear: [f64; 3],
     blended: bool,
     last: bool,
 }
 
-/// A score a `taiko-rs://` link asked for: being fetched from the server, then waiting for its
-/// map (the library scan, or a download) and for the player to be out of a song.
 struct ScoreLink {
     fetch: Job<Result<online::OnlineScore, String>>,
     score: Option<online::OnlineScore>,
-    /// Its set is downloading, since then.
     downloading: Option<Instant>,
 }
 
-/// How long a score link waits for its map's download.
 const SCORE_LINK_WAIT: Duration = Duration::from_secs(300);
 
 struct SetLink {
@@ -1132,28 +804,21 @@ impl SetLink {
 
 const AUDIO_BUFFERS: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
 
-/// The smallest the window goes (logical pixels): smaller, the menus no longer fit.
 const MIN_WINDOW: (f64, f64) = (640.0, 360.0);
 
-/// Frames on their way to the screen with vsync (the swapchain's frame latency for it, see
-/// `Renderer::set_present`).
 const VSYNC_FRAMES: f64 = 2.0;
 
-/// Who a screenshot is being sent to.
 enum ShotTo {
     Friend(String),
     Lobby,
     Global,
 }
 
-/// A chat screenshot opened: being fetched until `rx` has gone.
 struct ShotView {
     rx: Job<Result<shots::Pixels, String>>,
 }
 
 impl State {
-    /// The lobby wants the player: a sound, and the taskbar flashing while the game is in the
-    /// background (Settings > System > Lobby alerts).
     fn call_player_back(&mut self, sfx: audio::Sfx) {
         if !self.cfg.lobby_alerts {
             return;
@@ -1170,12 +835,10 @@ impl State {
         self.toast = Some(Toast::new(text, Duration::from_millis(1500)));
     }
 
-    /// In a song (or its pause menu's settings): what counts for pp stays as it started.
     fn mid_song(&self) -> bool {
         self.in_song() || self.behind_settings().is_some_and(|prev| prev.plays_song())
     }
 
-    /// Screens that go idle after a while: menus and lists, never a song or an open dialog.
     fn idle_allowed(&self) -> bool {
         (self.scene.is_select() || self.scene.idle_allowed())
             && !self.quit_asked
@@ -1185,7 +848,6 @@ impl State {
             && self.settings_ui.binding.is_none()
     }
 
-    /// The idle screen's map: the player's, or the one on this screen.
     fn idle_entry(&self) -> Option<&Entry> {
         let entry = match &self.player {
             Some(p) => p.list.entry(),
@@ -1194,22 +856,15 @@ impl State {
         self.library.get(entry)
     }
 
-    /// The idle screen's song: the player's, or the one on this screen (title, artist).
     fn idle_song(&self) -> Option<(String, String)> {
         let e = self.idle_entry()?;
         Some((e.meta.title.clone(), e.meta.artist.clone()))
     }
 
-    /// Scenes that use the gameplay present mode; everything else is a menu.
     fn in_song(&self) -> bool {
         self.scene.in_song()
     }
 
-    /// The frame rate cap (0 = none). The pause menu gets no more frames than the screen shows:
-    /// uncapped, its near-empty frame runs at thousands of fps and the GPU whines.
-    ///
-    /// Without the focus (another window, the Snipping Tool's overlay) it's 30: an uncapped game
-    /// takes the whole GPU, and the screenshot tool then needs seconds to start.
     fn frame_cap(&self) -> u32 {
         if !self.focused && (self.cfg.fps_cap == 0 || self.cfg.fps_cap > UNFOCUSED_FPS) {
             return UNFOCUSED_FPS;
@@ -1225,9 +880,7 @@ impl State {
         }
     }
 
-    /// The present mode this frame should use.
     fn wanted_present(&self) -> PresentChoice {
-        // Watching someone else play needs no low input latency: always vsync (smoothest).
         if self.watching() || self.calibration_run() == Some(true) {
             return PresentChoice::Fifo;
         }
@@ -1238,8 +891,6 @@ impl State {
         }
     }
 
-    /// The player is hitting notes (the gameplay present mode's job): not a replay or autoplay,
-    /// not waiting for a multiplayer match to start.
     fn player_plays(&self) -> bool {
         if self.scene.song_play().is_some() {
             self.game().is_some_and(|game| {
@@ -1250,9 +901,6 @@ impl State {
         }
     }
 
-    /// How far ahead (real ms) notes are drawn for vsync: with it, a frame reaches the screen
-    /// `VSYNC_FRAMES` refreshes after it's drawn (unlimited fps shows one at once), plus the
-    /// player's fine tune. 0 without vsync or with the compensation off.
     fn vsync_lead(&self) -> f64 {
         if !self.cfg.vsync_compensation || self.present != PresentChoice::Fifo {
             return 0.0;
@@ -1274,8 +922,6 @@ impl State {
         player_offset + self.vsync_lead() + pace
     }
 
-    /// The screen's refresh interval (ms): as the frames came with vsync, else as the window
-    /// system says.
     fn refresh_ms(&self) -> f64 {
         self.seen_refresh_ms
             .unwrap_or(1000.0 / self.refresh_hz.clamp(24.0, 1000.0))
@@ -1288,27 +934,20 @@ impl State {
         self.preview.invalidate_audio();
     }
 
-    /// The preview's decoded song, when it was prepared at the speed `entry` is about to play at.
     fn cached_track(&self, entry: usize, rate: f64, keep_pitch: bool) -> Option<Arc<Track>> {
         self.preview
             .cached_track(&self.library[entry], rate, keep_pitch)
     }
 
-    /// Speed and pitch of a play started now: the selected speed, or what DT/HT/NC/DC force.
     fn play_speed(&self) -> (f64, bool) {
         self.cfg.mods.speed(self.cfg.rate, self.cfg.rate_keep_pitch)
     }
 
-    /// Loads `entry` for a play at `rate` with `mods`, keeping the pitch as the settings say
-    /// unless NC/DC force it.
     fn load_with(&mut self, entry: usize, rate: f64, mods: Mods) -> Job<Loaded> {
         self.load(entry, (rate, self.cfg.rate_keep_pitch), mods, true, None)
     }
 
-    /// The map `text` (as the editor has it now, saved or not), with `entry`'s music: a test
-    /// play, at full speed and with no mods.
     fn load_text(&mut self, entry: usize, text: String) -> Job<Loaded> {
-        // Played through to the end like osu!'s editor test, however it goes; or watched (Tab).
         let mods = Self::test_mods(self.test_auto);
         self.load(
             entry,
@@ -1356,7 +995,6 @@ impl State {
         self.spawn_loader(entry, (rate, keep_pitch), mods, cached, may_stream, text)
     }
 
-    /// Speed the preview plays at: the match rate for the lobby map, else the selected rate.
     fn preview_rate(&self) -> (f64, bool) {
         let lobby_rate = self.mp.as_ref().and_then(|s| {
             s.map
@@ -1388,7 +1026,6 @@ impl State {
         (lobby_rate.filter(|_| lobby).unwrap_or(rate), keep_pitch)
     }
 
-    /// The playfield area's size in pixels.
     fn playfield_size(&self) -> (u32, u32) {
         let a = self.cfg.playfield_area;
         (
@@ -1397,7 +1034,6 @@ impl State {
         )
     }
 
-    /// "1280x720 (full screen)": the playfield's size in pixels.
     fn playfield_label(&self) -> String {
         let a = self.cfg.playfield_area;
         let (pw, ph) = self.playfield_size();
@@ -1415,9 +1051,6 @@ impl State {
         self.start_loading_from(entry, None);
     }
 
-    /// Maps dropped into (or taken out of) the folder of the map being edited: new ones join the
-    /// library, rewritten ones are read again in place (indices stay valid), removed ones leave
-    /// the list.
     fn folder_changed(&mut self, news: folder_watch::Changes) {
         let mut added = Vec::new();
         let mut changed = Vec::new();
@@ -1453,7 +1086,6 @@ impl State {
         let n = paths.len();
         self.append_maps(added);
         if n > 0 {
-            // Listed in song select, which stays where the player left it.
             self.select.pin(&self.library, paths);
             self.toast(if n == 1 {
                 tr!(
@@ -1476,9 +1108,6 @@ impl State {
         self.select.refilter(&self.library);
     }
 
-    /// The editor saved its map under a new file name: the library entry (and the editor's
-    /// recent maps) follow it, so the folder watch reads it again in place instead of listing a
-    /// new map and a missing one.
     fn map_renamed(&mut self, from: &Path, to: PathBuf) {
         if let Some(e) = self.library.iter_mut().find(|e| e.path == from) {
             e.path = to.clone();
@@ -1499,8 +1128,6 @@ impl State {
         }
     }
 
-    /// The library entry of a map file; one that isn't in the library (a map made just now, a file
-    /// dropped from elsewhere) is added to it.
     fn entry_for(&mut self, path: &Path) -> Option<usize> {
         if let Some(i) = self.library.iter().position(|e| e.path == path) {
             return Some(i);
@@ -1511,7 +1138,6 @@ impl State {
         (self.library.len() > start).then_some(start)
     }
 
-    /// Opens the map editor on library entry `entry`.
     fn open_editor(&mut self, entry: usize) {
         if self.library[entry].is_tja() {
             self.toast(
@@ -1540,14 +1166,12 @@ impl State {
                 view.left_pan = self.cfg.editor_left_pan;
                 view.ed.follow_timing = self.cfg.editor_follow_timing;
                 view.set_snap_presets(&self.cfg.editor_snap_presets, &self.cfg.editor_snap_active);
-                // `TAIKO_EDIT_AT=<ms>`: starts with the playhead there (headless screenshots).
                 if let Some(at) = std::env::var("TAIKO_EDIT_AT")
                     .ok()
                     .and_then(|v| v.parse::<f64>().ok())
                 {
                     view.set_time(at);
                 }
-                // The first time, a short tour of what is where.
                 if !self.cfg.editor_tour_done {
                     view.start_tour();
                 }
@@ -1558,14 +1182,11 @@ impl State {
         }
     }
 
-    /// A new, empty difficulty beside `entry`'s map (same timing, music and storyboard), opened.
     fn new_difficulty(&mut self, entry: usize) {
         let path = self.library[entry].path.clone();
         self.new_difficulty_from(&path, entry, false);
     }
 
-    /// A new difficulty beside the map at `path` (`entry`'s set), empty or with its notes
-    /// (`keep_notes`), opened in the editor.
     pub(crate) fn new_difficulty_from(&mut self, path: &Path, entry: usize, keep_notes: bool) {
         match editor::new_difficulty(path, keep_notes) {
             Ok(new) => {
@@ -1579,8 +1200,6 @@ impl State {
         }
     }
 
-    /// Decodes the music of `entry`'s map for the editor at `speed` (1.0 = normal), without
-    /// needing the map to have any notes. Returns the loader and the engine's sample rate.
     fn spawn_track_loader(
         &self,
         entry: usize,
@@ -1628,7 +1247,6 @@ impl State {
         }
     }
 
-    /// Shift, Ctrl or Alt went down or up: the editor's drag in progress follows them.
     pub(crate) fn editor_keys_changed(&mut self) {
         let keys = self.editor_keys();
         if let Some(MapEditor { view, .. }) = self.scene.screen_mut::<MapEditor>() {
@@ -1644,8 +1262,6 @@ impl State {
         }
     }
 
-    /// Render thread: the shapes of the next view of a video frame (one, or several blended
-    /// with motion blur); None when there's nothing (more) to render.
     fn export_frame(&mut self, c: &mut Canvas) -> Option<ExportView> {
         let scroll = self.cfg.scroll_speed;
         let kiai = self.cfg.kiai_effects;
@@ -1687,13 +1303,11 @@ impl State {
         })
     }
 
-    /// Song select's layout as it comes: the list's share.
     fn song_layout_is_default(&self) -> bool {
         let d = Config::default();
         (self.cfg.song_list_share - d.song_list_share).abs() < 1e-4
     }
 
-    /// Puts song select's layout back where it was at first.
     fn reset_song_layout(&mut self) {
         let d = Config::default();
         self.cfg.song_list_share = d.song_list_share;
@@ -1714,9 +1328,6 @@ impl State {
         self.scene = Loading::scene_slice(rx, label, entry, from, to);
     }
 
-    /// Starts loading `entry` to play it (from map time `from`): the job, and the label to show
-    /// meanwhile. `keep_audio`: what plays now plays on until the map starts (a marathon's
-    /// last map under its wheel).
     pub(crate) fn begin_load(
         &mut self,
         entry: usize,
@@ -1724,7 +1335,6 @@ impl State {
         keep_audio: bool,
     ) -> (Job<Loaded>, String) {
         let mut label = self.play_begins(entry, from, keep_audio);
-        // A test play from the editor plays the editor's map.
         let test = self.editor_back.as_ref().map(|v| v.ed.chart.to_text());
         let rx = match test {
             Some(text) => {
@@ -1746,9 +1356,6 @@ impl State {
         (rx, label)
     }
 
-    /// What starting to play `entry` does before its chart and song are read (`begin_load`, or
-    /// a marathon's map loaded ahead of time): it's counted, its background comes up, and what
-    /// plays now stops unless `keep_audio`. The label to show while it loads.
     pub(crate) fn play_begins(
         &mut self,
         entry: usize,
@@ -1756,7 +1363,6 @@ impl State {
         keep_audio: bool,
     ) -> String {
         self.pending_replay = None;
-        // A test play from the editor isn't counted.
         if self.editor_back.is_none() {
             self.record_play(entry);
             if self.again.start(&self.library[entry].path) {
@@ -1786,13 +1392,11 @@ impl State {
         label
     }
 
-    /// Plays the map again, like starting it except that the intro is skipped.
     #[cfg(test)]
     fn retry_from(&mut self, entry: usize, from: Option<f64>) {
         self.retry_slice(entry, from, None);
     }
 
-    /// Plays the map (or practice slice) again, skipping the intro.
     pub(crate) fn retry_slice(&mut self, entry: usize, from: Option<f64>, to: Option<f64>) {
         if !self.cfg.instant_restart {
             if self
@@ -1820,8 +1424,6 @@ impl State {
 
     fn retry_now_slice(&mut self, entry: usize, from: Option<f64>, to: Option<f64>) {
         if self.journey.marathon.is_some() && self.journey.in_play {
-            // Hardcore cannot dodge a failing run via retry; normal marathons break the carried
-            // combo so misses cannot be undone by restarting.
             if self.cfg.journey_hardcore {
                 return;
             }
@@ -1892,7 +1494,6 @@ impl State {
         }
     }
 
-    /// Leaves the editor for a test play of its map as it is now, from `from`.
     fn start_test_play(&mut self, entry: usize, from: Option<f64>) {
         if entry >= self.library.len() {
             if let Some(MapEditor { view, .. }) = self.scene.screen_mut::<MapEditor>() {
@@ -1908,7 +1509,6 @@ impl State {
         self.start_loading_from(entry, from);
     }
 
-    /// The editor's test play's mods: No Fail, or Autoplay (Tab).
     fn test_mods(auto: bool) -> Mods {
         let mut mods = Mods::default();
         mods.toggle(if auto {
@@ -1927,8 +1527,6 @@ impl State {
         }
     }
 
-    /// Tab in the editor's test play, as in osu!'s: autoplay plays on from here, or hands the
-    /// drum back.
     fn toggle_test_auto(&mut self) {
         let (true, Some(game)) = (self.scene.is_play(), self.play.as_deref_mut()) else {
             return;
@@ -1946,7 +1544,6 @@ impl State {
         }
     }
 
-    /// Back to the editor a test play came from, as it was left.
     fn back_to_editor(&mut self) -> bool {
         let Some(view) = self.editor_back.take() else {
             return false;
@@ -1960,8 +1557,6 @@ impl State {
         true
     }
 
-    /// The map the preview shows: the lobby map in the lobby (and its preview), else the song
-    /// select selection.
     fn preview_target(&self) -> Option<usize> {
         if let Some(entry) = self
             .player
@@ -1991,15 +1586,11 @@ impl State {
         if let Some(a) = &self.audio {
             let (music, fx) = self.cfg.volumes();
             a.set_volume(music, fx);
-            // The mixer fades to it (`audio::FOCUS_FADE_OUT`).
             a.set_focus(self.focus_level());
         }
     }
 
-    /// The share of the volume heard with the focus where it is: less while another window has
-    /// it, unless that's the player playing music to listen to while doing something else.
     fn focus_level(&self) -> f32 {
-        // A phone's other apps aren't beside it: the music plays on at its own volume.
         if self.focused || mobile::active() || self.player.is_some() {
             1.0
         } else {
@@ -2007,7 +1598,6 @@ impl State {
         }
     }
 
-    /// Music and hitsound volume where they settle: lower while another window has focus.
     #[cfg(test)]
     fn heard_volumes(&self) -> (f32, f32) {
         let (music, fx) = self.cfg.volumes();
@@ -2015,19 +1605,14 @@ impl State {
         (music * left, fx * left)
     }
 
-    /// Whether the music may carry on with the app in the background: anywhere but a song.
     fn music_goes_on(&self) -> bool {
         !self.in_song() && !self.loading_song()
     }
 
-    /// A song is being loaded to be played.
     fn loading_song(&self) -> bool {
         self.scene.loads_song()
     }
 
-    /// Android: the app went to the background (or came back). The menus' music and the player
-    /// play on (the render thread keeps them going, `background_tick`); a song holds, having
-    /// already paused itself when focus went, and stays paused until you resume it.
     fn set_background(&mut self, background: bool) {
         self.backgrounded = background;
         let music_goes_on = self.music_goes_on();
@@ -2046,8 +1631,6 @@ impl State {
         }
     }
 
-    /// Parses the map and decodes its song on a background thread, prepared at `speed`
-    /// (time-stretched or resampled once here, plus Wind Up / Down from `mods`).
     fn spawn_loader(
         &self,
         entry: usize,
@@ -2061,7 +1644,6 @@ impl State {
         self.spawn_loader_at(path, (speed, keep_pitch), mods, cached, may_stream, text)
     }
 
-    /// `spawn_loader` for the chart at `path`, in the library or not.
     fn spawn_loader_at(
         &self,
         path: PathBuf,
@@ -2080,12 +1662,10 @@ impl State {
                 };
                 let audio_path = path.parent().unwrap_or(&path).join(&map.meta.audio_file);
                 let speed = game::speed_for(&map, mods, speed);
-                // A track prepared at one constant speed can't serve a changing one.
                 let cached = cached.filter(|_| speed.is_constant());
                 let track = match (cached, rate) {
                     (Some(track), _) => track,
                     (None, Some(rate)) => {
-                        // A long song plays as it's decoded: held whole it's gigabytes.
                         let streamed = if may_stream {
                             stream::open(&audio_path, rate, speed, keep_pitch)?
                         } else {
@@ -2094,7 +1674,6 @@ impl State {
                         if let Some(track) = streamed {
                             return Ok((map, track));
                         }
-                        // Shared with the preview's full decode if that is still running.
                         let track = audio::decode_shared(&audio_path, rate)?;
                         if speed.is_constant() {
                             audio::with_rate(track, rate, speed.r0, keep_pitch)
@@ -2118,18 +1697,14 @@ impl State {
         })
     }
 
-    /// The play up (or just finished) was started from Journey: its results go on with Journey.
     pub(crate) fn playing_journey(&self) -> bool {
         self.journey.active && self.journey.in_play
     }
 
     fn show_select(&mut self) {
-        // Leaving a test play goes back to the editor it came from.
         if self.back_to_editor() {
             return;
         }
-        // Leaving a map played from Journey (Pause -> Quit, Esc, fail, load error) returns
-        // to the Journey screen instead of kicking the player back to Song Select / Main Menu.
         if self.journey.active && self.journey.marathon.is_some() {
             self.marathon_end();
             return;
@@ -2179,8 +1754,6 @@ impl State {
         self.status = tr!("{adapter}  |  {audio_desc}  |  {hz:.0} Hz  |  config: {config}", "{adapter}  |  {audio_desc}  |  {hz:.0} Hz  |  設定: {config}", "{adapter}  |  {audio_desc}  |  {hz:.0} Гц  |  конфиг: {config}"; [] [adapter, audio_desc, hz, config]);
     }
 
-    /// Which menu screen is showing, if one is. Songs, loading and the editors aren't: going into
-    /// or out of them never glitches, so nothing gets in the way of a play.
     fn menu_screen(&self) -> Option<u8> {
         if self.scene.select_screen() {
             Some(if self.on_menu() { 0 } else { 1 })
@@ -2189,7 +1762,6 @@ impl State {
         }
     }
 
-    /// Glitches the whole screen for a moment when one menu screen gives way to another.
     fn glitch_between_menus(&mut self, canvas: &mut Canvas, now: Instant) {
         let screen = self.menu_screen();
         let was = std::mem::replace(&mut self.menu_screen_seen, screen);
@@ -2205,7 +1777,6 @@ impl State {
         canvas.glitch = ms.and_then(menu::screen_glitch);
     }
 
-    /// The main menu is what's showing.
     fn on_menu(&self) -> bool {
         self.main_menu.is_some()
             && self.scene.is_select()
@@ -2217,13 +1788,10 @@ impl State {
         if self.modifiers_ctrl || self.main_menu.as_ref().is_none_or(menu::Menu::is_leaving) {
             return;
         }
-        // Rim keys on the outside, like on the drum.
         let drum = self.cfg.keys.iter().position(|&k| k == code);
-        // The player's own drum keys play the drum: the rims outside, the face inside.
         if let (Some(k), Some(m)) = (drum, self.main_menu.as_mut()) {
             let (kat, side) = (k == 0 || k == 3, if k < 2 { -1 } else { 1 });
             m.drum(kat, side);
-            // Both rims at once, again and again, turn the menu over.
             if kat && self.menu_eggs.kat(side, at) {
                 ura::report(&self.cfg, ura::Event::Flip);
             }
@@ -2239,7 +1807,6 @@ impl State {
         }
     }
 
-    /// A key in the music player: the drum's rim changes song, its face pauses.
     fn player_key(&mut self, code: KeyCode, text: Option<&str>) {
         let Some(p) = &mut self.player else { return };
         if p.searching {
@@ -2283,7 +1850,6 @@ impl State {
                 self.music_favourite(now);
             }
             (KeyCode::Tab, _) => p.folders_open = !p.folders_open,
-            // As in song select, but the player's own speed: the game's stays as it is.
             (KeyCode::BracketLeft, _) => p.step_rate(-1, self.modifiers_shift),
             (KeyCode::BracketRight, _) => p.step_rate(1, self.modifiers_shift),
             (KeyCode::ArrowUp, _) => p.scroll_by(-1),
@@ -2338,7 +1904,6 @@ impl State {
         }
     }
 
-    /// Loves a song, or not any more; the list is kept on disk.
     fn music_favourite(&mut self, track: usize) {
         if let Some(p) = &mut self.player {
             p.list.toggle_favourite(track, fresh_seed());
@@ -2347,7 +1912,6 @@ impl State {
         }
     }
 
-    /// Back to the menu, the song playing still selected there.
     fn close_player(&mut self) {
         let Some(p) = self.player.take() else { return };
         if let Some(e) = p.list.entry().and_then(|i| self.library.get(i)) {
@@ -2357,11 +1921,9 @@ impl State {
         if let Some(m) = &self.media {
             m.stopped();
         }
-        // Out of the player, the music is quieter again without the focus.
         self.apply_volume();
     }
 
-    /// Plays this track of the player's list.
     fn music_play(&mut self, track: usize) {
         self.set_music_paused(false);
         if let Some(p) = &mut self.player {
@@ -2369,7 +1931,6 @@ impl State {
         }
     }
 
-    /// Moves the player's volume to where the pointer is.
     fn music_volume_to_pointer(&mut self) {
         let (vx, _) = self.mouse_virtual();
         if let Some((left, w)) = self.player.as_ref().map(|p| p.volume_bar) {
@@ -2378,7 +1939,6 @@ impl State {
         }
     }
 
-    /// Takes what the media keys pressed, and tells the desktop what's on.
     fn poll_media(&mut self) {
         let Some(media) = &self.media else { return };
         let keys: Vec<media::Key> = media.keys.try_iter().collect();
@@ -2415,7 +1975,6 @@ impl State {
         }
     }
 
-    /// The next or previous song of the list, round from one end to the other.
     fn music_step(&mut self, by: i32) {
         self.set_music_paused(false);
         self.preview.from_top = false;
@@ -2444,7 +2003,6 @@ impl State {
         }
     }
 
-    /// Moves the music to where the pointer is on the player's timeline.
     fn music_seek_to_pointer(&mut self) {
         let (vx, _) = self.mouse_virtual();
         if let Some((left, w, len)) = self.player.as_ref().map(|p| p.timeline) {
@@ -2460,7 +2018,6 @@ impl State {
         }
     }
 
-    /// A note or its name clicked: it rides up to the circle and is hit, all in one click.
     fn menu_click(&mut self, i: usize) {
         let Some(m) = self.main_menu.as_mut().filter(|m| !m.is_leaving()) else {
             return;
@@ -2484,10 +2041,7 @@ impl State {
         }
     }
 
-    /// Opens the screen of the note that was hit. Coming back from those lands here again,
-    /// except from the songs, which is what the menu is for leaving to.
     fn menu_open(&mut self, item: menu::Item) {
-        // Song select is reached by moving the camera (`menu_shift`), not out of black.
         let shifts = item == menu::Item::Play && self.camera_moves();
         if !matches!(item, menu::Item::Exit) && !shifts {
             self.screen_fade = Some(0.0);
@@ -2503,8 +2057,6 @@ impl State {
         }
     }
 
-    /// Library entry `i`'s hash once it's known (`library::Hasher`), asked for if it isn't: what
-    /// a frame draws doesn't wait on reading the map's file for it.
     pub(crate) fn known_hash_of(&mut self, i: usize) -> Option<u64> {
         let hash = self.library.get(i)?.known_hash();
         if hash.is_none() {
@@ -2513,8 +2065,6 @@ impl State {
         hash
     }
 
-    /// Song select's letter on each row (its best play's), by the hashes known; the entries
-    /// whose hash isn't known yet go into `unknown` (library indices) to be asked for.
     pub(crate) fn row_grade<'a>(
         library: &'a [library::Entry],
         grades: &'a scores::Grades,
@@ -2531,9 +2081,6 @@ impl State {
         }
     }
 
-    /// The selected map's pp at full combo (`pp::Potentials`). Asked for only once the selection
-    /// settles on it, as the preview loads it (`Preview::settling_on`): a run of selections asked
-    /// the worker about every map passed by. What's known already shows at once.
     pub(crate) fn selected_potential(&mut self, rate: f64) -> Option<[f64; 3]> {
         let i = self.select.selected()?;
         let (mods, scroll) = (self.cfg.mods, self.cfg.scroll_speed);
@@ -2545,9 +2092,6 @@ impl State {
         }
     }
 
-    /// The pp a play picked in the simulator would give on library entry `i` at speed `rate`
-    /// with the mods on (None until the map is read, or for no pp with these mods); worked out
-    /// again only when any of it changes.
     pub(crate) fn simulated_pp(&mut self, i: usize, sim: preview::PpSim, rate: f64) -> Option<f64> {
         let notes = self.preview.notes()?;
         let e = self.library.get(i)?;
@@ -2567,8 +2111,6 @@ impl State {
         {
             return *pp;
         }
-        // Worked out on a thread of its own, one at a time (a drag on the simulator's steps
-        // asks again and again): what it gave for the same map shows meanwhile.
         let meanwhile = self
             .sim_pp
             .as_ref()
@@ -2594,17 +2136,12 @@ impl State {
         meanwhile
     }
 
-    /// The camera moves between the main menu and song select (not in 1.0's look, where song
-    /// select comes up out of black as it did).
     fn camera_moves(&self) -> bool {
         self.cfg.animations && menu_shift::animated() && !self.cfg.legacy_menu
     }
 
-    /// Play on the menu: the camera moves on along its lane to song select (`shifts`), or song
-    /// select is simply there.
     fn leave_menu_for_songs(&mut self, shifts: bool) {
         let left = self.main_menu.take();
-        // Song select opens on its preview.
         self.column_preview = true;
         self.board_scope_open = false;
         if !shifts {
@@ -2623,11 +2160,8 @@ impl State {
         ));
     }
 
-    /// Song select's way back to the main menu: the camera moves back along the menu's lane, the
-    /// menu where it was left if the camera hadn't got all the way yet.
     fn back_to_menu(&mut self) {
         let shifts = self.camera_moves();
-        // Not yet all the way to song select: the menu it was leaving comes back.
         let (left, from) = match self.menu_shift.take() {
             Some(mut s) if shifts && s.into_songs => (s.menu.take(), Some(s)),
             _ => (None, None),
@@ -2636,7 +2170,6 @@ impl State {
         if shifts {
             m.resume(self.song_routes);
             self.menu_shift = Some(menu_shift::Shift::back(from.as_ref()));
-            // Song select's own routes clear off from where the song is now.
             let playing = self.preview.playing_time();
             self.song_routes_drain = self
                 .menu_notes
@@ -2646,7 +2179,6 @@ impl State {
         self.main_menu = Some(m);
     }
 
-    /// Logged in as krokodil_koban (their settings row shows).
     fn is_krokodil(&self) -> bool {
         self.mp_menu
             .account
@@ -2654,8 +2186,6 @@ impl State {
             .is_some_and(|a| a.eq_ignore_ascii_case("krokodil_koban"))
     }
 
-    /// The game of the song, match or calibration up; None on any other screen (the settings
-    /// over its pause menu included).
     fn game(&self) -> Option<&Play> {
         if self.scene.holds_game() {
             self.play.as_deref()
@@ -2664,17 +2194,12 @@ impl State {
         }
     }
 
-    /// A calibration run is up: Some(true) the vsync compensation's (by sight).
     fn calibration_run(&self) -> Option<bool> {
         self.scene.calibration()
     }
 
-    /// Drops the game when its scene has gone. The settings over its pause menu keep it, and so
-    /// does an editor opened from them (the playfield area's, the interface's): Esc goes back
-    /// through them to the pause menu.
     fn drop_finished_play(&mut self) {
         let mut scene = &self.scene;
-        // The way back: an editor to the settings, the settings to what they were opened over.
         for _ in 0..4 {
             if scene.holds_game() {
                 return;
@@ -2699,19 +2224,16 @@ impl State {
         self.pending_mods = Mods::NONE;
     }
 
-    /// A play (or calibration) is running, not paused.
     fn playing(&self) -> bool {
         self.game().is_some_and(|game| game.paused().is_none())
     }
 
-    /// The window has a new size.
     fn set_window(&mut self, w: f32, h: f32) {
         self.real_window = (w, h);
         self.window_w = w;
         self.window_h = h;
     }
 
-    /// Works out where the game goes in the window, for this frame.
     fn sync_letterbox(&mut self) -> Option<[u32; 4]> {
         let (w, h) = self.real_window;
         let on = self.cfg.letterbox && self.fullscreen;
@@ -2732,16 +2254,12 @@ impl State {
         self.letterbox.filter(|_| safe.is_none())
     }
 
-    /// The part of the screen clear of its rounded corners and camera (x, y, w, h in pixels, all
-    /// even). The same on both sides, so turning the phone over moves nothing. To the game's
-    /// input it's a letterbox; the renderer draws the background past it (`Renderer::safe`).
     fn safe_area(&mut self) -> Option<[u32; 4]> {
         #[cfg(target_os = "android")]
         if self
             .safe_asked
             .is_none_or(|at| at.elapsed() > Duration::from_millis(500))
         {
-            // Asked again and again: turning the phone upright changes them.
             self.safe_asked = Some(Instant::now());
             if let Some(insets) = android::safe_insets() {
                 self.safe_insets = Some(insets);
@@ -2753,13 +2271,11 @@ impl State {
         (w > 2 * x + 320 && h > 2 * y + 240).then(|| [x, y, (w - 2 * x) & !1, (h - 2 * y) & !1])
     }
 
-    /// A point of the window as the game sees it: from the game's own corner.
     fn to_game(&self, x: f64, y: f64) -> (f64, f64) {
         self.letterbox
             .map_or((x, y), |[gx, gy, ..]| (x - gx as f64, y - gy as f64))
     }
 
-    /// The window's size in pixels.
     fn window_px(&self) -> (f32, f32) {
         if self.letterbox.is_some() {
             self.real_window
@@ -2768,8 +2284,6 @@ impl State {
         }
     }
 
-    /// The resolutions Letterbox can use: all the monitor reports, custom ones from the driver
-    /// too, and the usual ones, grouped by aspect ratio.
     fn letterbox_sizes(&self) -> Vec<(u32, u32)> {
         let (mw, mh) = self.monitor_size;
         let sizes = layout::presets(&self.monitor_modes, mw, mh);
@@ -2779,8 +2293,6 @@ impl State {
             .collect()
     }
 
-    /// A button that does what a key does (Play is Enter): that key's job, whatever the player
-    /// bound to the key itself.
     fn button_key(&mut self, code: KeyCode, window: Option<&Window>) {
         self.clicked_key = true;
         self.key_inner(code, false, None, Instant::now(), window);
@@ -2791,8 +2303,6 @@ impl State {
         self.browse_folder(Item::SongsFolder);
     }
 
-    /// Opens the system's folder dialog for the Songs folder or the game data folder (on its
-    /// own thread: it blocks). With no dialog to show, the path is typed in settings instead.
     fn browse_folder(&mut self, item: Item) {
         if self.folder_pick.is_busy() {
             return;
@@ -2845,9 +2355,6 @@ impl State {
         }
     }
 
-    /// Moves the game's data (replays, scores, videos, taiko.rs's own Songs and Skins, caches)
-    /// into `target` (into a taiko-rs folder there, unless it is one; None: back to the usual
-    /// places), on its own thread. `poll_data_move` takes it from there.
     fn move_data_to(&mut self, target: Option<PathBuf>) -> Result<(), String> {
         if self.behind_settings().is_some_and(|prev| !prev.is_select()) {
             return Err(tr!(
@@ -2908,8 +2415,6 @@ impl State {
         Ok(())
     }
 
-    /// While the game data moves: its progress; once it has, the game uses it there (and finds
-    /// the maps downloaded into its Songs folder there).
     fn poll_data_move(&mut self) {
         let Some(m) = &self.data_move else { return };
         let result = match m.rx.try_recv() {
@@ -2948,8 +2453,6 @@ impl State {
         }
     }
 
-    /// Reads TJA charts from `folder` from now on (None: `Tja` beside the taiko.rs maps), and
-    /// looks through the library again.
     fn set_tja_folder(&mut self, folder: Option<PathBuf>) -> Result<(), String> {
         if let Some(f) = folder.as_ref().filter(|f| !f.is_dir()) {
             let dir = f.display();
@@ -2964,7 +2467,6 @@ impl State {
         Ok(())
     }
 
-    /// Scans `folder` for maps from now on (None: look for osu!'s again) and rescans the library.
     fn set_songs_folder(&mut self, folder: Option<PathBuf>) -> Result<(), String> {
         if self.behind_settings().is_some_and(|prev| prev.is_play()) {
             return Err(tr!(
@@ -3005,7 +2507,6 @@ impl State {
             )
             .into(),
         });
-        // A fresh scan would empty the list until the cache answers, and start a running one over.
         if same_folders {
             self.refresh_library(false);
             return Ok(());
@@ -3019,8 +2520,6 @@ impl State {
         Ok(())
     }
 
-    /// In the menus while a mapping session we left goes on: a bar at the top saying so, a
-    /// click on it goes back in (the "x" forgets it).
     fn draw_left_session(&mut self, c: &mut Canvas) {
         let Some(left) = &self.left_mapping else {
             return;
@@ -3085,12 +2584,8 @@ impl State {
         c.hit(x + w - 14.0, y, 14.0, h, hit::Hit::ForgetSession);
     }
 
-    /// The badge top right while there's an update to install (menus only), and the restart
-    /// once it's installed (which waits for a moment that costs the player nothing).
     fn draw_update(&mut self, c: &mut Canvas) {
-        // What's new, top right in the menus (left of the update badge when there is one).
         let menus = (self.scene.is_select() || self.in_settings()) || self.scene.update_corner();
-        // Elsewhere (the results) the profile alone, and no restart to update from there.
         let account_only = !menus && self.scene.account_corner();
         if (menus || account_only)
             && !self.mobile_bar()
@@ -3109,7 +2604,6 @@ impl State {
                 }
                 _ => 0.0,
             };
-            // Tall enough for a thumb on a phone.
             let (chip_y, chip_h, chip_pad) = if mobile::active() {
                 (0.0, 34.0, 28.0)
             } else {
@@ -3142,8 +2636,6 @@ impl State {
                 c.hit(x, chip_y, w, chip_h, hit::Hit::Changelog);
                 x
             };
-            // Who's logged in and their pp, left of it: their profile on the website.
-            // With Relax on, how they stand on its boards.
             let relax = self.cfg.mods.relax();
             let me = if relax { self.me_relax } else { self.me };
             let (name, rest) = match (&self.mp_menu.account, me) {
@@ -3161,7 +2653,6 @@ impl State {
                     String::new(),
                 ),
             };
-            // Their picture first.
             let pic = if self.mp_menu.account.is_some() {
                 12.0
             } else {
@@ -3285,8 +2776,6 @@ impl State {
         }
     }
 
-    /// Loads the configured skin: its note images go to the renderer, its hitsounds to the audio
-    /// engine.
     fn load_skin(&mut self) {
         self.request_skin(true);
     }
@@ -3324,11 +2813,6 @@ impl State {
         }
     }
 
-    /// Swaps the playing map's own skin images in, and out again after: only when it has some,
-    /// so ordinary maps never reload the skin. Beatmap skins turned off, for all maps or this
-    /// one, count as none, so switching either takes effect from here on the next frame.
-    // ponytail: Play and song select's preview only (and their settings); multiplayer /
-    // spectating keep your skin.
     fn follow_map_skin(&mut self) {
         let entry = if let Some((entry, _)) = self.scene.song_play() {
             Some(entry)
@@ -3356,14 +2840,11 @@ impl State {
         self.request_skin(false);
     }
 
-    /// The folder a `.tko` map's pictures come from: the map played, watched or edited.
     fn picture_dir(&self) -> Option<PathBuf> {
         if let Some(e) = self.scene.screen_as::<MapEditor>() {
             return e.view.ed.path.parent().map(Path::to_path_buf);
         }
         let entry = if self.scene.previews_remote() {
-            // A custom map's preview may show its own pictures (the results' covers come from
-            // their own folder, `pictures::COVER_PREFIX`).
             return self
                 .browse
                 .shown
@@ -3373,14 +2854,12 @@ impl State {
         } else if let Some((entry, _)) = self.scene.song_play() {
             entry
         } else if self.scene.in_match() {
-            // A match, played or spectated: the difficulty played (host's when spectating).
             self.scene
                 .map_entry()
                 .or_else(|| self.mp.as_ref()?.playing_entry())?
         } else if self.scene.spectating() {
             self.mp.as_ref()?.map_entry?
         } else if self.scene.watching() {
-            // A friend's play: the library's copy of the map.
             self.scene.watched_map()?
         } else if self.scene.settings() {
             match self.behind.as_ref() {
@@ -3396,7 +2875,6 @@ impl State {
             .map(Path::to_path_buf)
     }
 
-    /// Opens taiko.rs's own custom maps folder in the file manager (made if it isn't there yet).
     fn open_custom_folder(&mut self) {
         let dir = self.custom_dir.clone();
         let _ = std::fs::create_dir_all(&dir);
@@ -3430,13 +2908,11 @@ impl State {
         }
     }
 
-    /// Adds maps to the end of the library, so the indices already handed out stay valid.
     fn append_maps(&mut self, fresh: Vec<Entry>) {
         let start = self.library.len();
         self.library.extend(fresh);
         self.library_indices.extend(&self.library, start);
         self.journey.invalidate_library_index();
-        // What's known of their sets' statuses, and the rest asked about soon.
         self.apply_cached_statuses();
         self.status_sweep_due = Some(Instant::now() + Duration::from_secs(10));
         if let Some(info) = &self.mapinfo {
@@ -3449,13 +2925,10 @@ impl State {
             );
             self.mapinfo_sorted = false;
         }
-        // A map downloaded for a collection joins it.
         self.list_collections();
         self.select.refilter(&self.library);
     }
 
-    /// Files dragged over the window and dropped on it: .osz maps are unpacked into the Songs
-    /// folder, join the list, and the file is deleted (it stays if unpacking fails).
     fn file_drag(&mut self, drag: FileDrag) {
         match drag {
             FileDrag::Hover => {
@@ -3465,7 +2938,6 @@ impl State {
             FileDrag::Drop(paths) => {
                 self.drag_hover = None;
                 for path in paths {
-                    // A picture dropped on the editor goes into the map's folder.
                     if let Some(MapEditor { view, .. }) = self.scene.screen_mut::<MapEditor>()
                         && path
                             .file_name()
@@ -3491,7 +2963,6 @@ impl State {
                         self.home_out(out);
                         continue;
                     }
-                    // A song dropped on song select or the menu starts a map from it.
                     if editor::home::is_audio(&path)
                         && self.scene.is_select()
                         && !self.picking_lobby_map
@@ -3526,13 +2997,10 @@ impl State {
         }
     }
 
-    /// Copies a dropped TJA chart (or a folder holding one) into the TJA folder, then looks for
-    /// it there.
     fn import_tja(&mut self, from: &Path, name: &str) {
         let Some(root) = self.tja_dir.clone() else {
             return;
         };
-        // Copying a pack of charts and their audio takes a while: not on the frame's thread.
         let (from, name) = (from.to_path_buf(), name.to_string());
         self.tja_imports.push(Job::spawn(move || {
             let result = crate::tja_maps::import(&from, &root);
@@ -3540,8 +3008,6 @@ impl State {
         }));
     }
 
-    /// Takes the TJA imports that have finished: the list is looked through again for what
-    /// they brought, and the player is told how each went.
     fn poll_tja_imports(&mut self) {
         let mut done = Vec::new();
         self.tja_imports.retain_mut(|job| match job.poll_ended() {
@@ -3562,8 +3028,6 @@ impl State {
         }
     }
 
-    /// A map archive opened from the file manager (or the command line): imported like one
-    /// dropped on the window.
     fn open_archive(&mut self, path: PathBuf) {
         let name = path
             .file_stem()
@@ -3572,10 +3036,6 @@ impl State {
         self.import_osz(path, &name, false);
     }
 
-    /// Unpacks an `.osz` (or `.rsz`) into the Songs folder, unless everything in it is already
-    /// in the list or on its way (the same file dropped twice). A set that's partly here (a new difficulty) is
-    /// unpacked into its own folder when that's in the Songs folder. `temporary`: delete the
-    /// archive whatever happens (a copy, not the player's own file).
     fn import_osz(&mut self, archive: PathBuf, name: &str, temporary: bool) {
         let maps = match download::archive_maps(&archive) {
             Ok(maps) if !maps.is_empty() => maps,
@@ -3596,8 +3056,6 @@ impl State {
             .flat_map(|j| j.maps.iter().copied())
             .collect();
         let (fresh, home) = library::osz_news(&self.library, &self.select.gone, &pending, &maps);
-        // A custom set's folder still holding an older version's chart (one the archive doesn't
-        // have) is unpacked over all the same: the website's archive puts it aside.
         let stale = home.is_some_and(|home| {
             self.select.custom_folder.contains_key(home)
                 && self
@@ -3623,14 +3081,10 @@ impl State {
             self.toast(tr!("{name} is already in your songs", "{name}はもう曲の中にあります", "{name} уже есть среди ваших песен"; [] [name]));
             return;
         }
-        // A website set's archive (it names the set) goes into taiko.rs's own folder, whole,
-        // unless an older copy of it is in osu!'s Songs folder: that one gets its files.
         let legacy_home = home.is_some_and(|d| !d.starts_with(&self.custom_dir));
         let own_home = home
             .filter(|d| d.starts_with(&self.custom_dir))
             .map(Path::to_path_buf);
-        // Any other taiko.rs custom set (a `.tko` in it, or our own `.rsz`) goes there too; a
-        // plain osu! archive into osu!'s Songs folder.
         let own =
             !legacy_home && (library::is_rsz(&archive) || download::is_custom_archive(&archive));
         let root = if own {
@@ -3680,7 +3134,6 @@ impl State {
         self.downloads.push(job);
     }
 
-    /// While files are dragged over the window: where they go when dropped.
     fn draw_drag_hover(&self, canvas: &mut Canvas, now: Instant) {
         let Some(since) = self.drag_hover else { return };
         let a = (now.saturating_duration_since(since).as_secs_f32() / 0.12).min(1.0);
@@ -3715,7 +3168,6 @@ impl State {
         canvas.text_centered(w / 2.0, h / 2.0 + 14.0, 9.0, rgba(0x9a9ab0, a), &to);
     }
 
-    /// Opens the file manager on `path`'s folder with the file selected where it can.
     fn show_in_folder(&mut self, path: &std::path::Path) {
         use std::process::Command;
         #[cfg(windows)]
@@ -3733,8 +3185,6 @@ impl State {
         let opened = if cfg!(target_os = "macos") {
             Command::new("open").arg("-R").arg(path).spawn().is_ok()
         } else {
-            // The freedesktop file manager interface (Dolphin, Nautilus, ...) selects the file;
-            // otherwise just open its folder.
             let uri = file_uri(path);
             let selected = Command::new("dbus-send")
                 .args([
@@ -3770,8 +3220,6 @@ impl State {
         self.cfg.save();
     }
 
-    /// Leaves calibrating (or its result, taking its suggestion with `apply`) for where it was
-    /// started from. The run and its result leave on their own keys; tests leave them this way.
     #[cfg(test)]
     fn leave_calibration(&mut self, apply: bool) {
         if let Some(run) = self.scene.screen_mut::<screens::calibration::Calibration>() {
@@ -3781,7 +3229,6 @@ impl State {
             return;
         }
         if self.scene.calibrating() {
-            // The result screen leaves on its own keys.
             let key = if apply {
                 KeyCode::Enter
             } else {
@@ -3799,9 +3246,7 @@ impl State {
         }
     }
 
-    /// Applies the live offset suggestion from the song being played (O key) to that map.
     fn apply_live_offset(&mut self) {
-        // Shift+O and a match don't go through the hotkey, so this says it for them all.
         if self.cfg.hotkeys.get(keys::Hotkey::ApplyOffset).is_none() {
             return;
         }
@@ -3816,10 +3261,7 @@ impl State {
                 let text = tr!("offset already within +-{:.1} ms of your hits", "オフセットはもう叩きの±{:.1} ms以内です", "смещение уже в пределах +-{:.1} мс от ударов"; [h.estimate.margin_ms] []);
                 self.toast(text);
             }
-            // Shift+O: the suggestion is about every map (the same on all of them), so it goes
-            // to the global offset.
             Some(h) if self.modifiers_shift => {
-                // Late by e is the clock's offset up by e, so osu!'s down by e.
                 let was = self.cfg.shown_offset();
                 let shown = game.suggested_shown_offset(h.estimate.suggested_offset);
                 self.cfg.set_shown_offset(shown);
@@ -3829,8 +3271,6 @@ impl State {
             }
             Some(h) => {
                 let was = self.map_offset(Some(entry));
-                // The suggestion is the clock's offset in real ms; a map's offset is song ms, the
-                // osu! way round.
                 let map = (self.cfg.offset_ms - h.estimate.suggested_offset) * self.song_rate();
                 self.set_map_offset(entry, map);
                 self.toast(tr!("this map: offset {map:+.0} ms (was {was:+.0})", "この譜面: オフセット {map:+.0} ms (前は{was:+.0})", "эта карта: смещение {map:+.0} мс (было {was:+.0})"; [] [map, was]));
@@ -3846,20 +3286,16 @@ impl State {
         }
     }
 
-    /// The map played now, or whose results are up (its own offset is what -/+ and O change).
     fn song_entry(&self) -> Option<usize> {
         if let Some(entry) = self.scene.map_entry() {
             Some(entry)
         } else if self.scene.in_room() && !self.scene.room_lobby() {
-            // The room's map is the song of its match, of the wait for it and of its results;
-            // the lobby only shows it.
             self.mp.as_ref().and_then(|s| s.playing_entry())
         } else {
             None
         }
     }
 
-    /// The map whose offset applies on this screen (also the selected one, for the preview).
     fn offset_entry(&self) -> Option<usize> {
         if self.scene.spectating() {
             self.mp.as_ref().and_then(|s| s.map_entry)
@@ -3899,7 +3335,6 @@ impl State {
         self.refresh_play_offset();
     }
 
-    /// How fast the song goes by: the play's, else what one would be now.
     fn song_rate(&self) -> f64 {
         let rate = match &self.scene {
             _ if self.scene.plays_song() && self.play.is_some() => {
@@ -3914,7 +3349,6 @@ impl State {
         rate.max(0.01)
     }
 
-    /// Switches the scale the global offset is set by; the timing stays as it is.
     fn set_offset_scale(&mut self, scale: config::OffsetScale) {
         self.cfg.set_offset_scale(scale);
         self.cfg.save();
@@ -3925,9 +3359,6 @@ impl State {
         self.follow_latency();
         let was = self.play_offset;
         let offset = self.map_offset(self.offset_entry());
-        // As osu! has them: the global offset is about this machine, so real ms at any rate; a
-        // map's is about its song, so it goes by as the song does. Both bring the notes earlier
-        // with +, which takes the clock's offset down.
         self.play_offset = self.cfg.offset_ms - offset / self.song_rate();
         if self.play_offset != was {
             audiolog::line(&format!(
@@ -3944,9 +3375,6 @@ impl State {
         }
     }
 
-    /// Keeps the play offset to what the clock takes off: the global offset is osu!'s, and the
-    /// play offset follows from it and the output latency. The first settled latency also turns a
-    /// config from before into osu!'s terms (`Config::set_latency`).
     fn follow_latency(&mut self) {
         let Some(audio) = &self.audio else { return };
         let (latency, _) = audio.latencies_ms();
@@ -3961,7 +3389,6 @@ impl State {
         }
     }
 
-    /// Plays the current map again from where it was started (in game, paused or on results).
     fn restart_map(&mut self) {
         if let Some((entry, from)) = self.scene.song_play() {
             let to = self.scene.song_play_end();
@@ -3972,7 +3399,6 @@ impl State {
         }
     }
 
-    /// Pauses the fullscreen preview, or sets it going again.
     fn toggle_preview_held(&mut self) {
         self.preview.held = !self.preview.held;
         if let Some(a) = &self.audio {
@@ -3980,7 +3406,6 @@ impl State {
         }
     }
 
-    /// The quick retry key went down: the map restarts if it's still held in `RETRY_HOLD_MS`.
     fn hold_retry(&mut self) {
         if !self.cfg.instant_restart {
             self.restart_map();
@@ -3989,7 +3414,6 @@ impl State {
         self.retry_hold.get_or_insert(self.last_key);
     }
 
-    /// A key came up.
     #[cfg(test)]
     pub(crate) fn key_released(&mut self, code: KeyCode) {
         self.key_released_at(code, Instant::now());
@@ -4020,14 +3444,12 @@ impl State {
         }
     }
 
-    /// How far through the quick retry hold it is, 0 to 1.
     fn retry_progress(&self, now: Instant) -> Option<f32> {
         let (_, at) = self.retry_hold?;
         let held = now.saturating_duration_since(at).as_secs_f64() * 1000.0;
         Some((held / RETRY_HOLD_MS).min(1.0) as f32)
     }
 
-    /// Restarts the map once the quick retry key has been held long enough.
     fn poll_retry(&mut self, now: Instant) {
         if !self.scene.is_play() {
             self.retry_hold = None;
@@ -4066,7 +3488,6 @@ impl State {
             return;
         };
         if game.resuming().is_some() {
-            // Counting down: Esc goes back to the menu, everything else waits.
             if code == KeyCode::Escape {
                 game.cancel_resume();
             }
@@ -4076,16 +3497,13 @@ impl State {
         let item_count = if hardcore_marathon { 3 } else { PAUSE_ITEMS };
         let cursor = game.paused().unwrap_or(0).min(item_count - 1);
         match code {
-            // Wrapping: Up from Continue is Quit, so pause, Up, Enter leaves at once.
             KeyCode::ArrowUp => game.set_pause_cursor((cursor + item_count - 1) % item_count),
             KeyCode::ArrowDown => game.set_pause_cursor((cursor + 1) % item_count),
             KeyCode::Escape => game.resume_after(delay, sound(&self.audio)),
             KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => match cursor {
                 0 => game.resume_after(delay, sound(&self.audio)),
-                // Hardcore marathon: Continue, Settings, End the marathon (no Skip or Retry).
                 1 if hardcore_marathon => self.open_settings(),
                 2 if hardcore_marathon => self.marathon_end(),
-                // Normal marathon: skip this map, retry, settings, end the marathon.
                 1 if marathon => self.marathon_skip_map(),
                 2 if marathon => {
                     let to = self.scene.song_play_end();
@@ -4107,8 +3525,6 @@ impl State {
     fn handle_global_key(&mut self, key: KeyCode, window: Option<&Window>) -> bool {
         let step = if self.modifiers_shift { 5.0 } else { 1.0 };
         match key {
-            // Song select's search box has the keys: they're letters of the search (there's an
-            // artist called -45).
             KeyCode::Minus | KeyCode::Equal | KeyCode::NumpadSubtract | KeyCode::NumpadAdd
                 if self.player.as_ref().is_some_and(|p| p.searching)
                     || (self.scene.is_select()
@@ -4138,7 +3554,6 @@ impl State {
                     step
                 };
                 match self.song_entry() {
-                    // As in osu!, for a map as for all of them: + brings the notes earlier.
                     Some(entry) => {
                         let ms = self.map_offset(Some(entry)) + d;
                         self.set_map_offset(entry, ms);
@@ -4146,7 +3561,6 @@ impl State {
                         self.toast(text);
                     }
                     None => {
-                        // As in osu!: + brings the notes earlier.
                         self.cfg.set_shown_offset(self.cfg.shown_offset() + d);
                         self.cfg.save();
                         self.refresh_play_offset();
@@ -4155,7 +3569,6 @@ impl State {
                 }
                 return true;
             }
-            // Like the speed, only between songs: it counts for pp.
             KeyCode::F3 | KeyCode::F4 if self.mid_song() => {
                 self.toast(scroll_in_select().into());
                 return true;
@@ -4237,13 +3650,10 @@ impl State {
         true
     }
 
-    /// Whether a song play is watched rather than played live (a replay or autoplay), so it gets
-    /// the timeline bar, Space pause/resume, arrow seeking and speed controls.
     pub(crate) fn watching_play(&self, game: &Game) -> bool {
         game.replay().is_some() || self.auto || game.mods().has(mods::Mod::Autoplay)
     }
 
-    /// Replays and autoplay: seeks the current play to map time `t`.
     pub(crate) fn seek_play(&mut self, t: f64) {
         let Some(game) = self.play.as_deref_mut() else {
             return;
@@ -4256,9 +3666,6 @@ impl State {
         }
     }
 
-    /// Replays and autoplay: seeks to the timeline position under the pointer, if it's on the
-    /// timeline. `grabbed` (dragging along it) takes any height, so the pointer can wander off the
-    /// bar.
     fn replay_seek_to_pointer(&mut self, grabbed: bool) -> bool {
         let Some([x, y, w, h]) = self.replay_bar else {
             return false;
@@ -4276,18 +3683,14 @@ impl State {
         true
     }
 
-    /// Gameplay hides the pointer once it has been still for a second; menus (and the pause
-    /// menu) always show it.
     fn cursor_hidden(&self, now: Instant) -> bool {
         let playing = if self.scene.holds_game() {
             self.game().is_some_and(|game| game.paused().is_none())
         } else if self.scene.watching() {
-            // Watching: hidden unless the friends overlay is open (it needs the pointer).
             !self.social.open
         } else {
             false
         };
-        // The idle screen all the way in: nothing to point at.
         if self.idle.amount() >= 1.0 {
             return true;
         }
@@ -4298,7 +3701,6 @@ impl State {
             && now.saturating_duration_since(self.mouse_moved_at) >= Duration::from_secs(1)
     }
 
-    /// Scenes where the playfield area can be moved and resized with the mouse.
     fn area_editable(&self) -> bool {
         self.scene.is_play() || self.scene.area_editable()
     }
@@ -4311,7 +3713,6 @@ impl State {
         );
     }
 
-    /// The preset the current area matches (within a pixel), if any.
     fn current_preset(&self) -> Option<(u32, u32)> {
         let a = self.cfg.playfield_area;
         self.preset_list().into_iter().find(|&(w, h)| {
@@ -4320,12 +3721,9 @@ impl State {
         })
     }
 
-    /// Window sizes offered: the usual ones and the screen's own modes that fit on it with room
-    /// for a title bar, largest first.
     fn window_sizes(&self) -> Vec<(u32, u32)> {
         let (mw, mh) = self.monitor_size;
         let sizes = layout::presets(&self.monitor_modes, mw, mh.saturating_sub(60));
-        // Grouped like the playfield presets: the screen's aspect ratio first, largest first.
         layout::group_presets(&sizes, self.monitor_size)
             .into_iter()
             .flat_map(|(_, l)| l)
@@ -4336,7 +3734,6 @@ impl State {
         (self.window_w as u32, self.window_h as u32)
     }
 
-    /// The saved sizes first, then the built-in ones grouped by aspect ratio.
     fn preset_groups(&self) -> Vec<(&'static str, Vec<(u32, u32)>)> {
         let saved = &self.cfg.saved_presets;
         let others: Vec<(u32, u32)> = self
@@ -4356,7 +3753,6 @@ impl State {
         w <= self.window_w as u32 && h <= self.window_h as u32
     }
 
-    /// Presets in dropdown order (grouped by aspect ratio, largest first).
     fn preset_list(&self) -> Vec<(u32, u32)> {
         self.preset_groups()
             .into_iter()
@@ -4369,7 +3765,6 @@ impl State {
             self.toast(tr!("{w}x{h} doesn't fit this window", "{w}x{h}はこのウィンドウに収まりません", "{w}x{h} не помещается в окно"; [] [w, h]));
             return;
         }
-        // Where the size being left was, and where this one was last put (else the middle).
         if let Some(old) = self.current_preset() {
             let a = self.cfg.playfield_area;
             self.cfg.preset_spots.retain(|(s, _)| *s != old);
@@ -4384,7 +3779,6 @@ impl State {
         self.toast(tr!("playfield {w}x{h}", "プレイフィールド {w}x{h}", "поле {w}x{h}"; [] [w, h]));
     }
 
-    /// Steps through resolution presets in dropdown order, applying each as a centred area.
     fn cycle_preset(&mut self, dir: i32) {
         let list: Vec<(u32, u32)> = self
             .preset_list()
@@ -4419,7 +3813,6 @@ impl State {
         self.apply_preset(list[i]);
     }
 
-    /// Opens the preset list, even when it's empty: saved sizes can be added there.
     fn open_dropdown(&mut self) {
         let list = self.preset_list();
         let cursor = self
@@ -4495,7 +3888,6 @@ impl State {
         }
     }
 
-    /// Changes the saved playfield sizes from the preset dropdown.
     fn preset_action(&mut self, action: PresetAction) {
         let saved = self.cfg.saved_presets.len();
         let size = self.playfield_size();
@@ -4530,7 +3922,6 @@ impl State {
                 return;
             }
             PresetAction::Delete if i < saved => {
-                // The cursor stays on the same row, now the next size.
                 let (w, h) = self.cfg.saved_presets.remove(i);
                 self.toast(
                     tr!("removed {w}x{h}", "{w}x{h}を削除しました", "удалён {w}x{h}"; [] [w, h]),
@@ -4553,7 +3944,6 @@ impl State {
         self.cfg.save();
     }
 
-    /// Saves a typed size: a new saved size (`index` None) or a change to saved size `index`.
     fn finish_preset_edit(&mut self, index: Option<usize>, text: String) {
         let Some(size) = layout::parse_size(&text) else {
             self.toast(
@@ -4593,34 +3983,28 @@ impl State {
         }
     }
 
-    /// Pointer position in virtual units (480 tall).
     fn mouse_virtual(&self) -> (f32, f32) {
         let k = render::VIRTUAL_HEIGHT / self.window_h.max(1.0);
         (self.mouse.0 as f32 * k, self.mouse.1 as f32 * k)
     }
 
-    /// The pointer in song select's units (`select_scale`), for what it lays out itself: the
-    /// list's drag and scroll bar, the divider beside it.
     fn mouse_select(&self) -> (f32, f32) {
         let (x, y) = self.mouse_virtual();
         let k = self.select_scale.max(1e-3);
         (x / k - self.select_left, y / k)
     }
 
-    /// Turns the volume picked on the volume overlay (Alt+wheel, Alt+Up/Down) `notches` up.
     fn turn_volume(&mut self, notches: i32) {
         let changed = self.volume.turn(&mut self.cfg, notches, Instant::now());
         if changed {
             self.apply_volume();
             self.volume_save_at = Some(Instant::now() + Duration::from_millis(250));
         }
-        // Hitsounds have nothing playing to judge them by: one rings at the new volume.
         if changed && self.volume.selected == volume::HITSOUNDS && !self.in_song() {
             self.sfx(audio::Sfx::Kat);
         }
     }
 
-    /// Mouse wheel: scales the playfield area in game / in the editor, scrolls lists elsewhere.
     fn wheel(&mut self, notches: i32) {
         if self.idle.input(Instant::now()) {
             return;
@@ -4633,7 +4017,6 @@ impl State {
         }
         if self.scene.screen_is::<MapEditor>() && !self.social.open {
             let keys = self.editor_keys();
-            // The volume's own notes, once it is up, take the wheel there as they do elsewhere.
             let mine = !self.volume.hovering(Instant::now())
                 && match self.scene.screen_mut::<MapEditor>() {
                     Some(MapEditor { view, .. }) => view.wheel(notches, keys),
@@ -4668,8 +4051,6 @@ impl State {
         if self.scene.is_select() && self.select.clears_open {
             return;
         }
-        // The wheel over the sort and filter panel doesn't scroll the list under it (beside it,
-        // it does: to see what the filters left).
         if self.scene.is_select() && self.select.lens_ui.is_some() {
             let (vx, vy) = self.mouse_virtual();
             if matches!(self.hit_at(vx, vy), Some(hit::Hit::Lens(_))) {
@@ -4706,7 +4087,6 @@ impl State {
             return;
         }
         let (vx, vy) = self.mouse_virtual();
-        // The results fit on one screen: nothing for the wheel to move there.
         if self.scene.screen_is::<ResultsScreen>() {
             return;
         }
@@ -4720,7 +4100,6 @@ impl State {
             }
             return;
         }
-        // Over a field of the pp simulator: the wheel steps it, up for more.
         if self.scene.is_select()
             && let Some(hit::Hit::PpSimField(field) | hit::Hit::PpSimStep(field, _)) =
                 self.hit_at(vx, vy)
@@ -4771,8 +4150,6 @@ impl State {
         }
     }
 
-    /// Whether touches play the drum now (a song or calibration running, not paused); otherwise
-    /// the first finger works as the mouse.
     fn touch_drums(&self) -> bool {
         if self.scene.song_play().is_some() {
             self.game()
@@ -4784,9 +4161,6 @@ impl State {
         }
     }
 
-    /// A finger on a touch screen (`x`, `y` in pixels). During play each new finger hits the drum
-    /// in its column (`cfg.touch_layout`), timed like a key press; elsewhere the first finger
-    /// is the mouse (tap = click, drag = drag).
     fn touch(
         &mut self,
         id: u64,
@@ -4805,7 +4179,6 @@ impl State {
             && self.touch_drums()
             && mobile::on_pause_button(self.mouse_at(x, y), self.window_width())
         {
-            // Calibrating, it finishes with the hits so far; the back gesture cancels.
             let code = if self.calibration_run().is_some() {
                 KeyCode::Enter
             } else {
@@ -4853,18 +4226,15 @@ impl State {
         }
     }
 
-    /// The window's pixels `x`, `y` in virtual units.
     fn mouse_at(&self, x: f64, y: f64) -> (f32, f32) {
         let k = render::VIRTUAL_HEIGHT / self.window_h.max(1.0);
         (x as f32 * k, y as f32 * k)
     }
 
-    /// The canvas's width in virtual units.
     fn window_width(&self) -> f32 {
         render::VIRTUAL_HEIGHT * self.window_w / self.window_h.max(1.0)
     }
 
-    /// The touch columns along the bottom of the screen during play, each flashing when hit.
     fn draw_touch_zones(&self, c: &mut Canvas, now: Instant) {
         mobile::draw_pause_button(c, self.calibration_run().is_some());
         let col_w = c.width / 4.0;
@@ -4893,13 +4263,9 @@ impl State {
         }
     }
 
-    /// Pointer moved: drags the area if a drag is active, otherwise updates the hover state.
-    /// Returns the cursor to show.
     fn mouse_moved(&mut self, x: f64, y: f64) -> CursorIcon {
         let now = Instant::now();
         let mut moved = (x, y) != self.mouse;
-        // While gameplay has the pointer hidden, a twitch (a bumped or vibrating desk, sensor
-        // noise) doesn't count: it has to travel a little before it shows again.
         if moved && self.cursor_hidden(now) && self.idle.amount() < 1.0 {
             let (fx, fy) = self.mouse_moved_from;
             moved = (x - fx).hypot(y - fy) >= pointer_wake_px(self.window_px().1);
@@ -4925,8 +4291,6 @@ impl State {
         }
         let width = render::VIRTUAL_HEIGHT * self.window_w / self.window_h.max(1.0);
         self.volume.point(vx, vy, width, Instant::now());
-        // On the main menu, pointing at a note selects it (moving: a pointer left resting doesn't
-        // take the selection back from the keys).
         if moved
             && self.on_menu()
             && self.player.is_none()
@@ -4939,7 +4303,6 @@ impl State {
             m.pick(i);
         }
         if let Some(last) = self.replay_scrub {
-            // Each seek re-judges the replay up to there; ~30 a second is plenty.
             if last.elapsed() >= Duration::from_millis(33) && self.replay_seek_to_pointer(true) {
                 self.replay_scrub = Some(Instant::now());
             }
@@ -4994,12 +4357,9 @@ impl State {
             } else {
                 let (vx, _) = self.mouse_virtual();
                 let width = render::VIRTUAL_HEIGHT * self.window_w / self.window_h.max(1.0);
-                // A drag, not the first click of a double click.
                 if (vx - from).abs() > 3.0 {
                     self.split_click = None;
                 }
-                // Kept where the list's width still follows it.
-                // The list's share of song select's own width, in its units.
                 let own = width / self.select_scale.max(1e-3) - 2.0 * self.select_left;
                 if let Some((min, max)) = self.select.share_range_here(own) {
                     let moved = (vx - from) / self.select_scale.max(1e-3) / own.max(1.0);
@@ -5062,7 +4422,6 @@ impl State {
         }
         if let Some((grip, (px, py), from)) = self.grip {
             let raw = layout::drag(from, grip, ((x - px) / sw) as f32, ((y - py) / sh) as f32);
-            // Snap within 12 px of the screen's edges / centre lines; Shift places freely.
             let (area, guides) = if self.modifiers_shift {
                 (raw, Vec::new())
             } else {
@@ -5072,7 +4431,6 @@ impl State {
             self.guides = guides;
             return grip.cursor();
         }
-        // The preview's own areas go to its check below: a hand only where they take a click.
         if self.scrubbing.is_none()
             && let Some(hit) = self
                 .hit_at(vx, vy)
@@ -5109,7 +4467,6 @@ impl State {
             && (self.in_song_select() || self.scene.screen_is::<screens::journey::JourneyScreen>())
         {
             if let Some((last, at)) = self.scrubbing {
-                // Seeking re-decodes nothing, but limit it to ~30 per second while dragging.
                 if last.elapsed() >= Duration::from_millis(33) {
                     let t = self.preview.time_at(vx, vy).filter(|&t| t != at);
                     if let Some(t) = t {
@@ -5144,7 +4501,6 @@ impl State {
             }
             return CursorIcon::Default;
         }
-        // A hidden pointer isn't pointing at an edge: no frame for it.
         self.hover = if self.cursor_hidden(now) {
             None
         } else {
@@ -5155,13 +4511,10 @@ impl State {
             .unwrap_or(CursorIcon::Default)
     }
 
-    /// The pointer left the window: it no longer hovers an edge of the playfield area, so the
-    /// area's frame doesn't stay up (a drag in progress keeps going).
     fn mouse_left(&mut self) {
         self.hover = None;
     }
 
-    /// The middle button: pans the map editor's timeline.
     fn middle_button(&mut self, pressed: bool) {
         if self.pointer_dialog_open() {
             return;
@@ -5174,9 +4527,6 @@ impl State {
         }
     }
 
-    /// Right button on song select: hold it and move up and down to fly through the list, like
-    /// osu!'s right-click scrolling. The selection stays. Released without moving, it opens the
-    /// row's menu; on the scrollbar, it goes there.
     fn right_button(&mut self, pressed: bool) {
         if self.pointer_dialog_open() {
             self.right_press = None;
@@ -5185,7 +4535,6 @@ impl State {
         if self.scene.is_select() && self.select.clears_open {
             return;
         }
-        // A click that wakes the idle screen does nothing else, its release neither.
         if pressed {
             if self.idle.input(Instant::now()) {
                 self.idle.swallow_right = true;
@@ -5204,7 +4553,6 @@ impl State {
             return;
         }
         if self.mod_select.is_some() {
-            // Right-clicking a mod makes it a favourite (or not any more).
             if pressed && self.customization_tab().is_none() {
                 let (vx, vy) = self.mouse_virtual();
                 match self.hit_at(vx, vy) {
@@ -5225,7 +4573,6 @@ impl State {
         if self.on_menu() {
             return;
         }
-        // The mapguessr host's rounds button: a right click counts down, as [ does.
         if pressed
             && self.mp.as_ref().is_some_and(|s| s.mapguessr)
             && self.scene.screen_is::<Lobby>()
@@ -5299,7 +4646,6 @@ impl State {
                 let y = y / self.select_scale.max(1e-3);
                 self.select.scroll_to(y, &self.library);
             }
-            // A right click on the search box clears what's typed (Delete does the same).
             Some((_, _, Some(hit::Hit::TextField))) if !self.social.open => {
                 self.select.filter.clear();
                 self.select.refilter(&self.library);
@@ -5308,8 +4654,6 @@ impl State {
         }
     }
 
-    /// Whether the song menu opened on `row` offers going back to an older version of its set:
-    /// a custom set in taiko.rs's own folder with one kept (its website version, 0 unknown).
     fn menu_previous(&self, row: usize) -> Option<u32> {
         let e = self.select.row_map(row).and_then(|i| self.library.get(i))?;
         let folder = e.path.parent().filter(|_| e.is_own())?;
@@ -5317,8 +4661,6 @@ impl State {
             .map(|(_, m)| m.version.unwrap_or(0))
     }
 
-    /// Whether the song menu opened on `row` offers turning the map's own skin off: it has one,
-    /// and beatmap skins aren't all off anyway. Read once here, not in the menu's every frame.
     fn menu_has_skin(&self, row: usize) -> bool {
         self.cfg.map_skins
             && self
@@ -5341,7 +4683,6 @@ impl State {
         } else if std::mem::take(&mut self.idle.swallow_left) {
             return;
         }
-        // Letting go of the preset list's scroll bar is all a release does then.
         if !pressed
             && self
                 .settings_ui
@@ -5366,8 +4707,6 @@ impl State {
         }
         if self.scene.screen_is::<MapEditor>() && !self.social.open && !self.startup_blocking() {
             let (vx, vy) = self.mouse_virtual();
-            // The game's own buttons drawn over the editor (the friends chip in its menu bar,
-            // notifications) take their clicks; everything else is the editor's.
             if let Some(hit @ (hit::Hit::SocialToggle | hit::Hit::SocialNote(_))) =
                 self.hit_at(vx, vy)
             {
@@ -5386,7 +4725,6 @@ impl State {
             }
             return;
         }
-        // A replay's buttons: nothing else in a song is clicked.
         if pressed
             && self.replay_bar.is_some()
             && let (vx, vy) = self.mouse_virtual()
@@ -5400,7 +4738,6 @@ impl State {
             return;
         }
         if !pressed && self.replay_scrub.take().is_some() {
-            // Land exactly where the pointer was released.
             self.replay_seek_to_pointer(true);
             return;
         }
@@ -5423,7 +4760,6 @@ impl State {
             let (vx, vy) = self.mouse_virtual();
             if pressed {
                 if !self.preview_on_top(vx, vy) {
-                    // Something's drawn over the preview here: it takes the click below.
                 } else if self.preview.play_button_at(vx, vy) {
                     let lobby = self
                         .scene
@@ -5456,8 +4792,6 @@ impl State {
                     return;
                 }
             } else if let Some((_, at)) = self.scrubbing.take() {
-                // Land exactly where the pointer was released. Already there (a plain click): the
-                // music has moved on from it, and seeking again would throw it back.
                 if let Some(t) = self.preview.time_at(vx, vy).filter(|&t| t != at) {
                     self.preview.seek(t, self.audio.as_ref());
                 }
@@ -5470,7 +4804,6 @@ impl State {
                 .readout_rect
                 .is_some_and(|r| vx >= r[0] && vx <= r[0] + r[2] && vy >= r[1] && vy <= r[1] + r[3])
             {
-                // A solo song pauses for the preset list. Offset verification keeps its loop.
                 if (self.scene.is_play() || self.calibration_run() == Some(true))
                     && let Some(game) = self.play.as_deref_mut()
                 {
@@ -5497,7 +4830,6 @@ impl State {
                 return;
             }
             if dd.editing.is_some() {
-                // Clicking elsewhere while typing a size cancels it (outside also closes the list).
                 let outside = !dd.contains(vx, vy);
                 if let Some(dd) = &mut self.settings_ui.dropdown {
                     dd.editing = None;
@@ -5540,7 +4872,6 @@ impl State {
         if pressed {
             let (vx, vy) = self.mouse_virtual();
             let hit = self.hit_at(vx, vy);
-            // The search box takes the keys when clicked, and gives them back on a click elsewhere.
             if self.scene.is_select() {
                 self.select.searching = hit == Some(hit::Hit::TextField);
             }
@@ -5558,8 +4889,6 @@ impl State {
                 self.select.menu = None;
                 return;
             }
-            // A click off the sort and filter panel closes it (the sort button does too, in
-            // `click`).
             if self.select.lens_ui.is_some()
                 && self.scene.is_select()
                 && !matches!(
@@ -5576,7 +4905,6 @@ impl State {
                 return;
             }
             if let (true, Some(h @ hit::Hit::SplitList)) = (self.scene.is_select(), hit) {
-                // Twice in quick succession: back to the usual size.
                 let now = Instant::now();
                 if self.split_click.take().is_some_and(|(last, at)| {
                     last == h && now.duration_since(at) < Duration::from_millis(400)
@@ -5588,7 +4916,6 @@ impl State {
                 self.split_drag = Some((h, vx, self.cfg.song_list_share));
                 return;
             }
-            // A row acts on release, unless the press turns into dragging the list.
             if let (true, Some(hit::Hit::SongScrollbar)) = (self.scene.is_select(), hit) {
                 self.scrollbar_drag = true;
                 self.select.scroll_to(self.mouse_select().1, &self.library);
@@ -5610,7 +4937,6 @@ impl State {
                 self.settings_ui.choices = None;
                 return;
             }
-            // Clicking anywhere while typing a value leaves it as it was.
             if self.settings_ui.editing.take().is_some() {
                 return;
             }
@@ -5651,7 +4977,6 @@ impl State {
         }
     }
 
-    /// Scripted drag for headless tests: press at the area centre (or bottom-right corner).
     fn simulate_drag(&mut self, corner: bool, dx: f64, dy: f64, hold: bool) {
         let a = self.cfg.playfield_area;
         let (sw, sh) = (self.window_w as f64, self.window_h as f64);
@@ -5672,7 +4997,6 @@ impl State {
         }
     }
 
-    /// The present mode `dir` steps from the one in effect, among those the renderer can do.
     fn step_present(&self, dir: i32) -> PresentChoice {
         let modes = &self.present_modes;
         let at = modes
@@ -5685,7 +5009,6 @@ impl State {
             .unwrap_or(PresentChoice::Fifo)
     }
 
-    /// The renderer is picked when the graphics start: the game starts again with the new one.
     fn restart_for_renderer(&mut self) {
         #[cfg(not(target_os = "android"))]
         self.begin_restart(true, false, RestartReason::Renderer, Instant::now());
@@ -5704,7 +5027,6 @@ impl State {
         }
     }
 
-    /// What's on screen, and the map, for a crash report (`CRASH_SCENE`).
     fn note_scene_for_crashes(&self) {
         let screen = if self.scene.select_screen() {
             if self.on_menu() {
@@ -5758,19 +5080,15 @@ impl State {
         }
     }
 
-    /// Folds osu!'s collections and play history in once read, and re-sorts when the
-    /// difficulty analysis finishes.
     fn poll_sorting(&mut self) {
         if let Some(db) = self.osudb_rx.poll() {
             if let Some(db) = db {
                 self.apply_osu_db(db);
             }
-            // With osu!.db's statuses known, the mirrors are asked about the rest.
             self.start_status_sweep();
         }
         let Some(info) = &self.mapinfo else { return };
         let finished = info.finished();
-        // Sorting or searching by stars, length or BPM waits on the analysis.
         let needs_info = self.select.sort.needs_info()
             || self.select.tabs.needs_info()
             || search::Query::parse(&self.select.filter).needs_info();
@@ -5804,7 +5122,6 @@ impl State {
             if let Some(&i) = index.get(&key(&m.folder, &m.file)) {
                 let path = &self.library[i].path;
                 self.db_status.insert(path.clone(), m.status);
-                // Unless the mirrors have said better already.
                 self.select.status.entry(path.clone()).or_insert(m.status);
                 if m.last_played > 0 {
                     let t = self.select.played.entry(path.clone()).or_insert(0);
@@ -5824,15 +5141,12 @@ impl State {
         }
     }
 
-    /// Remembers that `entry` was just played (for "recently played").
     fn record_play(&mut self, entry: usize) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let path = self.library[entry].path.clone();
-        // A Journey map still in its temporary cache isn't in the library: once saved it's
-        // somewhere else.
         if path.starts_with(config::journey_cache_dir()) {
             return;
         }
@@ -5850,7 +5164,6 @@ impl State {
         self.select.played.insert(path, now);
     }
 
-    /// F1 / the Mods button: the mod select, on the first mod that's on.
     fn open_mod_select(&mut self) {
         let first = self
             .cfg
@@ -5862,11 +5175,8 @@ impl State {
         self.mod_select = Some(first);
     }
 
-    /// The mods the mod select shows as on: in a lobby as a guest, the host's speed picked for
-    /// everyone (which can't be switched here) on top of our own.
     fn shown_mods(&self) -> Mods {
         match &self.mp {
-            // In Defense, or when the host took them, the host's mods are everyone's.
             Some(s) if self.host_picks_lobby_mods() => match s.map.as_ref() {
                 Some(m) if !s.is_host() => Mods::from_list(&m.mods).playable(),
                 Some(m) => self.cfg.mods.lobby(m.defense, m.host_mods),
@@ -5885,7 +5195,6 @@ impl State {
     }
 
     fn toggle_mod(&mut self, m: mods::Mod) {
-        // In a lobby the host picks the speed for everyone.
         if m.shared() && self.in_lobby() && self.mp.as_ref().is_some_and(|s| !s.is_host()) {
             self.toast(format!(
                 "the host picks the speed ({} is theirs to pick)",
@@ -5893,8 +5202,6 @@ impl State {
             ));
             return;
         }
-        // In Defense, or when the host took them, the host picks all of them (in Defense
-        // from the ones a team can have).
         if self.host_picks_lobby_mods()
             && let Some(s) = self.mp.as_ref()
         {
@@ -5919,7 +5226,6 @@ impl State {
         self.mods_changed();
     }
 
-    /// After the mods change: save them, and as the lobby host tell the room.
     fn mods_changed(&mut self) {
         self.cfg.save();
         self.select.mods_label = self.cfg.mods.label();
@@ -5927,7 +5233,6 @@ impl State {
         self.send_my_mods();
     }
 
-    /// Keys while the mod select is open.
     fn mod_select_key(&mut self, code: KeyCode) {
         let Some(cur) = self.mod_select else { return };
         match code {
@@ -5964,7 +5269,6 @@ impl State {
         }
     }
 
-    /// Starts naming a new preset of the mods on now and the speed (S / "+ Save").
     fn start_preset_naming(&mut self) {
         if self.cfg.mod_presets.len() >= mods::MAX_PRESETS {
             self.toast(format!(
@@ -5976,7 +5280,6 @@ impl State {
         self.preset_naming = Some(mods::Preset::auto_name(self.cfg.mods, self.cfg.rate));
     }
 
-    /// Keys while a new preset is being named: Enter keeps it, Esc doesn't.
     fn preset_naming_key(&mut self, code: KeyCode, text: Option<&str>) {
         let Some(name) = &mut self.preset_naming else {
             return;
@@ -6016,8 +5319,6 @@ impl State {
         }
     }
 
-    /// Puts on preset `k`'s mods and speed. In a lobby a guest keeps the host's speed, and in
-    /// Defense the host picks everything.
     fn apply_mod_preset(&mut self, k: usize) {
         let Some(p) = self.cfg.mod_presets.get(k).cloned() else {
             return;
@@ -6037,8 +5338,6 @@ impl State {
         self.toast(format!("preset {}: {}", k + 1, p.name));
     }
 
-    /// Keys while deleting a preset is being asked: Enter, Y or Delete deletes it, Esc or N
-    /// keeps it.
     fn preset_deleting_key(&mut self, code: KeyCode) {
         match code {
             KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::KeyY | KeyCode::Delete => {
@@ -6053,7 +5352,6 @@ impl State {
         }
     }
 
-    /// Takes preset `k` away (once a right-click on it is confirmed).
     fn remove_mod_preset(&mut self, k: usize) {
         if k < self.cfg.mod_presets.len() {
             let p = self.cfg.mod_presets.remove(k);
@@ -6067,7 +5365,6 @@ impl State {
         self.cfg.save();
     }
 
-    /// Opens the mod customization on mod `m`'s tab.
     fn open_customization(&mut self, m: mods::Mod) {
         if m == mods::Mod::Random
             && self.in_lobby()
@@ -6086,7 +5383,6 @@ impl State {
         self.od_setup = (m == mods::Mod::OdOverride).then_some(mod_setup::od_override::Setup);
     }
 
-    /// The mod customization's open tab.
     fn customization_tab(&self) -> Option<mods::Mod> {
         if self.random_setup.is_some() {
             Some(mods::Mod::Random)
@@ -6101,8 +5397,6 @@ impl State {
         }
     }
 
-    /// Keys in the mod customization: Tab goes to the next tab (closes it with only one), the
-    /// rest go to the open one.
     fn customization_key(&mut self, code: KeyCode, text: Option<&str>, repeat: bool) {
         let typing = self.random_setup.is_some()
             || self
@@ -6210,8 +5504,6 @@ impl State {
         self.update_lobby_map();
     }
 
-    /// After a key or click in the Multiverse setup: the universes are saved and drawn with, or
-    /// it closes (back to the mod select).
     fn universe_action(&mut self, action: multiverse::Action) {
         match action {
             multiverse::Action::Changed => {
@@ -6225,7 +5517,6 @@ impl State {
         }
     }
 
-    /// Somewhere text can be typed now (Ctrl+V pastes there).
     fn takes_text(&self) -> bool {
         self.social_keys()
             || (self.in_settings()
@@ -6254,8 +5545,6 @@ impl State {
                 && self.settings_ui.dropdown.is_none())
     }
 
-    /// Android: something is being typed that took the keys by itself (not a field that was
-    /// tapped): the on-screen keyboard comes up for it.
     #[cfg(target_os = "android")]
     fn typing_on_its_own(&self) -> bool {
         (self.settings_ui.editing.is_some() && self.in_settings())
@@ -6274,7 +5563,6 @@ impl State {
                 .is_some_and(|u| u.typing.is_some())
     }
 
-    /// Whether this hit area accepts text (also used by the phone keyboard).
     fn is_text_field(&self, hit: hit::Hit) -> bool {
         use hit::Hit;
         match hit {
@@ -6300,28 +5588,22 @@ impl State {
         }
     }
 
-    /// Android: a tap brings the on-screen keyboard up on a text field (again, if the player put
-    /// it away), and anywhere else puts it away.
     #[cfg(target_os = "android")]
     fn keyboard_tap(&mut self) {
         let (vx, vy) = self.mouse_virtual();
         let field = self.hit_at(vx, vy).is_some_and(|h| self.is_text_field(h));
         self.keyboard.asked = field;
         if field {
-            // Asked for anew, so it starts afresh on this field.
             self.keyboard.wanted = false;
         }
     }
 
-    /// Android: shows the on-screen keyboard while it's wanted (something typing by itself, or a
-    /// tapped text field that still takes text) and hides it after.
     #[cfg(target_os = "android")]
     fn update_keyboard(&mut self) {
         let field = self.keyboard.asked
             && self.takes_text()
             && !(self.scene.screen_is::<MpMenu>() && self.mp_menu.row().is_action());
         if !field {
-            // Not again by itself when coming back to the screen.
             self.keyboard.asked = false;
         }
         let want = field || self.typing_on_its_own();
@@ -6332,21 +5614,17 @@ impl State {
         }
     }
 
-    /// Android: tells the system's media controls what's playing, when that changes or the song
-    /// isn't where they'd think it is by now.
     #[cfg(target_os = "android")]
     fn tell_media_controls(&mut self, now: Instant) {
         let Some(e) = self.preview_target().and_then(|i| self.library.get(i)) else {
             return;
         };
-        // Only the song's own music says where it is: just picked, the last one's still going.
         if !self.preview.plays(e) {
             return;
         }
         let paused = self.music_paused;
         let speed = self.preview_rate().0;
         let sent = self.media_sent.as_ref();
-        // Paused, the music has no clock: it's where it was last told.
         let (at, length) = match self.preview.music_times(self.audio.as_ref(), now) {
             Some(times) => times,
             None => match sent {
@@ -6355,7 +5633,6 @@ impl State {
             },
         };
         let key = (e.path.clone(), paused, length as i64);
-        // Where the controls think it is by now, their bar running at the music's speed.
         let expected = sent.map_or(at, |(_, sent_at, when)| {
             let gone = now.saturating_duration_since(*when).as_secs_f64() * 1000.0;
             sent_at + if paused { 0.0 } else { gone * speed }
@@ -6383,7 +5660,6 @@ impl State {
         self.media_sent = Some((key, at, now));
     }
 
-    /// Android: what the on-screen keyboard typed, as presses of those keys.
     #[cfg(target_os = "android")]
     fn soft_keyboard(&mut self, typed: android::Typed, window: Option<&Window>) {
         let at = Instant::now();
@@ -6398,15 +5674,12 @@ impl State {
             android::Typed::Shown(up) => {
                 self.keyboard.up = up;
                 if !up {
-                    // Put away by the player: back on a tap.
                     self.keyboard.asked = false;
                 }
             }
         }
     }
 
-    /// Android: what's being typed (what it is, and the text), for showing above the on-screen
-    /// keyboard, which may cover where it is. None for the search boxes, which are above it.
     #[cfg(target_os = "android")]
     fn typing_line(&self) -> Option<(String, String)> {
         if let Some((_, text)) = self
@@ -6480,7 +5753,6 @@ impl State {
         {
             return Some(("Chat".into(), typed.clone()));
         }
-        // The host typing a new lobby password (K).
         if let Some(typed) = self
             .mp
             .as_ref()
@@ -6492,7 +5764,6 @@ impl State {
         None
     }
 
-    /// Android: the text being typed in a strip along the top, clear of the on-screen keyboard.
     #[cfg(target_os = "android")]
     fn draw_typing(&self, c: &mut Canvas) {
         let Some((label, text)) = self.typing_line() else {
@@ -6512,7 +5783,6 @@ impl State {
         c.hit(0.0, 0.0, c.width, 31.0, hit::Hit::TextField);
     }
 
-    /// What Ctrl+C copies here: the text being typed, else the map or set picked.
     fn copy_text(&self) -> Option<String> {
         if let Some(seed) = &self.random_setup {
             return Some(seed.clone());
@@ -6549,13 +5819,10 @@ impl State {
         }
     }
 
-    /// Showing a song, its background dimmed by the background dim setting.
     fn dims_background(&self) -> bool {
         self.scene.is_play() || self.scene.dims_background()
     }
 
-    /// What the window is cleared to under the background: black in a song when the background
-    /// dims to black, else the interface's grey.
     fn backdrop(&self, in_song: bool) -> [f64; 3] {
         if in_song && self.cfg.bg_dim_black {
             [0.0; 3]
@@ -6574,7 +5841,6 @@ impl State {
         }
     }
 
-    /// Tab in play: hides (or shows again) the offset / UR line.
     fn toggle_map_info(&mut self) {
         self.cfg.show_map_info = !self.cfg.show_map_info;
         self.cfg.save();
@@ -6590,21 +5856,15 @@ impl State {
         self.toast(format!("sorted by {}", self.select.sort.name()));
     }
 
-    /// Keeps song select's source and lenses in the config.
     fn lens_changed(&mut self) {
         self.select.write_lenses(&mut self.cfg);
         self.cfg.save();
     }
 
-    /// Ctrl+S or the sort button opens the sort and filter panel.
     pub(crate) fn toggle_lens(&mut self) {
         self.select.toggle_lens(&self.library);
     }
 
-    /// How far the background is into its blurred copy: the idle screen's, and all of it on song
-    /// select in the main menu's look, where the map's picture is a field of colour under the
-    /// cards and the banner (they show it sharp). On the way between the menu and song select it
-    /// blurs and clears with the camera. Legacy and the phone layout keep it sharp.
     pub(crate) fn background_blur(&self) -> f32 {
         if self.shot_view.is_some() {
             return 0.0;
@@ -6621,22 +5881,14 @@ impl State {
         self.idle.amount().max(select)
     }
 
-    /// Song select, or a screen that is part of it (its fullscreen preview, the download tab):
-    /// the song list's pointer, the preview panel and the map's stars work there.
     fn in_song_select(&self) -> bool {
         self.scene.is_select() || self.scene.song_select()
     }
 
-    /// Whether a chart is currently open in the map editor (directly, or paused behind a test
-    /// play): social jumps (watching a friend, joining a lobby or another mapping session) must
-    /// not silently discard it.
     pub(crate) fn has_open_editor(&self) -> bool {
         self.scene.screen_is::<MapEditor>() || self.editor_back.is_some()
     }
 
-    /// A close request (the window's X, or Alt+F4 as the system sends it). With
-    /// `Config::alt_f4_leaves_map`, Alt held and a map running, it quits the map as the pause
-    /// menu's Quit does. Otherwise it asks to close the game.
     fn close_requested(&mut self) {
         if self.cfg.alt_f4_leaves_map
             && self.modifiers_alt
@@ -6650,7 +5902,6 @@ impl State {
         }
     }
 
-    /// Asks whether to exit; asked again (Ctrl+Q or the close button twice), exits.
     fn ask_quit(&mut self) {
         if self.quit_asked {
             self.quit = true;
@@ -6660,7 +5911,6 @@ impl State {
         }
     }
 
-    /// How far in the exit question has slid at `now`, 0 to 1: fast, then easing to a stop.
     fn quit_slide(&self, now: Instant) -> f32 {
         let Some(at) = self.quit_asked_at.filter(|_| self.cfg.animations) else {
             return 1.0;
@@ -6695,7 +5945,6 @@ impl State {
         }
     }
 
-    /// A real (not synthetic) key press from the window.
     pub(crate) fn press_from_window(
         &mut self,
         code: KeyCode,
@@ -6712,7 +5961,6 @@ impl State {
         if !self.focused {
             self.focus_gained(at);
         }
-        // Alt+Tab (switching windows) isn't a Tab press for the game.
         if self.modifiers_alt && code == KeyCode::Tab {
             return;
         }
@@ -6722,8 +5970,6 @@ impl State {
         self.key(code, repeat, text, at, window);
     }
 
-    /// A key press: the player's own hotkeys (`keys::Bindings`) turned into the keys the game
-    /// knows them by, then `key_inner`.
     fn key(
         &mut self,
         code: KeyCode,
@@ -6732,14 +5978,12 @@ impl State {
         at: Instant,
         window: Option<&Window>,
     ) {
-        // Back first takes the upright player's list away.
         if code == KeyCode::Escape
             && let Some(p) = self.player.as_mut().filter(|p| p.list_open)
         {
             p.list_open = false;
             return;
         }
-        // A key that wakes the idle screen does nothing else.
         if self.idle.input(at) {
             return;
         }
@@ -6762,7 +6006,6 @@ impl State {
         }
         self.last_key = (code, at);
         let pressed = self.chord(code);
-        // Window controls remain usable in text fields and overlays, except while assigning keys.
         if self.settings_ui.binding.is_none()
             && !(self.in_song() && self.cfg.keys.contains(&code) && !pressed.modified())
             && (pressed.modified() || !keys::types_text(code))
@@ -6801,7 +6044,6 @@ impl State {
             }
             return;
         }
-        // Tab in the editor's test play is autoplay, as in osu!'s, whatever the map info key is.
         if code == KeyCode::Tab
             && !(self.modifiers_shift || self.modifiers_ctrl || self.modifiers_alt)
             && self.scene.is_play()
@@ -6859,7 +6101,6 @@ impl State {
         }
     }
 
-    /// Song select with nothing over it.
     fn select_open(&self) -> bool {
         self.scene.is_select()
             && !self.on_menu()
@@ -6872,7 +6113,6 @@ impl State {
             && self.medals.is_none()
     }
 
-    /// What a drum key does in a menu with `Config::drum_menus`, as the key that does the same.
     fn drum_menu_key(&self, code: KeyCode) -> Option<KeyCode> {
         if !self.cfg.drum_menus || self.chord(code).modified() {
             return None;
@@ -6892,8 +6132,6 @@ impl State {
         Some(drum_nav::key_of(drum, place))
     }
 
-    /// Song select's rows of buttons with `Config::drum_menus`: Tab moves between them and the
-    /// list. True if `code` was theirs.
     fn select_zone_key(
         &mut self,
         chord: keys::Chord,
@@ -6944,9 +6182,6 @@ impl State {
         true
     }
 
-    /// Where hotkeys are pressed now, or None where every key is taken as it is: something being
-    /// typed or bound, a list or the mod select open, a drum key in a song, a letter typed into
-    /// a search.
     fn hotkey_place(&self, code: KeyCode) -> Option<keys::Place> {
         let busy = self.startup_blocking()
             || self.scene.takes_every_key()
@@ -6960,8 +6195,6 @@ impl State {
             || self.mod_select.is_some()
             || self.customization_tab().is_some();
         let pressed = self.chord(code);
-        // Rebound global commands still reach their window handlers through modal screens.
-        // Plain letters remain text, and assigning a key always takes precedence.
         if busy
             && self.settings_ui.binding.is_none()
             && (pressed.modified() || !keys::types_text(code))
@@ -7016,22 +6249,18 @@ impl State {
         if self.layers_key(code, repeat, text, at, window) {
             return;
         }
-        // A collection's name being typed takes every key.
         if self.select.naming.is_some() && self.scene.is_select() {
             self.collection_naming_key(code, text);
             return;
         }
-        // So does the question whether to delete a map.
         if self.select.deleting.is_some() && self.scene.is_select() {
             self.delete_ask_key(code, repeat);
             return;
         }
-        // And the offer to move taiko.rs's maps out of osu!'s Songs folder.
         if self.select.moving.is_some() && self.scene.is_select() {
             self.move_ask_key(code, repeat);
             return;
         }
-        // Key capture must see every key, before any shortcut can claim it.
         if self.settings_ui.dropdown.is_some() && !repeat {
             let nav = matches!(
                 code,
@@ -7054,7 +6283,6 @@ impl State {
                     | KeyCode::Insert
                     | KeyCode::Delete
             );
-            // Typing a size takes every key.
             let typing = self
                 .settings_ui
                 .dropdown
@@ -7107,7 +6335,6 @@ impl State {
             self.cycle_preset(if i == 0 { -1 } else { 1 });
             return;
         }
-        // A drum hit goes straight to the game, the busiest key there is: no screen in between.
         if self.scene.is_play()
             && let Some(k) = self.drum_slot(code)
             && let Some(game) = self.play.as_deref_mut()
@@ -7132,21 +6359,16 @@ impl State {
         });
     }
 
-    /// Advances the game to `now` and fills `canvas`. Returns a screenshot name if this frame
-    /// should be captured.
     fn build_frame(&mut self, canvas: &mut Canvas, now: Instant, width: f32) -> Option<String> {
         if let Some(a) = &mut self.audio {
             a.poll_recovery(now);
         }
         self.drop_finished_play();
-        // Here too, so a new choice (or a test's) shows from the next frame on.
         lang::set(self.cfg.language);
         self.poll_skin_names();
         library::set_original_names(self.cfg.original_names);
         system_font::select(&self.cfg.ui_font);
         system_font::begin_frame();
-        // What this frame is drawn with; the beat carries on from the last frame until
-        // `style::set_beat` below.
         let last = render::theme();
         render::set_frame_theme(Some(render::Theme {
             accent: self.cfg.accent,
@@ -7170,15 +6392,10 @@ impl State {
         self.select.classic = self.cfg.legacy_menu && !self.select.legacy;
         self.select.to_menu = self.mp.is_none() && !self.picking_lobby_map;
         self.select.covered = self.customization_tab().is_some();
-        // A big library's first analysis waits while a song is being played.
         let in_song = self.in_song();
         if let Some(info) = &self.mapinfo {
             info.hold(in_song);
         }
-        // So do song select's picture copies made ahead (`prewarm`): decoding a whole library's
-        // backgrounds takes a core for minutes after an update, and a 2-core laptop stutters.
-        // And while song select's list is on the move: the cards and the banner coming in need
-        // what CPU a small machine has.
         let browsing = self.scene.is_select() && !self.on_menu() && self.select.flying();
         self.hasher.hold(in_song);
         self.hasher.take_in(&self.library);
@@ -7198,8 +6415,6 @@ impl State {
             self.cfg.save();
         }
         let visual_offset = self.visual_offset();
-        // The interface toggle: what it hides, while it's off.
-        // The parts switched off in the interface editor are never there.
         let hidden = if self.cfg.interface_hidden {
             self.cfg.interface_hides
         } else {
@@ -7219,7 +6434,6 @@ impl State {
             self.stats.window_start = now;
         }
 
-        // The pictures the last frame drew, then the ones the renderer has for this one.
         // Drop the canvas handles first so `Arc::make_mut` updates slot and colour maps in place.
         canvas.avatar_slots = Arc::clone(&self.empty_slots.ids);
         canvas.picture_slots = Arc::clone(&self.empty_slots.pictures);
@@ -7227,7 +6441,6 @@ impl State {
         canvas.card_colours = Arc::clone(&self.empty_slots.colours);
         self.avatars.update(&canvas.avatars_wanted);
         let picture_dir = self.picture_dir();
-        // The banner first, then the cards' strips, within one frame's budget for the GPU.
         let mut budget = UPLOAD_BUDGET;
         self.pictures.update_within(
             picture_dir.as_deref(),
@@ -7256,7 +6469,6 @@ impl State {
         self.idle
             .update(now, canvas.dt_ms, idle_allowed, self.cfg.idle_minutes);
         tko::set_calm(self.cfg.calm_maps);
-        // Screen changes fade in.
         let kind = self.scene.kind();
         if self.scene_kind != Some(kind) {
             self.scene_kind = Some(kind);
@@ -7267,8 +6479,6 @@ impl State {
         #[cfg(target_os = "android")]
         {
             self.update_keyboard();
-            // A service keeps the music alive with the screen off; it starts on leaving the app.
-            // Once out of the app it stays while paused: its controls are the way back.
             let wanted = self.music_goes_on() && (!self.music_paused || self.backgrounded);
             if wanted != self.music_service {
                 self.music_service = wanted;
@@ -7281,7 +6491,6 @@ impl State {
                     2 => self.music_step(-1),
                     _ => {
                         self.preview.seek_music(ms as f64, self.audio.as_ref());
-                        // The controls already show it there.
                         if let Some(sent) = &mut self.media_sent {
                             (sent.1, sent.2) = (ms as f64, now);
                         }
@@ -7289,7 +6498,6 @@ impl State {
                 }
             }
             self.tell_media_controls(now);
-            // Only the player turns upright.
             let upright = self.player.is_some();
             if upright != self.may_turn {
                 self.may_turn = upright;
@@ -7299,23 +6507,17 @@ impl State {
         self.poll_scan();
         self.poll_folder_pick();
         self.poll_data_move();
-        // Song select up, however it was reached (its tab, a score link, the browser): the
-        // Journey session is over, and plays from here aren't Journey's.
         if self.journey.active && self.scene.is_select() {
             self.journey.stop();
         }
         {
-            // The Download tab and Journey cached maps preview non-library maps through the same preview.
             let browsing = self.scene.previews_remote();
             let in_journey = self.scene.screen_is::<screens::journey::JourneyScreen>();
-            // Journey's map: its library index when it's a library map, so the preview follows
-            // it rather than song select's selection; nothing while it's downloading.
             let journey_index = if in_journey {
                 self.journey.current_library_index(&self.library)
             } else {
                 None
             };
-            // A cached map is always entry 0 of its own list: the preview tells them apart by path.
             let cached_path = if in_journey {
                 self.journey.current().and_then(|q| match &q.source {
                     crate::journey::MapSource::Cached { entry, .. } => Some(entry.path.clone()),
@@ -7343,7 +6545,6 @@ impl State {
                 self.preview_remote = use_alt_source;
                 self.preview.forget();
             }
-            // The lobby's map panel shows the autoplay of its map too (not on a phone).
             let lobby_preview = !mobile::active()
                 && self.scene.room_lobby()
                 && self
@@ -7388,7 +6589,6 @@ impl State {
             self.preview.player = self.player.is_some();
             self.preview.menu = self.on_menu();
             self.preview.from_top &= self.preview.menu;
-            // The splash (and startup update / restart screens) own audio: preview waits for them.
             let in_menu = in_menu && !self.startup_blocking();
             self.preview.mods = if event_preview {
                 self.last_man_preview_map()
@@ -7396,7 +6596,6 @@ impl State {
             } else {
                 self.shown_mods()
             };
-            // Song select's main look shows the autoplay on its Preview tab only.
             self.preview.autoplay_hidden = self.scene.is_select()
                 && !self.on_menu()
                 && !self.select.legacy
@@ -7416,8 +6615,6 @@ impl State {
             self.stars.poll();
             self.stars.set_mods(self.cfg.mods, self.cfg.scroll_speed);
             let play_rate = self.play_speed().0;
-            // Song select keeps the song's notes behind it too, whichever song it's on (not 1.0's:
-            // only the menu has them).
             let behind = if self.cfg.legacy_menu {
                 self.on_menu()
             } else {
@@ -7461,8 +6658,6 @@ impl State {
             } else if self.on_menu() {
                 if self.player.is_some() { 0.25 } else { 0.5 }
             } else if self.scene.is_select() && !self.select.legacy && !self.select.classic {
-                // Song select in the main menu's look: darker, so a bright picture doesn't wash
-                // the screen out round the list and the column.
                 SELECT_BG_BRIGHTNESS
             } else {
                 self.scene.background_dim().unwrap_or(0.35)
@@ -7474,7 +6669,6 @@ impl State {
         self.poll_retry(now);
         self.poll_restart_delay(now);
         self.poll_replay_speed();
-        // Paused in the fullscreen preview, and left it.
         if self.preview.held && !self.scene.screen_is::<Preview>() {
             self.toggle_preview_held();
         }
@@ -7483,8 +6677,6 @@ impl State {
         }
         self.poll_startup_update(now);
         self.poll_restarting(now);
-        // An update that finished downloading in the background waits for the player instead of
-        // kicking them out of the game.
         if matches!(self.updater.status(), update::Status::Installed) {
             if !self.update_ready_notified
                 && self.startup_update.is_none()
@@ -7543,13 +6735,11 @@ impl State {
         let preview_target = self.preview_target();
         let lobby_download = self.lobby_download_status();
         let lobby_host = self.mp.as_ref().is_some_and(|s| s.is_host() && !s.in_match);
-        // Only the fullscreen preview reads it.
         let size_label = if self.scene.screen_is::<Preview>() {
             format!("Playfield {}", self.playfield_label())
         } else {
             String::new()
         };
-        // A test play that couldn't load (or ended up in song select) goes back to its editor.
         if self.editor_back.is_some() && self.scene.is_select() {
             let why = std::mem::take(&mut self.status);
             self.back_to_editor();
@@ -7570,8 +6760,6 @@ impl State {
         let mut editor_open: Option<(PathBuf, usize, Option<String>)> = None;
         let mut home_out: Option<editor::home::Out> = None;
         let elapsed = now.duration_since(self.started).as_secs_f64() * 1000.0;
-        // `TAIKO_EDIT=<a .osu>`: opens the map editor on it once the library has loaded (for
-        // headless screenshots and tests, like `TAIKO_INPUT`).
         if let Some(path) = std::env::var_os("TAIKO_EDIT")
             && self.scene.is_select()
             && !self.library.is_empty()
@@ -7587,8 +6775,6 @@ impl State {
                 self.open_editor_at(path, entry);
             }
         }
-        // `TAIKO_HOME=<song>[|details|timing]`: opens the editor's front door, on a song if one is
-        // given (for headless screenshots, like `TAIKO_EDIT`).
         if let Some(spec) = std::env::var_os("TAIKO_HOME")
             && self.scene.is_select()
             && !self.startup_blocking()
@@ -7622,7 +6808,6 @@ impl State {
                     debug::Action::Release => self.mouse_button(false, None),
                     debug::Action::ClickGraph(f) => {
                         if let Some([gx, gy, gw, gh]) = self.preview.graph_rect() {
-                            // Virtual units back to pixels, then a real press/release.
                             let k = self.window_h as f64 / render::VIRTUAL_HEIGHT as f64;
                             self.mouse = (((gx + gw * f) as f64) * k, ((gy + gh / 2.0) as f64) * k);
                             self.mouse_button(true, None);
@@ -7701,7 +6886,6 @@ impl State {
                 }
             }
         }
-        // The mod select opens over song select, a lobby and Journey; anywhere else it goes.
         if !(self.scene.is_select()
             || self.in_lobby()
             || self.scene.screen_is::<screens::journey::JourneyScreen>())
@@ -7711,11 +6895,9 @@ impl State {
         if self.pick_to_edit && (self.main_menu.is_some() || !self.scene.is_select()) {
             self.pick_to_edit = false;
         }
-        // A song or a replay opened by any road leaves the menu behind.
         if self.scene.is_play() || self.scene.closes_main_menu() {
             self.main_menu = None;
         }
-        // Back from calibrating: on with the guide.
         if self.guide.after.is_some()
             && self.calibration_run().is_none()
             && !self.scene.calibrating()
@@ -7754,7 +6936,6 @@ impl State {
             .as_mut()
             .filter(|p| p.library_len != self.library.len())
         {
-            // The library changed under the list: same song on, if it's still there.
             let entry = p.list.entry();
             p.rebuild(&self.library, entry, fresh_seed());
         }
@@ -7764,7 +6945,6 @@ impl State {
         }
         let on_menu = self.on_menu();
         if !self.scene.is_select() {
-            // Off to another screen: no camera left on its way.
             self.menu_shift = None;
             self.select.menu = None;
             self.list_drag = None;
@@ -7773,8 +6953,6 @@ impl State {
         // Drawn again below if still watching a replay (after scripted input, which must see the
         // last frame's bar like real input does).
         self.replay_bar = None;
-        // Another screen (not a song: nothing may stand between the player and the notes)
-        // fades in.
         let scene = self.scene.kind();
         if self.shown_scene.is_some_and(|s| s != scene)
             && !self.in_song()
@@ -7784,7 +6962,6 @@ impl State {
             self.screen_fade = Some(0.0);
         }
         self.shown_scene = Some(scene);
-        // Every screen's selector and titles move with the music, as the main menu does.
         let playing = !self.music_paused && !self.in_song();
         let phase = self
             .preview
@@ -7809,11 +6986,9 @@ impl State {
         if let Some(s) = self.draw_screen(canvas, &frame) {
             next = Some(s);
         }
-        // The front door's frame may ask for something, done once the frame is drawn.
         if let Some(h) = self.scene.screen_mut::<EditorHome>() {
             home_out = h.out.take();
         }
-        // So may the play's.
         if let Some(p) = self.scene.screen_mut::<PlayScreen>() {
             let out = std::mem::take(&mut p.out);
             if out.capture.is_some() {
@@ -7822,7 +6997,6 @@ impl State {
             test_over = out.test_over;
             fail_restart = out.fail_restart;
         }
-        // So may the editor's.
         if let Some(e) = self.scene.screen_mut::<MapEditor>() {
             let out = std::mem::take(&mut e.out);
             editor_reload = out.reload;
@@ -7833,7 +7007,6 @@ impl State {
             editor_new_diff = out.new_diff;
             editor_open = out.open;
         }
-        // A screen just opened comes up out of black, its background too.
         if let Some(ms) = &mut self.screen_fade {
             *ms += canvas.dt_ms;
             let k = (*ms / menu::FADE_MS).min(1.0);
@@ -7933,7 +7106,6 @@ impl State {
             } else if results.is_some() || s.is_select() {
                 self.stop_audio();
             }
-            // TAIKO_STATS: the play's smoothness, whether the music plays on at the results or not.
             if (results.is_some() || s.is_select())
                 && let (Some(sm), true) = (&mut self.smooth, self.scene.is_play())
             {
@@ -8055,7 +7227,6 @@ impl State {
         {
             draw_analysis(canvas, done, total);
         }
-        // Holding quick retry: the screen goes dark on the way to the restart.
         if let Some(t) = self.restart_delay_progress(now).or_else(|| {
             self.cfg
                 .instant_restart
@@ -8070,7 +7241,6 @@ impl State {
             self.draw_typing(canvas);
         }
         if !self.ime_preedit.is_empty() {
-            // Above the toasts, in the colour of text being typed.
             let room = canvas.width - 72.0;
             let text = Canvas::fit_end(10.0, room, &self.ime_preedit);
             let tw = Canvas::text_width(10.0, &text);
@@ -8091,7 +7261,6 @@ impl State {
             if now < until {
                 let a = (until.duration_since(now).as_secs_f32() / 0.3).min(1.0);
                 let rise = (1.0 - render::progress(until - t.lasts, 160.0)) * 14.0;
-                // Long messages get smaller print, then are cut short.
                 let room = canvas.width - 72.0;
                 let size = Canvas::fit_size(12.0, 8.0, room, &t.text);
                 let text = Canvas::fit(size, room, &t.text);
@@ -8112,8 +7281,6 @@ impl State {
         }
         self.draw_update(canvas);
         self.draw_left_session(canvas);
-        // Over everything so far (the top bar's buttons too); a dialog or a drop goes on top.
-        // The idle screen's rays hear what the menu or player plays.
         if self.idle.amount() > 0.0 {
             let engine = self.audio.as_ref();
             let sounding = !self.music_paused
@@ -8139,7 +7306,6 @@ impl State {
         capture
     }
 
-    /// What the splash's boot log shows: what is actually starting up.
     fn boot_log(&self) -> Vec<String> {
         let songs = match self.scan.progress() {
             Some(found) => {
@@ -8167,18 +7333,12 @@ impl State {
         ]
     }
 
-    /// What frames to come will do (not a thread): a preview waiting out its debounce, a
-    /// resume countdown running out.
     #[cfg(test)]
     fn is_due(&self) -> bool {
-        // The resume countdown ends at a wall-clock time (`Sim::resume_after`) that frames
-        // reach as their time goes on.
         let resuming = self.game().is_some_and(|game| game.resuming().is_some());
         self.preview.is_due() || resuming || self.pending_restart.is_some()
     }
 
-    /// The background work still on its way, by name; empty when no thread works for the
-    /// client. The regression harness waits for this instead of watching frames for changes.
     #[cfg(test)]
     fn busy(&self) -> Vec<&'static str> {
         let info_pending = self.select.info.as_ref().is_some_and(|i| {
@@ -8247,8 +7407,6 @@ impl State {
         .collect()
     }
 
-    /// Whether the song preview is the topmost thing at a point, so it takes the pointer there.
-    /// Anything drawn over it (the friends panel, a drop-down, the changelog) gets it instead.
     fn preview_on_top(&self, x: f32, y: f32) -> bool {
         // The mod select and both drop-downs take every click while open; the download one is
         // drawn before the preview, so its click-away area is under it.
@@ -8259,7 +7417,6 @@ impl State {
             && matches!(self.hit_at(x, y), Some(hit::Hit::Preview))
     }
 
-    /// The topmost clickable thing under (`x`, `y`), from the last frame.
     fn hit_at(&self, x: f32, y: f32) -> Option<hit::Hit> {
         if mobile::active() {
             return mobile::hit_near(&self.hits, x, y);
@@ -8271,14 +7428,11 @@ impl State {
             .map(|h| h.hit)
     }
 
-    /// The SONGS tab: the songs themselves, not the menu over them.
     fn show_songs(&mut self) {
         self.main_menu = None;
         self.scene = SongSelect::scene();
     }
 
-    /// Switches between the top bar's tabs (songs, settings, multiplayer) from the screens that
-    /// show it.
     fn goto_tab(&mut self, tab: usize) {
         let settings_from_menu = self
             .behind_settings()
@@ -8302,7 +7456,6 @@ impl State {
                 self.close_settings();
                 self.open_download();
             }
-            // Another tab than its own.
             (_, tab) if self.scene.tab().is_some_and(|own| own != tab) => match tab {
                 0 => self.show_songs(),
                 1 => self.open_settings(),
@@ -8331,7 +7484,6 @@ impl State {
             }
         }
         use hit::Hit;
-        // The exit question takes only its own buttons.
         if self.quit_asked && !matches!(hit, Hit::Key(KeyCode::KeyY | KeyCode::KeyN)) {
             return;
         }
@@ -8344,7 +7496,6 @@ impl State {
         if self.board_scope_open && !matches!(hit, Hit::BoardScopeMenu | Hit::BoardScope(_)) {
             self.board_scope_open = false;
         }
-        // Any click but the chat line itself puts the chat line away.
         if !matches!(hit, Hit::LobbyChat | Hit::EventChatPanel)
             && let Some(s) = self.mp.as_mut()
         {
@@ -8466,7 +7617,6 @@ impl State {
                     sim.step(field, dir);
                 }
             }
-            // The wheel's: a click between a field's - and + does nothing.
             Hit::PpSimField(_) => {}
             Hit::PlayerFolders => {
                 if let Some(p) = &mut self.player {
@@ -8528,7 +7678,6 @@ impl State {
                 let row = self.social.row(self.mp.is_some());
                 self.send_shot(row);
             }
-            // Tapped: brings up the on-screen keyboard (`keyboard_tap`); the keys type there anyway.
             Hit::SocialPanel => {}
             Hit::TextField => self.social.typing = self.social.open,
             Hit::SocialTab(tab) => {
@@ -8697,12 +7846,10 @@ impl State {
             Hit::Changelog => self.changelog = Some(changelog::View::recent(false)),
             Hit::Account => match self.mp_menu.account.clone() {
                 Some(name) => self.open_profile(name),
-                // Logging in is in the multiplayer tab.
                 None => self.goto_tab(2),
             },
             Hit::Overlay | Hit::Preview => {}
             Hit::Confirm(yes) => self.confirm_answer(yes),
-            // Dragged (`mouse_button`).
             Hit::SplitList => {}
             Hit::ScoreVideo(k) => {
                 if let Some(file) = self.leaderboard.get(k).cloned() {
@@ -8792,7 +7939,6 @@ impl State {
             Hit::ChoiceRow(i) => self.pick_choice(i),
             Hit::ChoiceSearch => {}
             Hit::SongsFolder => self.browse_songs_folder(),
-            // Taken when pressed (`mouse_button`).
             Hit::SongScrollbar => {}
             Hit::DlRow(i) if self.browse.menu.is_some() => {
                 let _ = i;
@@ -8991,18 +8137,15 @@ impl State {
                     }
                 }
             }
-            // Like osu!: the first click selects, clicking the selected difficulty plays it.
             Hit::SongRow(row) if row == self.select.cursor() => {
                 self.button_key(KeyCode::Enter, window)
             }
-            // A song's own row picks its remembered (or hardest) difficulty.
             Hit::SongRow(row)
                 if self.select.is_song_start(row) && !self.select.in_open_song(row) =>
             {
                 self.select.enter_song(row, &self.library)
             }
             Hit::SongRow(row) => self.select.set_cursor(row),
-            // One click does what the row does: flips a switch, opens a list, waits for a key.
             Hit::SettingRow(i) => {
                 self.settings_ui.cursor = i;
                 self.settings_key(KeyCode::Enter, window);
@@ -9033,37 +8176,24 @@ impl State {
     }
 }
 
-/// Rounds of asking the server about statuses it didn't have yet, and the wait between them.
 const STATUS_ROUNDS: usize = 60;
 const STATUS_ROUND_SECS: u64 = 45;
-/// How long until the server is asked again about a selected set it was still checking.
 const VERDICT_AGAIN: Duration = Duration::from_secs(30);
 
-/// Frames per second drawn while the window doesn't have the focus.
 const UNFOCUSED_FPS: u32 = 30;
 
-/// How many bytes of pictures go up to the GPU in one frame at most (song select's banner, the
-/// cards' strips and a new background): a fast scroll used to send over 13 MB in one frame, a
-/// hitch on an integrated GPU. The first thing in a frame always goes, whatever its size.
 pub(crate) const UPLOAD_BUDGET: usize = 3 << 20;
 
-/// How long the exit question takes to slide in.
 const QUIT_SLIDE_MS: f32 = 160.0;
 
-/// The live play as of the last frame (`State::play_attempt`): the attempt sent once it's over,
-/// with what decides how it ended.
 #[derive(Clone, Debug)]
 struct LiveAttempt {
-    /// Its `ended` is filled in at the end (`State::attempt_end`).
     attempt: online::PlayedAttempt,
-    /// It would fail if it ended now (or failed early).
     failed: bool,
-    /// Sudden Death / Perfect failed it: a fail, whatever comes next (it may start over).
     failed_early: bool,
     in_match: bool,
 }
 
-/// A manual restart waiting for its fade to finish.
 struct RestartDelay {
     entry: usize,
     from: Option<f64>,
@@ -9073,12 +8203,8 @@ struct RestartDelay {
     released: Option<(Instant, f32)>,
 }
 
-/// How long the quick retry key is held before requesting a restart (ms).
 const RETRY_HOLD_MS: f64 = 150.0;
-/// A replay's music made at another speed, and that speed.
 type ReplayMusic = Result<(Arc<Track>, f64), String>;
-/// The speeds a replay can be watched at, against how it was played.
 const REPLAY_SPEEDS: [f64; 7] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
-/// The capture name of an F12 screenshot (scripted runs name theirs).
 const SCREENSHOT: &str = "screenshot";

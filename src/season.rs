@@ -1,16 +1,9 @@
-//! Seasonal New Year / Winter theming for the client: date-window activation, user preference
-//! (`SeasonalTheme`), and shared pixel-art drawing helpers (Santa hat, falling pixel snow,
-//! fairy-light garland bulbs for `menu_notes`, festive bursts, and the New Year greeting).
-//!
-//! All decorations stay out of active gameplay screens so playfield readability is untouched.
-
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::hit::Canvas;
 use crate::render::{self, Shape, art_pixel_size, rgba, snap_art_position};
 
-/// Active seasonal look for the current frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Season {
     #[default]
@@ -24,7 +17,6 @@ impl Season {
     }
 }
 
-/// Player preference for seasonal decorations (`Settings -> Video -> Seasonal theme`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SeasonalTheme {
     #[default]
@@ -83,17 +75,14 @@ pub fn month_day_from_unix(secs: i64) -> (u8, u8) {
     (m as u8, d as u8)
 }
 
-/// Whether `(month, day)` falls inside the automatic New Year / Winter window (Dec 15 - Jan 15).
 pub fn in_new_year_window(month: u8, day: u8) -> bool {
     (month == 12 && day >= 15) || (month == 1 && day <= 15)
 }
 
-/// Whether `(month, day)` falls on New Year's Eve / New Year's days (Dec 31 - Jan 2).
 pub fn is_new_year_days(month: u8, day: u8) -> bool {
     (month == 12 && day == 31) || (month == 1 && day <= 2)
 }
 
-/// Today's `(month, day)` cached once per process so drawing never queries the OS clock per frame.
 pub fn today_month_day() -> (u8, u8) {
     static TODAY: OnceLock<(u8, u8)> = OnceLock::new();
     *TODAY.get_or_init(|| {
@@ -105,7 +94,6 @@ pub fn today_month_day() -> (u8, u8) {
     })
 }
 
-/// Optional `TAIKO_SEASON` environment override (`new_year` / `none`), cached once per process.
 fn env_override() -> Option<Season> {
     static OVERRIDE: OnceLock<Option<Season>> = OnceLock::new();
     *OVERRIDE.get_or_init(|| {
@@ -142,7 +130,6 @@ pub fn resolve(pref: SeasonalTheme, date_override: Option<(u8, u8)>) -> Season {
     }
 }
 
-/// Whether the New Year's Eve / Day greeting subline should show on this frame.
 pub fn greeting_for(pref: SeasonalTheme, date_override: Option<(u8, u8)>) -> bool {
     if !resolve(pref, date_override).is_new_year() {
         return false;
@@ -151,24 +138,18 @@ pub fn greeting_for(pref: SeasonalTheme, date_override: Option<(u8, u8)>) -> boo
     is_new_year_days(m, d)
 }
 
-/// Active season of the frame being built on this thread.
 pub fn active() -> Season {
     render::theme().season
 }
 
-/// True when the New Year seasonal theme is active on the current frame.
 pub fn is_new_year() -> bool {
     active().is_new_year()
 }
 
-/// True when the Dec 31 - Jan 2 greeting should show on the current frame.
 pub fn show_greeting() -> bool {
     render::theme().new_year_greeting
 }
 
-/// 16x11 pixel-art Santa hat matching the client's pixel palette:
-/// `.` transparent, `k` dark outline, `r` red cap, `h` lit red highlight, `s` shaded red,
-/// `w` bright white fur/pom-pom, `c` cool shaded white.
 const SANTA_HAT: [&str; 11] = [
     "......kkkk......",
     ".....khrrrk.....",
@@ -200,7 +181,6 @@ pub fn draw_santa_hat(
     let cols = SANTA_HAT[0].len() as f32;
     let rows = SANTA_HAT.len() as f32;
     let px = width / cols;
-    // Anchor around the fur cuff centre (col ~5.5, row ~9.0) so the hat sits naturally on a circle.
     let anchor_x = 5.5;
     let anchor_y = 9.0;
     let (sin_a, cos_a) = angle.sin_cos();
@@ -234,7 +214,6 @@ pub fn draw_santa_hat(
         }
     };
 
-    // Subtle kiai glitch ghost behind the hat, matching menu notes and style::title.
     if kiai > 0.15 && render::animations() {
         let split = (px * 0.85 * kiai).min(2.2);
         let ga = alpha * 0.28 * kiai;
@@ -245,7 +224,6 @@ pub fn draw_santa_hat(
     draw_pass(0.0, 0.0, None, alpha);
 }
 
-/// Number of procedural pixel snowflakes in the fixed-size pool (zero heap allocations).
 const SNOW_COUNT: usize = 110;
 
 /// Draws multi-layer falling pixel snow across the screen behind UI panels.
@@ -268,7 +246,6 @@ pub fn draw_snow(c: &mut Canvas, clock_ms: f32, kiai: f32, alpha: f32) {
         let h2 = hash_u32(i as u32 ^ 0x9e37_79b9);
         let h3 = hash_u32(i as u32 ^ 0x2c1b_3c6d);
 
-        // 3 depth layers: 0 = far 1.5u pixel, 1 = mid 2.5u pixel, 2 = near pixel-art snowflake cross.
         let layer = i % 3;
         let base_x = (h1 as f32 / u32::MAX as f32) * w;
         let base_y = (h2 as f32 / u32::MAX as f32) * h;
@@ -302,7 +279,6 @@ pub fn draw_snow(c: &mut Canvas, clock_ms: f32, kiai: f32, alpha: f32) {
             0 => c.rect(sx, sy, unit, unit, col),
             1 => c.rect(sx, sy, unit * 1.7, unit * 1.7, col),
             _ => {
-                // Crisp pixel-art snowflake cross with subtle soft halo so it reads over any bg.
                 let u = unit * 1.25;
                 c.circle(
                     sx + u * 0.5,
@@ -319,13 +295,10 @@ pub fn draw_snow(c: &mut Canvas, clock_ms: f32, kiai: f32, alpha: f32) {
     }
 }
 
-/// Picks a fairy-light bulb colour directly from the note's Don/Kat colour so the garland keeps
-/// the beatmap's real Don/Kat pattern readable instead of cycling random colours.
 pub fn garland_bulb_colour(don: u32, kat_col: u32, kat: bool) -> u32 {
     if kat { kat_col } else { don }
 }
 
-/// Draws one segment of the dark fairy-light garland wire between `a` and `b`.
 pub fn draw_garland_wire_segment(c: &mut Canvas, a: [f32; 2], b: [f32; 2], alpha: f32) {
     if alpha <= 0.005 {
         return;
@@ -346,7 +319,6 @@ pub fn draw_garland_wire_segment(c: &mut Canvas, a: [f32; 2], b: [f32; 2], alpha
     });
 }
 
-/// Draws a single background note as a glowing pixel-art fairy-light bulb hanging from the wire.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_garland_bulb(
     c: &mut Canvas,
@@ -365,7 +337,6 @@ pub fn draw_garland_bulb(
     let halo_r = r * (1.75 + kiai * 0.35);
     let bulb_y = y + r * 0.55;
 
-    // Soft outer halo so bulbs feel warm and luminous without overpowering foreground text.
     c.circle(
         x,
         bulb_y,
@@ -374,7 +345,6 @@ pub fn draw_garland_bulb(
         [0.0; 4],
         0.0,
     );
-    // Tiny dark socket seated right on the wire.
     let sock_w = (r * 0.52).max(2.0);
     let sock_h = (r * 0.36).max(1.8);
     c.rect(
@@ -384,7 +354,6 @@ pub fn draw_garland_bulb(
         sock_h,
         rgba(0x161c22, (alpha * 1.4).min(0.85)),
     );
-    // Glowing bulb body (slightly vertical teardrop/pill) + bright pixel specular highlight.
     let bw = r * 0.86;
     let bh = r * 1.12;
     c.round_rect(
@@ -437,17 +406,14 @@ pub fn draw_festive_burst(
             _ => rgba(0x52d6f4, fade * 0.9),
         };
         if i % 2 == 0 {
-            // Small pixel cross snowflake.
             c.rect(sx - px, sy, px * 3.0, px, col);
             c.rect(sx, sy - px, px, px * 3.0, col);
         } else {
-            // Crisp gold/ice sparkle diamond pixel.
             c.rect(sx, sy, px * 1.4, px * 1.4, col);
         }
     }
 }
 
-/// Subtle celebratory subline shown on New Year's Eve / New Year's days (Dec 31 - Jan 2).
 pub fn draw_greeting(c: &mut Canvas, cx: f32, y: f32, alpha: f32) {
     if alpha <= 0.01 {
         return;
@@ -469,8 +435,6 @@ pub fn draw_greeting(c: &mut Canvas, cx: f32, y: f32, alpha: f32) {
     c.text(x, y, size, rgba(0xffd34d, alpha), label);
 }
 
-/// Draws pixel-art accumulated snowdrifts, frosty corner ice, and hanging icicles on a panel
-/// (used on the main menu playfield lane).
 pub fn draw_panel_frost(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32) {
     if w <= 24.0 || h <= 24.0 {
         return;
@@ -478,7 +442,6 @@ pub fn draw_panel_frost(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32) {
     let px = art_pixel_size(2.0);
     let inset = 6.0;
 
-    // 1. Subtle frosty ice sheen along the top inner border and corners of the panel.
     c.rect(x + 4.0, y + 1.0, w - 8.0, px * 1.5, rgba(0xa8dcff, 0.14));
     c.rect(
         x + 4.0,
@@ -487,7 +450,6 @@ pub fn draw_panel_frost(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32) {
         px * 1.5,
         rgba(0x7cb8e8, 0.12),
     );
-    // Stepped pixel frost triangles tucked into the four corners.
     for &(cx, cy, sx, sy) in &[
         (x + 3.0, y + 3.0, 1.0_f32, 1.0_f32),
         (x + w - 3.0 - px, y + 3.0, -1.0, 1.0),
@@ -512,13 +474,10 @@ pub fn draw_panel_frost(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32) {
         }
     }
 
-    // 2. Accumulated pixel snowdrifts along the top edge of the panel.
     let cols = ((w - 2.0 * inset) / px).floor().max(0.0) as usize;
     for col in 0..cols {
         let u = col as f32 / cols.max(1) as f32;
-        // Taper smoothly near the left/right rounded corners.
         let edge = (u * 14.0).min((1.0 - u) * 14.0).clamp(0.0, 1.0);
-        // Organic snowdrift mounds using layered low-frequency waves.
         let wave = 0.52
             + 0.28 * (u * std::f32::consts::TAU * 3.0 + 0.4).sin()
             + 0.20 * (u * std::f32::consts::TAU * 7.0 + 1.9).cos();
@@ -529,7 +488,6 @@ pub fn draw_panel_frost(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32) {
         let bx = x + inset + col as f32 * px;
         let top_y = y - height_px as f32 * px + px;
 
-        // Crisp dark outline above the snow mound so it reads cleanly over light backgrounds.
         c.rect(
             bx,
             top_y - px * 0.6,
@@ -537,7 +495,6 @@ pub fn draw_panel_frost(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32) {
             px * 0.65,
             rgba(0x111520, 0.55),
         );
-        // Main bright white snow body.
         c.rect(
             bx,
             top_y,
@@ -545,23 +502,18 @@ pub fn draw_panel_frost(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32) {
             height_px as f32 * px + 0.15,
             rgba(0xf4f8ff, 0.94),
         );
-        // Cool icy-blue lower lip where the snow settles onto the panel edge.
         c.rect(bx, y, px + 0.15, px * 1.05, rgba(0xb4d3f2, 0.88));
-        // Occasional small overhanging snow lip drooping onto the dark panel frame.
         if (hash_u32(col as u32 ^ 0x3141_5926) & 7) == 0 && edge > 0.7 {
             c.rect(bx, y + px, px + 0.15, px * 0.9, rgba(0xd8ecff, 0.75));
         }
     }
 
-    // 3. Translucent pixel icicles hanging from the bottom edge of the panel (denser on the sides
-    //    so the centre above the PLAY title stays clean).
     let icicle_step = px * 3.0;
     let slots = ((w - 24.0) / icicle_step).floor().max(0.0) as usize;
     for s in 0..slots {
         let u = (s as f32 + 0.5) / slots.max(1) as f32;
         let h_val = hash_u32(s as u32 ^ 0x9c4e_71a3);
-        let centre_dist = (u - 0.5).abs() * 2.0; // 0 in middle, 1 at edges
-        // Keep middle sparser and shorter so the PLAY title below is untouched.
+        let centre_dist = (u - 0.5).abs() * 2.0;
         let threshold = if centre_dist < 0.32 { 2 } else { 5 };
         if (h_val % 10) >= threshold {
             continue;
@@ -587,7 +539,6 @@ pub fn draw_panel_frost(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32) {
                 px + 0.1,
                 rgba(0x9bd6ff, a),
             );
-            // Left-side icy specular glint.
             c.rect(
                 ix - iw * 0.5,
                 iy + row as f32 * px,
@@ -613,19 +564,12 @@ mod tests {
 
     #[test]
     fn civil_date_boundaries() {
-        // 2026-12-14 12:00:00 UTC -> (12, 14)
         assert_eq!(month_day_from_unix(1_797_249_600), (12, 14));
-        // 2026-12-15 00:00:00 UTC -> (12, 15)
         assert_eq!(month_day_from_unix(1_797_292_800), (12, 15));
-        // 2026-12-31 23:59:59 UTC -> (12, 31)
         assert_eq!(month_day_from_unix(1_798_761_599), (12, 31));
-        // 2027-01-01 00:00:00 UTC -> (1, 1)
         assert_eq!(month_day_from_unix(1_798_761_600), (1, 1));
-        // 2027-01-15 23:59:59 UTC -> (1, 15)
         assert_eq!(month_day_from_unix(1_800_057_599), (1, 15));
-        // 2027-01-16 00:00:00 UTC -> (1, 16)
         assert_eq!(month_day_from_unix(1_800_057_600), (1, 16));
-        // Leap day: 2024-02-29 12:00:00 UTC -> (2, 29)
         assert_eq!(month_day_from_unix(1_709_208_000), (2, 29));
     }
 
@@ -639,7 +583,6 @@ mod tests {
         assert!(!in_new_year_window(1, 16));
         assert!(!in_new_year_window(6, 1));
 
-        // Auto respects the window.
         assert_eq!(resolve(SeasonalTheme::Auto, Some((12, 14))), Season::None);
         assert_eq!(
             resolve(SeasonalTheme::Auto, Some((12, 15))),
@@ -648,11 +591,9 @@ mod tests {
         assert_eq!(resolve(SeasonalTheme::Auto, Some((1, 15))), Season::NewYear);
         assert_eq!(resolve(SeasonalTheme::Auto, Some((1, 16))), Season::None);
 
-        // On / Off override the calendar window.
         assert_eq!(resolve(SeasonalTheme::On, Some((6, 1))), Season::NewYear);
         assert_eq!(resolve(SeasonalTheme::Off, Some((12, 31))), Season::None);
 
-        // Greeting only on Dec 31 - Jan 2 while active.
         assert!(!greeting_for(SeasonalTheme::Auto, Some((12, 30))));
         assert!(greeting_for(SeasonalTheme::Auto, Some((12, 31))));
         assert!(greeting_for(SeasonalTheme::Auto, Some((1, 1))));

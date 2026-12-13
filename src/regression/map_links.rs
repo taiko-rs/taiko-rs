@@ -16,7 +16,6 @@ fn assert_selected(state: &State, path: &Path) {
     assert!(state.downloads.is_empty());
 }
 
-/// A set downloading from a chat's `/np` card is followed in the chat, and let go once done.
 #[test]
 fn a_set_being_downloaded_is_followed_by_the_chats_np_cards() {
     let songs = Songs::new("np-fetching", &[maps::basics()]);

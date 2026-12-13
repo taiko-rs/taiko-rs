@@ -1,11 +1,8 @@
-//! `taiko_logic::stars` over the map files: the crate takes a map's bytes, these read the file.
-
 use std::path::Path;
 
 use taiko_logic::stars as logic;
 pub use taiko_logic::stars::*;
 
-/// A whole map file, for the crate (its `ReadFile`).
 pub fn read(path: &Path) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }

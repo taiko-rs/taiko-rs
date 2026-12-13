@@ -1,5 +1,3 @@
-//! Coverage and measurement for glyphs drawn by the client.
-
 use crate::render;
 
 #[test]
@@ -15,7 +13,6 @@ fn a_chinese_map_title_draws_at_its_measured_width() {
     assert_eq!(drawn, 32.0);
 }
 
-/// Reset thread-local drawing state even if an assertion fails.
 struct ResetFont;
 impl Drop for ResetFont {
     fn drop(&mut self) {

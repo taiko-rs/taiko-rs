@@ -1,9 +1,5 @@
-//! A score's results screen worked out in the background: from a local replay, and from an
-//! online one fetched from a server.
-
 use super::*;
 
-/// A map of 400 notes (every third a kat), 150 ms apart, in a folder of its own.
 fn map(name: &str) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!("taiko-rs-results-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -19,8 +15,6 @@ fn map(name: &str) -> (PathBuf, PathBuf) {
     (dir, path)
 }
 
-/// Every note hit `late` ms late, the right colour (in map time, which loading moves later by
-/// `OSU_TIMING_MS`).
 fn inputs(late: f64) -> Vec<(f64, u8)> {
     (0..400)
         .map(|k| {
@@ -84,7 +78,6 @@ fn a_local_score_gets_its_stats_and_pp_from_its_replay() {
     );
     assert!(d.replay.is_none(), "a local replay is already there");
 
-    // On the results screen: the counts stay, the replay adds the rest.
     let mut results = ui::Results::new(
         "map".into(),
         game::Stats {
@@ -116,7 +109,6 @@ fn a_local_score_gets_its_stats_and_pp_from_its_replay() {
 fn an_online_score_fetches_its_replay() {
     use std::io::{BufRead, Write};
     let (dir, path) = map("online");
-    // A server that answers one request with the replay.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let server = listener.local_addr().unwrap().to_string();
     let presses = inputs(-8.0);
@@ -259,7 +251,6 @@ fn a_score_link_opens_its_results_on_its_map() {
         library::Entry::new(path.clone(), meta("Oni", Some(123))),
     ];
     let hash = library[1].hash();
-    // A server with two scores: one on that map, one on a map nobody has (and no set to fetch).
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let server = listener.local_addr().unwrap().to_string();
     std::thread::spawn(move || {
@@ -304,7 +295,6 @@ fn a_score_link_opens_its_results_on_its_map() {
     let (tx, rx) = mpsc::channel();
     tx.send(Scanned::Done(library)).unwrap();
     s.scan = library_refresh::LibraryScan::new(Some((rx, Arc::default())));
-    // Song select, not straight into the first map (the test state's command-line map).
     s.play_when_scanned = false;
     s.poll_scan();
     let settle = |s: &mut State| {
@@ -361,7 +351,6 @@ fn replays_before_version_5_keep_the_windows_they_were_judged_with() {
 
 #[test]
 fn an_old_replay_plays_back_with_the_windows_it_was_judged_with() {
-    // OD 6: a great is 32 ms wide, 31.5 as osu! judges it. Every hit 31.8 ms late.
     let (dir, path) = map("old-windows");
     let mut r = replay(&path, inputs(31.8));
     r.version = 4;
@@ -374,8 +363,6 @@ fn an_old_replay_plays_back_with_the_windows_it_was_judged_with() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// With "Restart on SD/PF fail" on, a Sudden Death fail goes straight into a retry of the map
-/// (after a shorter FAILED sign); off, it shows the failed results as before.
 #[test]
 fn a_sudden_death_fail_starts_the_map_over_when_asked() {
     let (dir, path) = map("fail-restart");
@@ -410,7 +397,6 @@ fn a_sudden_death_fail_starts_the_map_over_when_asked() {
             game.fail_linger(),
             if restart { FAIL_RESTART_LINGER } else { 1.6 }
         );
-        // Three notes go by unhit: the first miss fails the play.
         let t = game.map().notes[2].time + 500.0;
         game.set_time(t);
         assert!(game.failed_early());
@@ -432,13 +418,11 @@ fn a_sudden_death_fail_starts_the_map_over_when_asked() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The results of a Sudden Death play failed on its first miss, by a player logged in or not.
 fn failed_results(name: &str, logged_in: bool) -> State {
     let (_dir, path) = map(name);
     let mut s = crate::layout_tests::state();
     s.cfg.mods = Mods::parse("SD");
     s.cfg.fail_restart = false;
-    // Nothing reaches a real server from here.
     s.cfg.online_server = "127.0.0.1:9".into();
     if logged_in {
         s.cfg.online_token = "t".into();
@@ -500,18 +484,15 @@ fn a_player_logged_in_can_like_or_dislike_the_map_they_just_played() {
         .expect("their own play, even failed, can be voted on");
     assert_eq!((on.hash, on.name.as_str()), (hash, label.as_str()));
     use online::MapVote::{Dislike, Like};
-    // Again takes it back; the other one replaces it.
     assert_eq!(r.toggle_vote(Like).map(|v| v.1), Some(Some(Like)));
     assert_eq!(r.toggle_vote(Like).map(|v| v.1), Some(None));
     assert_eq!(r.toggle_vote(Like).map(|v| v.1), Some(Some(Like)));
     assert_eq!(r.toggle_vote(Dislike).map(|v| v.1), Some(Some(Dislike)));
     assert_eq!(r.vote, Some(Dislike));
-    // The thumb pops from the moment of the vote.
     assert!(
         r.voted_at
             .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
     );
-    // N on the screen takes the dislike back, L likes.
     s.key(KeyCode::KeyN, false, None, Instant::now(), None);
     assert_eq!(results_of(&mut s).vote, None);
     s.key(KeyCode::KeyL, false, None, Instant::now(), None);
@@ -554,7 +535,6 @@ fn the_music_player_keeps_its_song_when_the_library_is_reordered_to_the_same_len
         s.library[i].path.clone()
     };
     assert_eq!(playing(&s), pb);
-    // Same length, other order: the index 1 now names the other map.
     s.use_library(
         vec![
             crate::layout_tests::entry(1, 0, false),
@@ -585,8 +565,6 @@ fn check_library_deletion_keeps_music_player_track_and_playback_settings() {
     player.daycore = true;
     s.player = Some(Box::new(player));
 
-    // Delete map 0 (its path is /nonexistent/..., so !is_file() triggers the !gone.is_empty()
-    // branch in check_library that takes self.library before calling use_library).
     let remaining = vec![
         crate::layout_tests::entry(1, 0, false),
         crate::layout_tests::entry(2, 0, false),
@@ -620,7 +598,6 @@ fn changing_library_from_settings_over_results_re_resolves_or_guards_entry() {
     s.scene = crate::screens::results::ResultsScreen::scene(r, 1, None);
     s.open_settings();
 
-    // Case 1: map shifts from index 1 to index 0 after use_library.
     let shifted = crate::layout_tests::entry(1, 0, false);
     assert_eq!(shifted.path, target_path);
     s.use_library(vec![shifted], None);
@@ -631,12 +608,10 @@ fn changing_library_from_settings_over_results_re_resolves_or_guards_entry() {
         .expect("back on results");
     assert_eq!(rs.entry, 0);
 
-    // Case 2: map disappears from the library completely (e.g. switched Songs folder).
     s.open_settings();
     s.use_library(Vec::new(), None);
     s.close_settings();
 
-    // Ctrl+R does not panic OOB.
     s.modifiers_ctrl = true;
     s.key(KeyCode::KeyR, false, None, Instant::now(), None);
     s.modifiers_ctrl = false;
@@ -645,7 +620,6 @@ fn changing_library_from_settings_over_results_re_resolves_or_guards_entry() {
             .screen_is::<crate::screens::results::ResultsScreen>()
     );
 
-    // Esc does not panic OOB and returns cleanly to Song Select.
     s.key(KeyCode::Escape, false, None, Instant::now(), None);
     assert!(s.scene.is_select());
 }
@@ -662,7 +636,6 @@ fn results_screen_draws_alternation_and_key_counts() {
         c.texts.iter().map(|(_, text)| text.clone()).collect()
     };
 
-    // 0 hits: no NaN, shows dash for ALT and 0 for each key.
     let mut r = ui::Results::new(
         "A - T [Oni]".into(),
         game::Stats::default(),
@@ -678,7 +651,6 @@ fn results_screen_draws_alternation_and_key_counts() {
     }
     assert!(texts.iter().all(|t| !t.contains("NaN")));
 
-    // 1 hit: still no consecutive pair -> ALT -, LD 1.
     r.stats.record_press(1);
     let texts = draw_texts(&r);
     for expected in ["ALT -", "LK 0", "LD 1", "RD 0", "RK 0"] {
@@ -688,7 +660,6 @@ fn results_screen_draws_alternation_and_key_counts() {
         );
     }
 
-    // Mixed play: LD, RD, LK, LD, RK => 4 pairs, 3 alternations = 75%.
     let mut stats = game::Stats::default();
     for key in [1, 2, 0, 1, 3] {
         stats.record_press(key);
@@ -702,7 +673,6 @@ fn results_screen_draws_alternation_and_key_counts() {
         );
     }
 
-    // Partial leaderboard score before replay simulation completes shows dashes.
     let mut partial = ui::Results::new(
         "A - T [Oni]".into(),
         game::Stats::default(),
@@ -718,7 +688,6 @@ fn results_screen_draws_alternation_and_key_counts() {
         );
     }
 
-    // Polling a finished replay job fills in alternation and key counts.
     let (tx, rx) = std::sync::mpsc::channel();
     tx.send(ui::Detail {
         stats: Some((stats, game::Windows::new(5.0))),
@@ -737,8 +706,6 @@ fn results_screen_draws_alternation_and_key_counts() {
     }
 }
 
-/// The results show the player's profile top right as song select does, without what's new;
-/// an update installed meanwhile still waits for song select before it restarts the game.
 #[test]
 fn the_results_show_the_profile_but_never_restart_to_update() {
     let mut s = crate::layout_tests::state();
@@ -746,7 +713,6 @@ fn the_results_show_the_profile_but_never_restart_to_update() {
     s.mp_menu.account = Some("Player".into());
     s.me = Some((1234.5, Some(67)));
     s.me_for = "Player".into();
-    // The library taken in first (song select comes up with it).
     s.build_frame(&mut Canvas::default(), Instant::now(), 853.3);
     let r = ui::Results::new(
         "A - T [Oni]".into(),
@@ -765,8 +731,6 @@ fn the_results_show_the_profile_but_never_restart_to_update() {
     assert!(s.can_restart(), "song select still restarts to update");
 }
 
-/// The results draw a play's letter in the colour song select's lists give it
-/// (`style::role::grade`): an A green, not the gold of an S; a failed play's F red.
 #[test]
 fn the_results_letter_has_song_selects_colour() {
     let letter_colour = |r: &ui::Results, letter: &str| -> u32 {
@@ -776,7 +740,6 @@ fn the_results_letter_has_song_selects_colour() {
             ..Default::default()
         };
         r.draw(&mut c);
-        // The letter itself, over any copies of it drawn under it.
         let (range, _) = c
             .texts
             .iter()
@@ -818,7 +781,6 @@ fn the_results_letter_has_song_selects_colour() {
     }
 }
 
-/// A results screen with every number filled in, as the variants below start from.
 fn full_results() -> ui::Results {
     let stats = game::Stats {
         great: 900,
@@ -842,7 +804,6 @@ fn full_results() -> ui::Results {
     r
 }
 
-/// What `r` draws on a window `width` wide: its texts and what can be clicked.
 fn drawn(r: &ui::Results, width: f32) -> (Vec<String>, Vec<crate::hit::Hit>) {
     let mut c = Canvas {
         width,
@@ -856,11 +817,6 @@ fn drawn(r: &ui::Results, width: f32) -> (Vec<String>, Vec<crate::hit::Hit>) {
     )
 }
 
-/// Every kind of results has its way back and its main action as buttons beside the keys: a
-/// play's (Retry, Watch replay, Export video, the vote), a failed one's (Save replay too),
-/// Journey's (Next map), a leaderboard score's (Watch replay as the main action, until its
-/// replay is in), practice's, and one whose map has left the library (only the way back). And
-/// none of them scrolls.
 #[test]
 fn every_kind_of_results_has_its_buttons() {
     use crate::hit::Hit;
@@ -937,8 +893,6 @@ fn every_kind_of_results_has_its_buttons() {
     }
 }
 
-/// On 4:3 the right column has tabs: a click on one shows it, Tab steps through them and round
-/// again. On 16:9 the timing is in the middle card and there are no tabs to click.
 #[test]
 fn the_results_tabs_show_the_timing_on_narrow_screens() {
     use crate::hit::Hit;
@@ -960,8 +914,6 @@ fn the_results_tabs_show_the_timing_on_narrow_screens() {
     assert_eq!(r.tab, Some(ui::Tab::Timing));
 }
 
-/// The hands' keys are in the note colours the player set (`game::note_colours`): the kats'
-/// colour on the outer keys, the dons' on the inner ones.
 #[test]
 fn the_results_hands_are_in_the_note_colours() {
     game::set_frame_look(Some(game::Look {
@@ -1003,9 +955,6 @@ fn the_results_hands_are_in_the_note_colours() {
     );
 }
 
-/// The hit errors as a histogram, its axis marked at the hit windows' edges; a score without
-/// them (an old one, or a leaderboard score until its replay is played through) says the windows
-/// on a line instead, never an empty chart.
 #[test]
 fn the_timing_shows_the_windows_with_or_without_hit_errors() {
     let r = full_results();
@@ -1039,8 +988,6 @@ fn the_timing_shows_the_windows_with_or_without_hit_errors() {
     }
 }
 
-/// Like and Not for me are buttons: each a box of the control tone that is its click, lighter
-/// under the pointer while the other stays as it was.
 #[test]
 fn the_vote_buttons_light_up_under_the_pointer() {
     use crate::hit::Hit;
@@ -1062,7 +1009,6 @@ fn the_vote_buttons_light_up_under_the_pointer() {
         r.draw(&mut c);
         c
     };
-    // The fill of the box under the click `hit`.
     let fill = |c: &Canvas, hit: Hit| {
         let rect = c
             .hits
@@ -1104,7 +1050,6 @@ fn the_vote_buttons_light_up_under_the_pointer() {
     );
 }
 
-/// Fresh results with a deterministic entrance timeline starting at `t = 0`.
 fn fresh_results() -> ui::Results {
     let mut r = full_results();
     r.shown = Instant::now();
@@ -1153,7 +1098,6 @@ fn results_entrance_progresses_from_start_through_mid_timeline_to_settled() {
     assert!(!r.is_fast_entrance());
     assert_eq!(r.entrance_duration_ms(), 600.0);
 
-    // t = 0: numbers start at 0, grade letter not stamped yet, reward callouts hidden.
     let c0 = draw_step(&r, 853.3, 0.0);
     assert!(!r.entrance_settled());
     assert_eq!(r.entrance_ms(), 0.0);
@@ -1169,7 +1113,6 @@ fn results_entrance_progresses_from_start_through_mid_timeline_to_settled() {
         !t0.iter().any(|s| s.starts_with("#1 of 8")),
         "#1 PB callout waits until 460 ms"
     );
-    // Vote buttons are interactive immediately from t = 0.
     assert!(
         c0.hits
             .iter()
@@ -1177,7 +1120,6 @@ fn results_entrance_progresses_from_start_through_mid_timeline_to_settled() {
         "Like button clickable at t=0"
     );
 
-    // t = 220 ms (mid-timeline): grade is visible, numbers are counting up, callouts still hidden.
     let c_mid = draw_step(&r, 853.3, 220.0);
     assert!(!r.entrance_settled());
     assert!((r.entrance_ms() - 220.0).abs() < 0.01);
@@ -1192,7 +1134,6 @@ fn results_entrance_progresses_from_start_through_mid_timeline_to_settled() {
         "Change callout still hidden at 220 ms"
     );
 
-    // t = 520 ms: numbers landed, reward callouts visible, still finishing up to 600 ms.
     let c_late = draw_step(&r, 853.3, 300.0);
     assert!(!r.entrance_settled());
     let t_late: Vec<&str> = c_late.texts.iter().map(|(_, s)| s.as_str()).collect();
@@ -1206,13 +1147,11 @@ fn results_entrance_progresses_from_start_through_mid_timeline_to_settled() {
         "#1 PB callout visible at 520 ms"
     );
 
-    // t = 600 ms: fully settled.
     let c_done = draw_step(&r, 853.3, 80.0);
     assert!(r.entrance_settled());
     assert_eq!(r.entrance_ms(), 600.0);
     assert!(c_done.texts.iter().any(|(_, s)| s == "00812345"));
 
-    // Switching tabs on a narrow layout must not replay the screen entrance.
     let _ = draw_step(&r, 640.0, 16.0);
     r.next_tab();
     assert!(r.entrance_settled());
@@ -1236,7 +1175,6 @@ fn results_fast_mode_skips_celebration_for_leaderboard_and_replay_scores() {
         assert!(r.is_fast_entrance());
         assert_eq!(r.entrance_duration_ms(), 120.0);
 
-        // At t = 0: values and grade are already final (no count-up or delayed stamp).
         let c0 = draw_step(&r, 853.3, 0.0);
         assert!(!r.entrance_settled());
         let t0: Vec<&str> = c0.texts.iter().map(|(_, s)| s.as_str()).collect();
@@ -1247,7 +1185,6 @@ fn results_fast_mode_skips_celebration_for_leaderboard_and_replay_scores() {
         );
         assert!(t0.contains(&"A"), "grade immediately visible in fast mode");
 
-        // Mid fast-fade at 60 ms, settled by 120 ms.
         let _ = draw_step(&r, 853.3, 60.0);
         assert!(!r.entrance_settled());
         let _ = draw_step(&r, 853.3, 60.0);
@@ -1272,7 +1209,6 @@ fn results_click_on_empty_space_skips_entrance_to_settled() {
         "fresh results start animating"
     );
 
-    // Click empty non-interactive margin space at (4.0, 240.0) in virtual units.
     let k = (s.window_h / render::VIRTUAL_HEIGHT) as f64;
     let (px, py) = (4.0 * k, 240.0 * k);
     s.mouse_moved(px, py);
@@ -1303,22 +1239,18 @@ fn results_hotkeys_work_immediately_at_t0_during_entrance() {
         (s, now)
     };
 
-    // L / N vote hotkeys work at t = 0.
     let (mut s, now) = setup();
     s.key(KeyCode::KeyL, false, None, now, None);
     assert_eq!(results_of(&mut s).vote, Some(online::MapVote::Like));
     s.key(KeyCode::KeyN, false, None, now, None);
     assert_eq!(results_of(&mut s).vote, Some(online::MapVote::Dislike));
 
-    // Tab switches tabs at t = 0 on 4:3.
     s.key(KeyCode::Tab, false, None, now, None);
     assert_eq!(results_of(&mut s).tab, Some(ui::Tab::Timing));
 
-    // Esc leaves to Song Select immediately at t = 0.
     s.key(KeyCode::Escape, false, None, now, None);
     assert!(s.scene.is_select(), "Esc must work at t=0");
 
-    // Enter starts retry immediately at t = 0.
     let (mut s, now) = setup();
     s.key(KeyCode::Enter, false, None, now, None);
     assert!(

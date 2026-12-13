@@ -1,7 +1,3 @@
-//! osu! skins: the playfield's and interface's images, the hitsounds and the combo break sound
-//! of a skin from osu!'s `Skins` folder, or from an `.osk` dropped into taiko.rs's own one. Each
-//! part can come from a different skin (`Sources`); anything a skin doesn't have stays built-in.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -13,13 +9,10 @@ use std::sync::{
 use crate::audio;
 use crate::render::{Atlas, SPRITES, SkinLayout, Sprite};
 
-/// taiko.rs's own Skins folder, next to its Songs folder. `.osk` files dropped here are
-/// extracted into a folder of the same name.
 pub fn own_dir() -> Option<PathBuf> {
     crate::config::own_dir("Skins")
 }
 
-/// Folders holding skins: osu!'s next to each Songs folder it has, then taiko.rs's own.
 fn skin_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = crate::library::song_dirs()
         .iter()
@@ -31,7 +24,6 @@ fn skin_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// Installed skins as (name, folder), sorted by name. New `.osk` files are extracted first.
 pub fn list() -> Vec<(String, PathBuf)> {
     let mut out: Vec<(String, PathBuf)> = Vec::new();
     let own = own_dir();
@@ -42,7 +34,6 @@ pub fn list() -> Vec<(String, PathBuf)> {
         let mut paths: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
         paths.sort();
         for p in paths {
-            // osu! imports the `.osk` files in its own folder itself.
             let p = if Some(&dir) == own.as_ref()
                 && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("osk"))
             {
@@ -59,7 +50,6 @@ pub fn list() -> Vec<(String, PathBuf)> {
             let Some(name) = p.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
                 continue;
             };
-            // The first folder wins when osu! and taiko.rs both have a skin of that name.
             if p.is_dir()
                 && !(Some(&dir) == own.as_ref() && name.ends_with(".partial"))
                 && !out.iter().any(|(n, _)| *n == name)
@@ -72,7 +62,6 @@ pub fn list() -> Vec<(String, PathBuf)> {
     out
 }
 
-/// Extracts an `.osk` once into a folder beside it and returns the folder.
 fn extract_osk(path: &Path) -> Result<PathBuf, String> {
     static EXTRACTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _lock = EXTRACTING.lock().unwrap_or_else(|error| error.into_inner());
@@ -83,7 +72,6 @@ fn extract_osk(path: &Path) -> Result<PathBuf, String> {
     let tmp = crate::download::partial_of(&dest);
     let result = (|| {
         crate::download::unpack(path, &tmp)?;
-        // Some archives wrap the skin in a folder of its own.
         let entries: Vec<PathBuf> = std::fs::read_dir(&tmp)
             .map_err(|e| e.to_string())?
             .flatten()
@@ -106,8 +94,6 @@ fn extract_osk(path: &Path) -> Result<PathBuf, String> {
     result
 }
 
-/// A skin's files by lowercase path (`fonts/score-0.png`): skins are made on Windows, where
-/// names ignore case. Subfolders are read too, for fonts kept in one (skin.ini's prefixes).
 struct Files(HashMap<String, PathBuf>);
 
 impl Files {
@@ -137,7 +123,6 @@ impl Files {
         Files(map)
     }
 
-    /// The first of `stems` present with an audio extension osu! accepts.
     fn sound(&self, stems: &[&str]) -> Option<&Path> {
         stems
             .iter()
@@ -146,7 +131,6 @@ impl Files {
             .map(PathBuf::as_path)
     }
 
-    /// The first of `stems` present as a PNG, preferring the `@2x` version. True when it is one.
     fn image<S: AsRef<str>>(&self, stems: &[S]) -> Option<(&Path, bool)> {
         stems.iter().find_map(|s| {
             let s = s.as_ref();
@@ -163,16 +147,11 @@ impl Files {
     }
 }
 
-/// What taiko.rs reads from a skin's skin.ini.
 struct Ini {
-    /// Where the score and combo fonts' images are (`score` for `score-0.png`...), lowercase,
-    /// with `/` between folders.
     score_prefix: String,
     combo_prefix: String,
-    /// How far (SD px) each digit overlaps the one before.
     score_overlap: f32,
     combo_overlap: f32,
-    /// Skins older than version 2.1 lay the drum out differently.
     legacy_drum: bool,
 }
 
@@ -185,7 +164,6 @@ impl Ini {
             combo_overlap: 0.0,
             legacy_drum: false,
         };
-        // No skin.ini: the latest version. One without a version: 1.0.
         let Some(text) = files.0.get("skin.ini").and_then(|p| std::fs::read(p).ok()) else {
             return ini;
         };
@@ -230,8 +208,6 @@ impl Ini {
     }
 }
 
-/// The parts of the playfield and interface a skin can draw. Each comes from a skin of its own
-/// choosing (`Sources`), so skins can be mixed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Part {
     Notes,
@@ -245,7 +221,6 @@ pub enum Part {
     Combo,
     Health,
     Hitsounds,
-    /// Overtime's scare: its picture (or animation) and its scream.
     Overtime,
 }
 
@@ -267,7 +242,6 @@ impl Part {
         Part::Overtime,
     ];
 
-    /// Its name in the config.
     pub fn key(self) -> &'static str {
         match self {
             Part::Notes => "notes",
@@ -302,11 +276,8 @@ impl Part {
         }
     }
 
-    /// Where it comes from unless the player says otherwise: the notes and their sounds from the
-    /// skin picked, the interface built-in.
     pub fn default_source(self) -> Source {
         match self {
-            // A skin made for it brings its own scare.
             Part::Notes | Part::Rolls | Part::Swells | Part::Hitsounds | Part::Overtime => {
                 Source::Main
             }
@@ -314,7 +285,6 @@ impl Part {
         }
     }
 
-    /// The images that make it up.
     fn sprites(self) -> &'static [Sprite] {
         use Sprite::*;
         match self {
@@ -358,22 +328,17 @@ impl Part {
     }
 }
 
-/// Which skin a part comes from.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Source {
-    /// The skin picked in Settings -> Skin.
     Main,
-    /// taiko.rs's own look.
     BuiltIn,
     Skin(String),
 }
 
 impl Source {
-    /// In the config. Folder names can't have a `<` in them on Windows.
     const BUILT_IN: &str = "<built-in>";
     const MAIN: &str = "<main>";
 
-    /// The skin's name: empty for the built-in look.
     pub fn resolve<'a>(&'a self, main: &'a str) -> &'a str {
         match self {
             Source::Main => main,
@@ -383,7 +348,6 @@ impl Source {
     }
 }
 
-/// Where each part comes from (`Part::ALL` order).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Sources(pub [Source; PARTS]);
 
@@ -402,7 +366,6 @@ impl Sources {
         self.0[part as usize] = source;
     }
 
-    /// Config values (`notes = Some Skin`), for the parts not where they'd be by default.
     pub fn to_config(&self) -> Vec<String> {
         Part::ALL
             .iter()
@@ -418,7 +381,6 @@ impl Sources {
             .collect()
     }
 
-    /// Takes in one config value written by `to_config`; unknown parts are ignored.
     pub fn parse(&mut self, v: &str) {
         let Some((k, name)) = v.split_once('=') else {
             return;
@@ -438,7 +400,6 @@ impl Sources {
     }
 }
 
-/// The names `sprite`'s image can have in a skin with this skin.ini, best first.
 fn image_names(sprite: Sprite, ini: &Ini) -> Vec<String> {
     use Sprite::*;
     let fixed: &[&str] = match sprite {
@@ -472,7 +433,6 @@ fn image_names(sprite: Sprite, ini: &Ini) -> Vec<String> {
     }
     let i = sprite as usize;
     if i >= Overtime0 as usize {
-        // Frames come from `overtime_frames`; the names here say a map folder has them.
         let n = i - Overtime0 as usize;
         return if n == 0 {
             vec!["overtime-0".into(), "overtime".into()]
@@ -492,7 +452,6 @@ fn image_names(sprite: Sprite, ini: &Ini) -> Vec<String> {
     vec![glyph]
 }
 
-/// A skin's files and settings, read once however many parts it's used for.
 struct Loaded {
     files: Files,
     ini: Ini,
@@ -506,9 +465,6 @@ impl Loaded {
     }
 }
 
-/// `img` premultiplied (so filtering doesn't darken its edges) and no bigger than `max` px on its
-/// longest side, with its size in SD px over 128 (osu! draws a 128 px circle image at the note's
-/// size; `hd`: an `@2x` image, twice as big as it's drawn).
 fn prepared(mut img: image::RgbaImage, hd: bool, max: u32) -> (image::RgbaImage, [f32; 2]) {
     let sd = if hd { 2.0 } else { 1.0 };
     let size = [
@@ -532,14 +488,8 @@ fn prepared(mut img: image::RgbaImage, hd: bool, max: u32) -> (image::RgbaImage,
     (img, size)
 }
 
-/// How long each frame of an `overtime-N.png` animation shows (ms), osu!'s default of 60 fps
-/// being too quick to see a scare's frames by.
 const OVERTIME_PNG_FRAME_MS: f32 = 100.0;
 
-/// A skin's Overtime scare: `overtime-0.png`, `overtime-1.png`... (an animation), else
-/// `overtime.png`, else the frames of `overtime.gif`; at most `OVERTIME_FRAMES`, spread over the
-/// whole animation when it has more. Each with whether it's `@2x`, and how long each frame shows
-/// (ms).
 fn overtime_frames(files: &Files) -> (Vec<(image::RgbaImage, bool)>, f32) {
     let open = |(path, hd): (&Path, bool)| match image::open(path) {
         Ok(i) => Some((i.to_rgba8(), hd)),
@@ -585,14 +535,11 @@ fn overtime_frames(files: &Files) -> (Vec<(image::RgbaImage, bool)>, f32) {
     }
 }
 
-/// `want` indices (or all `n` if fewer) spread evenly over 0..`n`.
 fn spread(n: usize, want: usize) -> Vec<usize> {
     let k = n.min(want);
     (0..k).map(|i| i * n / k).collect()
 }
 
-/// A GIF's frames, whole (each drawn over the ones before as the GIF says), and its length (ms).
-/// Frames past `MAX_GIF_FRAMES` are left out.
 fn gif_frames(path: &Path) -> Result<(Vec<image::RgbaImage>, f32), String> {
     use image::AnimationDecoder;
     const MAX_GIF_FRAMES: usize = 256;
@@ -603,7 +550,6 @@ fn gif_frames(path: &Path) -> Result<(Vec<image::RgbaImage>, f32), String> {
     for frame in decoder.into_frames().take(MAX_GIF_FRAMES) {
         let frame = frame.map_err(|e| e.to_string())?;
         let (num, den) = frame.delay().numer_denom_ms();
-        // Browsers show a 0 or 10 ms frame for 100 ms.
         let ms = num as f32 / den.max(1) as f32;
         total += if ms <= 10.0 { 100.0 } else { ms };
         frames.push(frame.into_buffer());
@@ -611,22 +557,17 @@ fn gif_frames(path: &Path) -> Result<(Vec<image::RgbaImage>, f32), String> {
     Ok((frames, total))
 }
 
-/// The largest an image is kept (longest side, px): nothing is drawn bigger than that.
 fn max_size(sprite: Sprite) -> u32 {
     use Sprite::*;
     match sprite {
         SpinnerCircle | SpinnerApproach => 512,
         LaneBar | LaneKiai | HealthFill => 1024,
-        // Often as big as the screen (a frame with the bar in its corner): a row to itself.
         HealthBg => 2046,
         s if (Score0 as usize..=Combo9 as usize).contains(&(s as usize)) => 128,
         _ => 256,
     }
 }
 
-/// Packs each sprite's image from the skin it comes from (`from`; None = built-in) into one
-/// atlas. Images are premultiplied (so filtering doesn't darken their edges) and capped in size.
-/// Rows wrap at 2048 px, the smallest texture size every GPU takes.
 fn atlas(from: &[Option<&Loaded>; SPRITES]) -> Atlas {
     const ROW: u32 = 2048;
     let mut images = Vec::new();
@@ -648,7 +589,6 @@ fn atlas(from: &[Option<&Loaded>; SPRITES]) -> Atlas {
             }
         };
         let (mut img, size) = prepared(img, hd, max_size(sprite));
-        // The drum's other half is the mirror image of the one the skin has.
         if matches!(sprite, Sprite::DrumInnerFlipped | Sprite::DrumOuterFlipped) {
             image::imageops::flip_horizontal_in_place(&mut img);
         }
@@ -658,7 +598,6 @@ fn atlas(from: &[Option<&Loaded>; SPRITES]) -> Atlas {
     if let Some(skin) = from[Sprite::Overtime0 as usize] {
         let (frames, frame_ms) = overtime_frames(&skin.files);
         overtime_frame_ms = frame_ms;
-        // One picture gets more room than each frame of an animation.
         let max = if frames.len() > 1 { 384 } else { 640 };
         for (i, (img, hd)) in frames.into_iter().enumerate() {
             let (img, size) = prepared(img, hd, max);
@@ -668,12 +607,10 @@ fn atlas(from: &[Option<&Loaded>; SPRITES]) -> Atlas {
     let has = |images: &[(Sprite, image::RgbaImage, [f32; 2])], s: Sprite| {
         images.iter().any(|(i, _, _)| *i == s)
     };
-    // The circle is what makes a skinned note; overlays alone stay unused.
     if !has(&images, Sprite::HitCircle) && !has(&images, Sprite::BigCircle) {
         images
             .retain(|(i, _, _)| !matches!(i, Sprite::HitCircleOverlay | Sprite::BigCircleOverlay));
     }
-    // A font missing a digit isn't used at all (built-in numbers rather than gaps).
     for zero in [Sprite::Score0, Sprite::Combo0] {
         let digits = zero as usize..zero as usize + 10;
         if !digits.clone().all(|i| has(&images, Sprite::ALL[i])) {
@@ -709,7 +646,6 @@ fn atlas(from: &[Option<&Loaded>; SPRITES]) -> Atlas {
             (sprite, img, size, trim)
         })
         .collect();
-    // Tallest first, so each row wastes little height.
     images.sort_by_key(|(_, img, _, _)| std::cmp::Reverse(img.height()));
     // Each image sits in a cell one pixel bigger all round, filled with copies of its edge, so
     // filtering at the edge (or across a stretched roll body) never picks up a neighbour.
@@ -755,10 +691,6 @@ fn atlas(from: &[Option<&Loaded>; SPRITES]) -> Atlas {
     atlas
 }
 
-/// `img` without the clear rows and columns round it but one (so filtering still fades its edge
-/// into clear as before), and what it lost on each side ([left, top, right, bottom], as fractions
-/// of its width and height). Skins often put a small part on a big clear canvas: `scorebar-bg`
-/// as a whole screen with the bar in its corner, which drawn whole cost a screen of pixels.
 fn trimmed(img: image::RgbaImage) -> (image::RgbaImage, [f32; 4]) {
     let (w, h) = img.dimensions();
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
@@ -767,7 +699,6 @@ fn trimmed(img: image::RgbaImage) -> (image::RgbaImage, [f32; 4]) {
             (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
         }
     }
-    // All clear: nothing to keep a part of.
     if x0 >= x1 {
         return (img, [0.0; 4]);
     }
@@ -818,7 +749,6 @@ enum Work {
     Recycle(Arc<Prepared>),
 }
 
-/// One worker coalesces rapid selection changes; stale assets are discarded off the UI thread.
 pub struct Loader {
     tx: mpsc::Sender<Work>,
     rx: mpsc::Receiver<Ready>,
@@ -899,7 +829,6 @@ impl Loader {
     }
 }
 
-/// The skins `main` and `parts` use, read: by the part they're for (None = built-in).
 fn read_skins(main: &str, parts: &Sources) -> (Vec<Loaded>, [Option<usize>; PARTS]) {
     let wanted: Vec<&str> = Part::ALL
         .iter()
@@ -913,7 +842,6 @@ fn read_skins(main: &str, parts: &Sources) -> (Vec<Loaded>, [Option<usize>; PART
     let mut loaded: Vec<(PathBuf, Loaded)> = Vec::new();
     let mut of_part = [None; PARTS];
     for (k, name) in wanted.into_iter().enumerate() {
-        // A skin that isn't installed (any more) is the built-in look.
         let Some((_, dir)) = installed
             .iter()
             .find(|(n, _)| !name.is_empty() && n == name)
@@ -935,8 +863,6 @@ fn read_skins(main: &str, parts: &Sources) -> (Vec<Loaded>, [Option<usize>; PART
 // ponytail: global, since there's one skin loaded at a time; a field on Skin if that changes.
 static MAP_SPINNER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the skin last loaded took `spinner-warning` from the map's folder (a gimmick map's
-/// beatmap skin): its swells are then drawn as small notes, over the notes on their ms.
 pub fn map_has_spinner_warning() -> bool {
     MAP_SPINNER.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -945,7 +871,6 @@ pub fn apply_map_spinner_warning(present: bool) {
     MAP_SPINNER.store(present, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Whether the map folder `dir` carries any skin images of its own (a beatmap skin).
 pub fn map_has_images(dir: &Path) -> bool {
     let map = Loaded::read(dir);
     Sprite::ALL
@@ -993,7 +918,6 @@ pub fn load(main: &str, parts: &Sources, rate: Option<u32>, map_dir: Option<&Pat
     }
 }
 
-/// Just the hitsounds of `load` (for the video export's audio).
 pub fn hitsounds(main: &str, parts: &Sources, rate: u32) -> audio::Custom {
     let mut only = Sources(std::array::from_fn(|_| Source::BuiltIn));
     for part in [Part::Hitsounds, Part::Overtime] {
@@ -1026,7 +950,6 @@ fn hitsounds_of(files: &Files, rate: u32) -> audio::Custom {
     }
 }
 
-/// A skin's Overtime scream (`overtime.wav` / `.ogg` / `.mp3`), cut at `MAX_SCREAM_S`.
 fn scream_of(files: &Files, rate: u32) -> Option<Vec<f32>> {
     const MAX_SCREAM_S: u32 = 5;
     let mut s = files
@@ -1036,8 +959,6 @@ fn scream_of(files: &Files, rate: u32) -> Option<Vec<f32>> {
     Some(s)
 }
 
-/// A hitsound as mono samples. Skins mute a sound with a tiny empty file; one that fails to
-/// decode keeps the built-in sound.
 fn decode_sound(path: &Path, rate: u32) -> Option<Vec<f32>> {
     if std::fs::metadata(path).is_ok_and(|m| m.len() < 128) {
         return Some(Vec::new());
@@ -1157,7 +1078,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Every sprite from the one skin in `dir`.
     fn atlas_of(dir: &std::path::Path) -> Atlas {
         let skin = Loaded::read(dir);
         super::atlas(&[Some(&skin); SPRITES])
@@ -1176,25 +1096,21 @@ mod tests {
                 .save(dir.join(name))
                 .unwrap()
         };
-        // No scare of its own: the built-in bear.
         fresh();
         png("taikohitcircle.png", 128, 128);
         assert_eq!(atlas_of(&dir).layout.overtime_frames, 0);
-        // One picture, kept at its shape (and no bigger than 640 px).
         png("Overtime.png", 1600, 900);
         let a = atlas_of(&dir);
         assert_eq!(a.layout.overtime_frames, 1);
         let (uv, size) = a.sprites[Sprite::Overtime0 as usize].unwrap();
         assert!((size[0] / size[1] - 16.0 / 9.0).abs() < 0.01);
         assert!((uv[2] * a.width as f32 - 640.0).abs() < 1.0);
-        // Numbered frames win over it: twelve of them, eight kept, each showing longer.
         for i in 0..12 {
             png(&format!("overtime-{i}.png"), 64, 64);
         }
         let a = atlas_of(&dir);
         assert_eq!(a.layout.overtime_frames, OVERTIME_FRAMES);
         assert_eq!(a.layout.overtime_frame_ms, 150.0);
-        // A GIF: its frames and their timing.
         fresh();
         {
             use image::codecs::gif::GifEncoder;
@@ -1213,7 +1129,6 @@ mod tests {
         let a = atlas_of(&dir);
         assert_eq!(a.layout.overtime_frames, 3);
         assert!((a.layout.overtime_frame_ms - 200.0).abs() < 1.0);
-        // Its scream, cut at five seconds.
         let rate: u32 = 8000;
         let mut wav = Vec::new();
         {
@@ -1288,7 +1203,6 @@ mod tests {
                 .sound(&["taiko-normal-hitnormal"])
                 .is_some()
         );
-        // Extracted once: a second call reuses the folder.
         assert_eq!(super::extract_osk(&osk).unwrap(), skin);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1298,8 +1212,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("taiko-rs-atlas-trim-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        // A health bar as many skins have it: a whole 1366x768 screen of clear with the bar in
-        // its corner, and a note with no margin at all.
         let mut bar = image::RgbaImage::new(1366, 768);
         for (x, y, p) in bar.enumerate_pixels_mut() {
             if (10..610).contains(&x) && (5..65).contains(&y) {
@@ -1313,8 +1225,6 @@ mod tests {
         let atlas = atlas_of(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
 
-        // The bar keeps one clear pixel round it; its size is still the whole image's, so it's
-        // laid out as before.
         let (uv, size) = atlas.sprites[Sprite::HealthBg as usize].unwrap();
         assert_eq!(size, [1366.0 / 128.0, 768.0 / 128.0]);
         let (w, h) = (atlas.width as f32, atlas.height as f32);
@@ -1329,7 +1239,6 @@ mod tests {
             t.iter().zip(expect).all(|(a, b)| (a - b).abs() < 1e-6),
             "{t:?}"
         );
-        // Its kept edge is the clear pixel, then the bar.
         let (x, y) = ((uv[0] * w).round() as u32, (uv[1] * h).round() as u32);
         let px = |x: u32, y: u32| {
             let at = ((y * atlas.width + x) * 4) as usize;
@@ -1337,9 +1246,7 @@ mod tests {
         };
         assert_eq!(px(x, y + 30), [0, 0, 0, 0]);
         assert_eq!(px(x + 1, y + 30)[3], 255);
-        // Nothing to cut off the note.
         assert_eq!(atlas.trims[Sprite::HitCircle as usize], [0.0; 4]);
-        // The whole atlas is about the bar's size now, not a screen's.
         assert!(atlas.width * atlas.height < 800 * 200, "{w}x{h}");
     }
 
@@ -1353,7 +1260,6 @@ mod tests {
                 .save(dir.join(name))
                 .unwrap()
         };
-        // Overlays without a circle under them are left out.
         save("taikohitcircleoverlay.png", 128, 128, [255, 255, 255, 128]);
         save("spinner-warning.png", 128, 128, [255, 0, 0, 255]);
         let atlas = atlas_of(&dir);
@@ -1362,7 +1268,6 @@ mod tests {
                 && atlas.sprites[Sprite::SpinnerWarning as usize].is_some()
         );
 
-        // A 1 px wide roll body, and a full skin too wide for one 2048 px row.
         save("taiko-roll-middle.png", 1, 128, [255, 255, 255, 255]);
         save("Spinner-Circle@2x.png", 1024, 1024, [0, 255, 0, 255]);
         save("spinner-approachcircle.png", 600, 600, [0, 0, 255, 255]);
@@ -1383,7 +1288,6 @@ mod tests {
             atlas.width,
             atlas.height
         );
-        // osu! sizes: 128 SD px is the radius it's drawn for, @2x counts half.
         assert_eq!(
             atlas.sprites[Sprite::SpinnerCircle as usize].unwrap().1,
             [4.0, 4.0]
@@ -1397,7 +1301,6 @@ mod tests {
                 .iter()
                 .all(|&s| atlas.sprites[s as usize].is_some())
         );
-        // Around each image, its edge is repeated: the roll body is white on both sides.
         let (uv, _) = atlas.sprites[Sprite::RollMiddle as usize].unwrap();
         let (x, y) = (
             (uv[0] * atlas.width as f32).round() as u32,
@@ -1407,7 +1310,6 @@ mod tests {
             let at = ((y + 64) * atlas.width + px) as usize * 4;
             assert_eq!(&atlas.rgba[at..at + 4], &[255, 255, 255, 255], "x = {px}");
         }
-        // Every image is inside the atlas and none overlap.
         let rects: Vec<[f32; 4]> = atlas.sprites.iter().flatten().map(|(uv, _)| *uv).collect();
         for (i, a) in rects.iter().enumerate() {
             assert!(a[0] >= 0.0 && a[1] >= 0.0 && a[0] + a[2] <= 1.0 && a[1] + a[3] <= 1.0);
@@ -1437,7 +1339,6 @@ mod tests {
             save(&format!("Fonts/score-{d}.png"));
         }
         save("Fonts/score-percent.png");
-        // The combo font misses its 9.
         for d in 0..9 {
             save(&format!("combo-{d}.png"));
         }
@@ -1452,13 +1353,11 @@ mod tests {
         assert!(atlas.sprites[Sprite::Combo0 as usize].is_none());
         assert_eq!(atlas.layout.score_overlap, 3.0);
         assert!(atlas.layout.legacy_drum);
-        // The drum's right half is made from its left one.
         assert!(atlas.sprites[Sprite::DrumInnerFlipped as usize].is_some());
     }
 
     #[test]
     fn part_sources_round_trip_through_the_config() {
-        // By default the notes follow the skin and the interface doesn't.
         let mut s = Sources::default();
         assert_eq!(
             (s.get(Part::Rolls), s.get(Part::Lane)),
@@ -1483,7 +1382,6 @@ mod tests {
         }
         back.parse("not-a-part = x");
         assert_eq!(back, s);
-        // Every sprite belongs to exactly one part.
         let mut owned = [0; SPRITES];
         for p in Part::ALL {
             for &sp in p.sprites() {

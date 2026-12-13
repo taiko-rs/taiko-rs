@@ -1,4 +1,3 @@
-//! Configurable control chords, fullscreen switching, delayed retries and text input feedback.
 use super::harness;
 use crate::*;
 
@@ -453,8 +452,6 @@ fn held_restart_keeps_play_running_and_accepts_drum_input_without_changing_the_h
     assert!(s.pending_restart.as_ref().unwrap().released.is_some());
 }
 
-/// A control an older build put on a key the menus run on gets its own key back when the config
-/// is read, or none if something else has that now. A hotkey whose own key it is keeps it.
 #[test]
 fn a_config_with_a_control_on_a_menu_key_gives_the_key_back_to_the_menus() {
     let c = Config::parse_text(
@@ -470,16 +467,12 @@ fn a_config_with_a_control_on_a_menu_key_gives_the_key_back_to_the_menus() {
         c.hotkeys.get(keys::Hotkey::Retry).map(keys::Chord::name),
         Some("Enter".into())
     );
-    // F5 went to another control meanwhile: the preset key is left without one.
     let c = Config::parse_text("preset_keys = Enter, F6\nhotkey.screenshot = F5\n");
     assert_eq!(c.preset_keys[0], keys::Chord::plain(config::NO_KEY));
-    // With Ctrl, Shift or Alt it's a key of its own, and it stays.
     let c = Config::parse_text("preset_keys = Shift+Enter, F6\n");
     assert_eq!(c.preset_keys[0].name(), "Shift+Enter");
 }
 
-/// Enter, Esc, Backspace and the arrows can't go on a control: the menus need them. A drum can
-/// still take them, and a hotkey can go back to its own default (Enter retries).
 #[test]
 fn binding_a_control_to_a_menu_key_is_refused() {
     let mut s = harness::state_with(harness::config(), Vec::new());
@@ -530,7 +523,6 @@ fn binding_a_control_to_a_menu_key_is_refused() {
     assert_eq!(s.cfg.keys[0], KeyCode::ArrowLeft);
 }
 
-/// The settings show a key that does two jobs in red, with what else it does.
 #[test]
 fn settings_mark_a_key_that_does_two_jobs() {
     let mut s = harness::state_with(harness::config(), Vec::new());
@@ -539,7 +531,6 @@ fn settings_mark_a_key_that_does_two_jobs() {
         .iter()
         .position(|h| *h == keys::Hotkey::Random)
         .unwrap();
-    // As a hand-edited config can have it: F2 is song select's Random too.
     s.cfg.preset_keys[0] = keys::Chord::plain(KeyCode::F2);
     s.cfg.interface_key = keys::Chord::plain(KeyCode::Enter);
     let clashes = s.key_clashes();
@@ -561,7 +552,6 @@ fn settings_mark_a_key_that_does_two_jobs() {
     );
 }
 
-/// Draws the caret at `x` (line top 20) `ms` after `t0` with animations on: its shapes.
 fn caret_at(t0: Instant, ms: u64, x: f32) -> Vec<render::Shape> {
     render::set_frame_theme(Some(render::Theme {
         accent: 0x13c4a7,
@@ -579,7 +569,6 @@ fn caret_at(t0: Instant, ms: u64, x: f32) -> Vec<render::Shape> {
     c.shapes
 }
 
-/// The caret's trail drawn: its left and right ends and its alpha at each.
 fn caret_trail(s: &[render::Shape]) -> Option<[f32; 4]> {
     s.iter()
         .find(|sh| sh.params[3] == render::SHADE_ACROSS)
@@ -593,7 +582,6 @@ fn caret_trail(s: &[render::Shape]) -> Option<[f32; 4]> {
         })
 }
 
-/// Whether the caret's beam is drawn (it's off half the time as it blinks).
 fn caret_beam(s: &[render::Shape]) -> bool {
     s.iter().any(|sh| sh.params[3] != render::SHADE_ACROSS)
 }
@@ -601,7 +589,6 @@ fn caret_beam(s: &[render::Shape]) -> bool {
 #[test]
 fn the_caret_leaves_a_trail_its_leading_edge_first_and_catches_up() {
     let t0 = Instant::now();
-    // Resting at 10, then moved to 60.
     assert_eq!(caret_at(t0, 0, 10.0).len(), 1, "a lone beam at rest");
     caret_at(t0, 16, 60.0);
     let s = caret_at(t0, 32, 60.0);
@@ -615,7 +602,6 @@ fn the_caret_leaves_a_trail_its_leading_edge_first_and_catches_up() {
         far == 0.0 && near > 0.3,
         "clear far, the caret's colour near: {far} {near}"
     );
-    // Within the leading edge's time (0.1 s) the near end is there, the far end still behind.
     let mut ms = 32;
     while ms < 112 {
         ms += 16;
@@ -625,7 +611,6 @@ fn the_caret_leaves_a_trail_its_leading_edge_first_and_catches_up() {
         caret_trail(&caret_at(t0, ms + 16, 60.0)).expect("the far end still catching up");
     ms += 16;
     assert!(right > 59.0 && left < 55.0, "{left}..{right}");
-    // Within the trailing edge's time it has caught up.
     while ms < 450 {
         ms += 16;
         caret_at(t0, ms, 60.0);
@@ -634,7 +619,6 @@ fn the_caret_leaves_a_trail_its_leading_edge_first_and_catches_up() {
         caret_trail(&caret_at(t0, ms + 16, 60.0)).is_none(),
         "caught up"
     );
-    // Back left: the trail is on its right, clear at its far (right) end.
     caret_at(t0, ms + 32, 20.0);
     let [_, _, near, far] =
         caret_trail(&caret_at(t0, ms + 48, 20.0)).expect("a trail to the right");
@@ -646,7 +630,6 @@ fn the_caret_blinks_once_it_rests_and_stops_blinking_after_a_while() {
     let t0 = Instant::now();
     let mut ms = 0;
     let mut at = |to: u64, x: f32| {
-        // Drawn every frame on the way, as the game does.
         while ms + 16 < to {
             ms += 16;
             caret_at(t0, ms, x);
@@ -676,8 +659,6 @@ fn without_animations_the_caret_is_a_steady_beam() {
 
 #[test]
 fn a_drum_press_after_a_false_focus_loss_still_hits() {
-    // Windows reports the focus lost when an overlay or a notification greys the title bar,
-    // and never reports it back while the keys keep coming.
     let mut s = crate::settings_tests::in_a_song(false);
     s.focused = false;
     let drum = s.cfg.keys[0];

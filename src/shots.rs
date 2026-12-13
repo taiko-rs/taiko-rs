@@ -1,11 +1,5 @@
-//! Screenshots in the chat: the last F12 goes up to the website as a JPEG, and its link goes in the
-//! chat, which new games show as a screenshot to open and older ones as a link. (Not in `online`:
-//! the server shares that file, and has no use for images.)
-
 use crate::online::WEBSITE;
 
-/// A chat line that's a screenshot (`shot_url`): its id. Only the website's own, so that a line
-/// can't make the game fetch something from anywhere else.
 pub fn shot_in(text: &str) -> Option<u128> {
     let id = text.trim().strip_prefix(WEBSITE)?.strip_prefix("/shot/")?;
     (id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
@@ -16,13 +10,10 @@ pub fn shot_url(id: u128) -> String {
     format!("{WEBSITE}/shot/{id:032x}")
 }
 
-/// The longest a screenshot gets sent (it's for looking at in chat, not printing).
 const SHOT_WIDTH: u32 = 1600;
-/// The most read back.
 const SHOT_MAX_BYTES: u64 = 3 << 20;
 const SHOT_MAX_SIDE: u32 = 4096;
 
-/// `rgb` as the JPEG that's sent: at most `SHOT_WIDTH` wide, and under what the server takes.
 pub fn shot_jpeg(w: u32, h: u32, rgb: Vec<u8>) -> Result<Vec<u8>, String> {
     let image = image::RgbImage::from_raw(w, h, rgb).ok_or("the screenshot is broken")?;
     let image = if w > SHOT_WIDTH {
@@ -57,7 +48,6 @@ fn agent(timeout: std::time::Duration) -> ureq::Agent {
         .into()
 }
 
-/// Uploads a JPEG with the game's `token`; the id it's known by now.
 pub fn upload_shot(token: &str, jpeg: Vec<u8>) -> Result<u128, String> {
     upload_shot_to(&format!("{WEBSITE}/shot"), token, &jpeg, SHOT_TIMEOUT)
 }
@@ -89,10 +79,8 @@ pub(crate) fn upload_shot_to(
     u128::from_str_radix(text.trim(), 16).map_err(|_| "the server's answer made no sense".into())
 }
 
-/// A screenshot as RGBA: width, height and pixels.
 pub type Pixels = (u32, u32, Vec<u8>);
 
-/// Fetches a screenshot.
 pub fn fetch_shot(id: u128) -> Result<Pixels, String> {
     fetch_shot_from(&shot_url(id), SHOT_TIMEOUT)
 }

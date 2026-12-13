@@ -1,5 +1,3 @@
-//! A player's profile from the online server: rank, pp, their best and latest plays.
-
 use std::sync::mpsc::{self, Receiver};
 
 use winit::keyboard::KeyCode;
@@ -17,12 +15,10 @@ pub enum State {
 pub struct View {
     pub name: String,
     pub state: State,
-    /// Opened with Relax on: its best plays show instead of the usual ones.
     pub relax: bool,
 }
 
 impl View {
-    /// Asks the server for `name`'s profile (on a background thread).
     pub fn open(server: String, name: String, relax: bool) -> View {
         let (tx, rx) = mpsc::channel();
         let who = name.clone();
@@ -33,7 +29,6 @@ impl View {
                     _ => Err(crate::lang::odd_reply()),
                 },
             );
-            // Servers from before profiles don't know the request.
             let no_profiles = || {
                 tr!(
                     "the server doesn't have profiles yet",
@@ -178,7 +173,6 @@ impl View {
             }
             State::Loaded(p) => p,
         };
-        // Header: name, then rank, pp, plays and when they joined on the right.
         let rank = p
             .rank
             .map(|r| format!("#{r}"))
@@ -199,7 +193,6 @@ impl View {
             "{rank}   {pp:.0} pp   {plays}プレイ   {time}{joined}前に登録",
             "{rank}   {pp:.0} pp   {plays} {plays_ru}   {time}с нами {joined}"; [] [rank, pp, plays, time, joined]);
         let stats_w = Canvas::text_width(8.0, &stats).min(pw * 0.6);
-        // Their picture, left of the name and the medals line.
         c.avatar(&p.name, px + 30.0, py + 25.0, 14.0, accent(), 1.0);
         let hx = px + 30.0;
         crate::social::styled_name(
@@ -218,7 +211,6 @@ impl View {
             rgba(0xff8ad8, 1.0),
             &Canvas::fit(8.0, stats_w, &stats),
         );
-        // Their medals: how many, their dan and their rarest.
         let (earned, total) = (p.medals.earned, p.medals.total);
         let mut line = tr!("MEDALS  {earned} of {total}", "メダル  {total}個中{earned}個", "МЕДАЛИ  {earned} из {total}"; [] [earned, total]);
         if let Some(dan) = &p.medals.dan {
@@ -235,7 +227,6 @@ impl View {
         for (i, m) in p.medals.rarest.iter().enumerate() {
             crate::medals::small_badge(c, px + pw - 22.0 - i as f32 * 24.0, py + 35.0, m);
         }
-        // Relax counts apart: its own line, by the medals.
         if p.relax.plays > 0 {
             let (rx_pp, rx_plays) = (p.relax.pp + 0.0, p.relax.plays);
             let place = p.relax.rank.map(|r| format!("#{r}   ")).unwrap_or_default();
@@ -254,7 +245,6 @@ impl View {
                 ),
             );
         }
-        // Two lists side by side.
         let col_w = (pw - 48.0) / 2.0;
         let top = py + 54.0;
         let bottom = by - 6.0;
@@ -293,7 +283,6 @@ impl View {
     }
 }
 
-/// `secs` as a session's length: "45s", "12m", "1h 02m".
 fn time_text(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     match (s / 3600, s / 60 % 60) {
@@ -303,7 +292,6 @@ fn time_text(secs: f64) -> String {
     }
 }
 
-/// Plays as two-line rows: the map, then accuracy, combo, mods and rate; pp on the right.
 fn score_rows(c: &mut Canvas, rows: &[OnlineScore], x: f32, top: f32, w: f32, bottom: f32) {
     let row = crate::mobile::pick(26.0, 46.0);
     for (i, r) in rows.iter().enumerate() {

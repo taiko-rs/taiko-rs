@@ -1,8 +1,3 @@
-//! TJA charts in the library (`tja_maps`): read from their own folder only (never osu!'s Songs),
-//! a set per file with a difficulty per course, played with their audio and their course's
-//! windows, local scores kept by chart hash, copied in when dropped, and nothing about them
-//! sent to the server.
-
 use super::flows::{play_out, start_selected};
 use super::harness::*;
 use super::maps::{self, Player};
@@ -10,10 +5,8 @@ use crate::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Two courses (Oni written first, as charters often do), Japanese-style header.
 const CHART: &str = "TITLE:Regression TJA\nSUBTITLE:--Tester\nBPM:120\nWAVE:song.ogg\nOFFSET:-1\n\nCOURSE:Oni\nLEVEL:8\nBALLOON:7\n#START\n1020,\n3040,\n7008,\n#END\n\nCOURSE:Easy\nLEVEL:2\n#START\n1000,\n1000,\n#END\n";
 
-/// osu!'s Songs folder, taiko.rs's custom maps folder and its TJA folder, side by side.
 struct Folders {
     root: PathBuf,
     songs: PathBuf,
@@ -48,7 +41,6 @@ impl Drop for Folders {
     }
 }
 
-/// Writes `text` as `dir/set/name`.
 fn put(dir: &Path, set: &str, name: &str, text: &str) -> PathBuf {
     let path = dir.join(set).join(name);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -56,7 +48,6 @@ fn put(dir: &Path, set: &str, name: &str, text: &str) -> PathBuf {
     path
 }
 
-/// Song select scanning `f`'s folders, `cfg` its config.
 fn client(f: &Folders, cfg: Config) -> (State, Instant) {
     let mut s = state_with(cfg, Vec::new());
     s.songs_dir = f.songs.clone();
@@ -90,7 +81,6 @@ fn a_tja_file_is_one_set_with_a_difficulty_per_course() {
         "the TJA folder is made when the library is looked through"
     );
     let file = put(&f.tja, "Song", "song.tja", CHART);
-    // A .tja in osu!'s Songs folder isn't read.
     put(&f.songs, "1 Other - Song", "other.tja", CHART);
     refresh(&mut s, &mut now);
     let tja = tja_entries(&s);
@@ -130,7 +120,6 @@ fn a_tja_file_is_one_set_with_a_difficulty_per_course() {
         map.meta.windows,
         beatmap::WindowSource::Arcade { narrow: true }
     );
-    // The courses keep scores apart; a copy written otherwise (CRLF, a comment) shares them.
     let easy = s
         .library
         .iter()
@@ -148,7 +137,6 @@ fn a_tja_file_is_one_set_with_a_difficulty_per_course() {
         beatmap::Meta::default(),
     );
     assert_eq!(copy_oni.hash(), s.library[oni].hash());
-    // The map info (stars, length, BPM) comes from the chart.
     let info = mapinfo_of(&s.library[oni].path);
     assert!(
         info.stars > 0.0 && (info.bpm - 120.0).abs() < 1e-3,
@@ -156,7 +144,6 @@ fn a_tja_file_is_one_set_with_a_difficulty_per_course() {
     );
 }
 
-/// The map info of library map `path`, worked out as the song list does it.
 fn mapinfo_of(path: &Path) -> crate::mapinfo::Info {
     crate::mapinfo::analyze(path).expect("map info")
 }
@@ -165,7 +152,6 @@ fn mapinfo_of(path: &Path) -> crate::mapinfo::Info {
 fn a_tja_play_stays_on_this_computer() {
     let f = Folders::new("local");
     let mut cfg = config();
-    // Logged in, with a server nobody answers at: a play of any other map would go to it.
     cfg.online_server = "127.0.0.1:9".into();
     cfg.online_user = "me".into();
     cfg.online_token = "t".into();
@@ -202,7 +188,6 @@ fn a_tja_play_stays_on_this_computer() {
         s.playing.is_none() && s.play_attempt.is_none(),
         "no play counted"
     );
-    // Local scores and replays are kept by the course's chart hash.
     let song = taiko_logic::tja::parse(CHART).unwrap();
     assert_eq!(s.library[oni].hash(), song.courses[1].hash.short());
 }
@@ -215,7 +200,6 @@ fn a_dropped_tja_is_copied_into_the_tja_folder_and_listed() {
     let file = put(&elsewhere, "pack", "Song.tja", CHART);
     std::fs::write(elsewhere.join("pack/song.ogg"), b"ogg").unwrap();
     s.file_drag(crate::app::run_loop::FileDrag::Drop(vec![file.clone()]));
-    // Copied on a thread of its own, then the folders are looked through again.
     assert!(wait_for(&mut s, &mut now, |s| s.tja_imports.is_empty()
         && !s.scan.is_running()));
     assert!(f.tja.join("Song/Song.tja").is_file() && f.tja.join("Song/song.ogg").is_file());
@@ -235,13 +219,10 @@ fn a_tja_chart_cant_be_opened_in_the_editor() {
     assert!(s.toast.as_ref().is_some_and(|t| t.text.contains("TJA")));
 }
 
-/// A server with TJA boards: it lists `TJA_BOARDS_FEATURE`, keeps every play it is sent and the
-/// boards asked for, and answers them.
 #[derive(Default)]
 struct Seen {
     plays: Vec<online::ScoreSubmit>,
     boards: Vec<u64>,
-    /// What an admin asked for on the social connection.
     admin: Vec<online::AdminOp>,
 }
 
@@ -249,7 +230,6 @@ fn tja_server() -> (String, std::sync::Arc<std::sync::Mutex<Seen>>) {
     server_for(false)
 }
 
-/// `tja_server`, logging `admin` in as an admin or not.
 fn server_for(admin: bool) -> (String, std::sync::Arc<std::sync::Mutex<Seen>>) {
     use crate::online::{Envelope, Reply, Request};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -316,9 +296,6 @@ fn server_for(admin: bool) -> (String, std::sync::Arc<std::sync::Mutex<Seen>>) {
     (addr, seen)
 }
 
-/// On a server with TJA boards a TJA play goes to the course's board, keyed by its chart hash
-/// and sent with the chart the server checks it on (notes and timing, no file); song select
-/// shows that board.
 #[test]
 fn a_tja_play_goes_to_a_server_with_tja_boards_with_its_chart() {
     let f = Folders::new("boards");
@@ -350,7 +327,6 @@ fn a_tja_play_goes_to_a_server_with_tja_boards_with_its_chart() {
     let path = s.library[oni].path.clone();
     s.select.select_path(&s.library, &path);
     s.board_online = true;
-    // Its board shown, on the panel's other page.
     s.mob.flip_board();
     let asked = |s: &mut State, now: &mut Instant| {
         wait_for(s, now, |_| seen.lock().unwrap().boards.contains(&hash))
@@ -386,7 +362,6 @@ fn a_tja_play_goes_to_a_server_with_tja_boards_with_its_chart() {
         sent.meta.windows,
         beatmap::WindowSource::Arcade { narrow: true }
     );
-    // Still no pp, and nothing to vote on.
     let results = s
         .scene
         .screen_as::<screens::results::ResultsScreen>()
@@ -395,8 +370,6 @@ fn a_tja_play_goes_to_a_server_with_tja_boards_with_its_chart() {
     assert!(results.results.vote_on.is_none());
 }
 
-/// An admin's /delboard, once confirmed, clears the selected map's board, a TJA course's by its
-/// chart hash (the question names the course); /delboard with a hash clears that map's.
 #[test]
 fn an_admin_clears_the_selected_tja_course_s_board() {
     let f = Folders::new("delboard");
@@ -446,13 +419,10 @@ fn an_admin_clears_the_selected_tja_course_s_board() {
     );
 }
 
-/// The playfield of TJA chart `text`'s course (no inputs, `mods`), drawn at each of `times`
-/// (map ms): where its small dons are along the lane, nearest first.
 fn dons_drawn(text: &str, mods: &[&str], times: &[f64]) -> Vec<Vec<f32>> {
     dons_drawn_played(text, Vec::new(), mods, times)
 }
 
-/// The same, played with `inputs` (map ms, key).
 fn dons_drawn_played(
     text: &str,
     inputs: Vec<(f64, u8)>,
@@ -478,7 +448,6 @@ fn dons_drawn_played(
             let mut c = Canvas::default();
             c.clear(853.3);
             play.draw_playfield(&mut c, 1.0);
-            // A small don's face: a circle of its radius in the don colour.
             let mut xs: Vec<f32> = c
                 .shapes
                 .iter()
@@ -497,22 +466,15 @@ fn dons_drawn_played(
         .collect()
 }
 
-/// A beat apart at 120 BPM, then at 60 from 2000 ms.
 const SLOWING: &str =
     "TITLE:Gimmicks\nBPM:120\nOFFSET:0\nCOURSE:Oni\n#START\n0001,\n#BPMCHANGE 60\n1111,\n#END\n";
 
-/// #HBSCROLL scrolls the whole lane by beats: once the BPM halves, every note on screen moves
-/// half as fast, the one charted at 120 too, and they stay a beat apart. In normal mode a note
-/// keeps the speed it was charted at.
 #[test]
 fn hbscroll_slows_every_note_on_screen_when_the_bpm_drops() {
     let hb = SLOWING.replace("#START\n", "#START\n#HBSCROLL\n");
-    // 50 ms before 2000 (the change) and after it; the notes at 1500 (charted at 120), 2000
-    // and 3000 (at 60).
     let at = [1600.0, 1650.0, 2100.0, 2150.0];
     let f = dons_drawn(&hb, &[], &at);
     assert!(f.iter().all(|xs| xs.len() >= 2), "{f:?}");
-    // Before the change: the notes at 2000 and 3000 a beat apart, moving together.
     let (before, after) = (f[0][0] - f[1][0], f[2][0] - f[3][0]);
     assert!(
         (f[0][1] - f[0][0] - (f[1][1] - f[1][0])).abs() < 0.05,
@@ -531,7 +493,6 @@ fn hbscroll_slows_every_note_on_screen_when_the_bpm_drops() {
         (before / after - 2.0).abs() < 0.01,
         "half as fast after the change: {before} then {after}"
     );
-    // Normal mode: the note at 3000 moves as fast before the change as after it.
     let n = dons_drawn(SLOWING, &[], &at);
     let far = |xs: &Vec<f32>| *xs.last().unwrap();
     let (before, after) = (far(&n[0]) - far(&n[1]), far(&n[2]) - far(&n[3]));
@@ -539,7 +500,6 @@ fn hbscroll_slows_every_note_on_screen_when_the_bpm_drops() {
         before > 0.0 && (before - after).abs() < 0.05,
         "{before} then {after}: {n:?}"
     );
-    // Each note still reaches the drum on time.
     let on_time = dons_drawn(&hb, &[], &[3000.0]);
     assert!(
         on_time[0]
@@ -549,14 +509,8 @@ fn hbscroll_slows_every_note_on_screen_when_the_bpm_drops() {
     );
 }
 
-/// Turning #BMSCROLL on with no #BPMCHANGE there changes no note's speed: the note read after it
-/// moves as fast before the switch as after it, and as fast as in normal mode (a player's report,
-/// with OpenTaiko's author: each note's scroll mode is set where it is read, not when it plays).
-/// The song's BPM is 60 and the chart plays at 120, so scrolling by beats and by time would
-/// differ if the mode changed what is on screen.
 #[test]
 fn turning_bmscroll_on_changes_no_notes_speed() {
-    // A don at 0 (normal mode), the switch at 2000 and a don at 2500 (by beats).
     let bm = "TITLE:Gimmicks\nBPM:60\nOFFSET:0\nCOURSE:Oni\n#START\n#BPMCHANGE 120\n1,\n#BMSCROLL\n0100,\n#END\n";
     let plain = bm.replace("#BMSCROLL\n", "");
     let at = [1900.0, 1950.0, 2050.0, 2100.0];
@@ -582,14 +536,11 @@ fn turning_bmscroll_on_changes_no_notes_speed() {
     );
 }
 
-/// #SUDDEN 1 0.5: a note isn't drawn until a second before its hit, then waits where it will be
-/// half a second before it, and moves from there like any other.
 #[test]
 fn a_sudden_note_shows_up_late_and_waits_to_move() {
     let text =
         "TITLE:Gimmicks\nBPM:120\nOFFSET:0\nCOURSE:Oni\n#START\n0,\n#SUDDEN 1 0.5\n1,\n#END\n";
     let plain = text.replace("#SUDDEN 1 0.5\n", "");
-    // The note is at 2000.
     let f = dons_drawn(text, &[], &[900.0, 1100.0, 1400.0, 1700.0, 2000.0]);
     assert!(f[0].is_empty(), "not drawn before a second ahead: {f:?}");
     assert_eq!(f[1].len(), 1, "{f:?}");
@@ -604,18 +555,14 @@ fn a_sudden_note_shows_up_late_and_waits_to_move() {
         "then it moves like any note"
     );
     assert!((f[4][0] - taiko_logic::sim::HIT_X).abs() < 0.05);
-    // With the scroll mods on top it still shows up late and lands on time.
     let m = dons_drawn(text, &["HD", "AC", "CS"], &[900.0, 2000.0]);
     assert!(m[0].is_empty(), "{m:?}");
 }
 
-/// The hit target's place and the small dons' along and across the lane at `t` (map ms) in
-/// TJA chart `text`.
 fn drawn_at(text: &str, t: f64) -> (Vec<(f32, f32)>, crate::hit::Canvas) {
     drawn_played_at(text, Vec::new(), t)
 }
 
-/// The same, played with `inputs` (map ms, key).
 fn drawn_played_at(
     text: &str,
     inputs: Vec<(f64, u8)>,
@@ -634,7 +581,6 @@ fn drawn_played_at(
     let game = scores::replay_game(&map, &super::gameplay::silent_track(r.rate), &r);
     let mut play = Play::new(game);
     play.game.set_time(t);
-    // Auditing, so its texts are kept to look for.
     let mut c = Canvas {
         audit: true,
         ..Canvas::default()
@@ -656,14 +602,9 @@ fn drawn_played_at(
     (dons, c)
 }
 
-/// A negative #SCROLL brings a note in from the left over the drum panel: it isn't hidden under
-/// it until the last few steps before the drum, as it was (a player's report: notes "way more
-/// sudden" than they should be, without any #SUDDEN). A note passing the drum the usual way
-/// still slides under the panel.
 #[test]
 fn a_note_from_the_left_comes_in_over_the_drum_panel() {
     let text = "TITLE:Gimmicks\nBPM:120\nOFFSET:0\nCOURSE:Oni\n#START\n0,\n#SCROLL -1\n1,\n#END\n";
-    // The note is at 2000; 300 ms ahead it is far left of the drum, where the panel is.
     let (dons, c) = drawn_at(text, 1700.0);
     assert_eq!(dons.len(), 1, "{dons:?}");
     let x = dons[0].0;
@@ -689,7 +630,6 @@ fn a_note_from_the_left_comes_in_over_the_drum_panel() {
         note > panel,
         "drawn over the panel: note {note}, panel {panel}"
     );
-    // It still lands on the drum on time.
     let (dons, _) = drawn_at(text, 2000.0);
     assert!(
         dons.iter()
@@ -698,8 +638,6 @@ fn a_note_from_the_left_comes_in_over_the_drum_panel() {
     );
 }
 
-/// #JPOSSCROLL slides the hit target, either way and up or down, and the notes still meet it on
-/// time; OpenTaiko's 60 px are 40 virtual units here.
 #[test]
 fn jposscroll_moves_the_hit_target_and_notes_meet_it() {
     let still = "TITLE:Gimmicks\nBPM:120\nOFFSET:0\nCOURSE:Oni\n#START\n0,\n1,\n#END\n";
@@ -713,23 +651,18 @@ fn jposscroll_moves_the_hit_target_and_notes_meet_it() {
         (dx - 40.0).abs() < 0.05 && (dy - 20.0).abs() < 0.05,
         "on the moved target at its hit: {dx}, {dy}"
     );
-    // Half a second before: half a second of lane from the moved target.
     let (before, _) = drawn_at(still, 1500.0);
     let (moved_before, _) = drawn_at(&moved, 1500.0);
     assert!((moved_before[0].0 - before[0].0 - 40.0).abs() < 0.05);
-    // Leftwards too, which a .tko map's drum can't go.
     let left = still.replace("0,\n1,", "#JPOSSCROLL 0 -30 1\n0,\n1,");
     let (l, _) = drawn_at(&left, 2000.0);
     assert!((l[0].0 - home[0].0 + 20.0).abs() < 0.05, "{l:?}");
 }
 
-/// Notes coming in from the left over the drum panel and hit notes flying out of the drum go with
-/// a target #JPOSSCROLL moved, like every other note.
 #[test]
 fn notes_over_the_panel_and_hit_ones_follow_the_moved_target() {
     let still = "TITLE:Gimmicks\nBPM:120\nOFFSET:0\nCOURSE:Oni\n#START\n0,\n#SCROLL -1\n1,\n#END\n";
     let moved = still.replace("0,\n#SCROLL", "#JPOSSCROLL 0 60+30i 1\n0,\n#SCROLL");
-    // From the left, 300 ms before its hit.
     let (home, _) = drawn_at(still, 1700.0);
     let (there, _) = drawn_at(&moved, 1700.0);
     assert_eq!(home.len(), 1, "{home:?}");
@@ -739,7 +672,6 @@ fn notes_over_the_panel_and_hit_ones_follow_the_moved_target() {
         (dx - 40.0).abs() < 0.05 && (dy - 20.0).abs() < 0.05,
         "moved with the target: {dx}, {dy}"
     );
-    // Hit, it flies up out of the moved drum.
     let f = dons_drawn_played(&moved, vec![(2000.0, 1)], &[], &[2005.0]);
     assert!(
         f[0].iter()
@@ -748,14 +680,10 @@ fn notes_over_the_panel_and_hit_ones_follow_the_moved_target() {
     );
 }
 
-/// With #JPOSSCROLL putting the target in the middle of the screen, notes come in from both
-/// sides with as much lead (a player's video: from the left they popped up right next to the
-/// target, cut off where the drum's home place would have been 191 units away).
 #[test]
 fn a_target_moved_to_the_middle_gets_notes_from_the_left_as_early_as_from_the_right() {
     let right = "TITLE:Gimmicks\nBPM:120\nOFFSET:0\nCOURSE:Oni\n#START\n#JPOSSCROLL 0 400 1\n0,\n1,\n#END\n";
     let left = right.replace("0,\n1,", "0,\n#SCROLL -1\n1,");
-    // OpenTaiko's 400 px are 266.67 units; the note is at 2000, 750 ms (294 units) away.
     let target = taiko_logic::sim::HIT_X + 400.0 * 2.0 / 3.0;
     let (r, _) = drawn_at(right, 1250.0);
     let (l, _) = drawn_at(&left, 1250.0);
@@ -769,7 +697,6 @@ fn a_target_moved_to_the_middle_gets_notes_from_the_left_as_early_as_from_the_ri
     );
 }
 
-/// #LYRIC lines show under the lane from their time until the next one.
 #[test]
 fn lyrics_show_under_the_lane() {
     let text = "TITLE:Gimmicks\nBPM:120\nOFFSET:0\nCOURSE:Oni\n#START\n0,\n#LYRIC Sing along\n1,\n#LYRIC\n1,\n#END\n";
@@ -778,8 +705,6 @@ fn lyrics_show_under_the_lane() {
     assert!(!shows(&drawn_at(text, 4500.0).1, "Sing along"), "cleared");
 }
 
-/// A TJA course shows its charter's LEVEL where maps show their star rating (as it was written:
-/// "10", "1.5"), and by difficulty the list goes by it, whatever the star rating says.
 #[test]
 fn a_tja_course_shows_and_sorts_by_its_level() {
     let f = Folders::new("level");
@@ -802,7 +727,6 @@ fn a_tja_course_shows_and_sorts_by_its_level() {
         .iter()
         .position(|e| e.meta.title == "Low Level")
         .unwrap();
-    // Star ratings the other way round from the levels.
     let rated = |i: usize| (if i == top { 0.5 } else { 9.25 }) as f32;
     let mut info = vec![None; s.library.len()];
     for i in [top, low] {
@@ -816,7 +740,6 @@ fn a_tja_course_shows_and_sorts_by_its_level() {
     s.select.set_sort(ui::SortMode::Difficulty, &s.library);
     let order: Vec<usize> = s.select.songs().into_iter().flatten().collect();
     assert_eq!(order, [low, top], "by level, not by star rating");
-    // Both open, so each shows its own row.
     let mut c = Canvas {
         audit: true,
         ..Canvas::default()
@@ -837,9 +760,6 @@ fn a_tja_course_shows_and_sorts_by_its_level() {
     );
 }
 
-/// A TJA chart is found however many folders down it is (a pack, its genres, then the song), from
-/// the cache too, and a song added deep in a pack later shows up once the library is looked
-/// through again.
 #[test]
 fn tja_charts_are_found_at_any_depth() {
     let f = Folders::new("deep");
@@ -861,7 +781,6 @@ fn tja_charts_are_found_at_any_depth() {
         f.tja.join("Pack/Genre/Song/song.tja"),
     ];
     assert_eq!(titled(&s), both, "two courses each, wherever they are");
-    // Again, from the cache.
     refresh(&mut s, &mut now);
     assert_eq!(titled(&s), both);
     put(&f.tja, "Pack/Genre/Later", "later.tja", CHART);
@@ -876,8 +795,6 @@ fn tja_charts_are_found_at_any_depth() {
     );
 }
 
-/// Sorted by folder, TJA charts are headed by the folder their song's folder is in (a pack and
-/// its genre), packs first, then osu!'s songs.
 #[test]
 fn sorting_by_folder_heads_tja_charts_by_their_pack() {
     let f = Folders::new("folders");
@@ -917,9 +834,6 @@ fn sorting_by_folder_heads_tja_charts_by_their_pack() {
     assert_eq!(ui::SortMode::parse("folder"), Some(ui::SortMode::Folder));
 }
 
-/// A complex #SCROLL and #DIRECTION send notes in from above, below and the corners, as fast as
-/// they would come along the lane and meeting the drum on time; OpenTaiko's own axes, an
-/// imaginary part pointing down.
 #[test]
 fn notes_come_in_from_any_side() {
     let chart = |scroll: &str| {
@@ -958,8 +872,6 @@ fn notes_come_in_from_any_side() {
     }
 }
 
-/// Where TJA chart `text`'s small roll heads are drawn at `t` (map ms), and the roll bodies'
-/// headings (radians).
 fn rolls_drawn_at(text: &str, t: f64) -> (Vec<(f32, f32)>, Vec<f32>) {
     let (_, c) = drawn_at(text, t);
     let roll = crate::render::rgba(0xFCB806, 1.0);
@@ -980,9 +892,6 @@ fn rolls_drawn_at(text: &str, t: f64) -> (Vec<(f32, f32)>, Vec<f32>) {
     (heads, bodies)
 }
 
-/// #DIRECTION sends rolls in the way it sends notes, body and all, meeting the drum on time (a
-/// player's report: with a vertical scroll the rolls still came along the lane). Under
-/// COMPAT:tjap3 they stay on the lane, as TJAPlayer3 drew them.
 #[test]
 fn rolls_come_in_the_way_direction_sends_notes() {
     let chart = |compat: &str, bar: &str| {
@@ -990,7 +899,6 @@ fn rolls_come_in_the_way_direction_sends_notes() {
             "TITLE:Gimmicks\nBPM:120\nOFFSET:0\n{compat}COURSE:Oni\n#START\n#DIRECTION 1\n0,\n{bar},\n#END\n"
         )
     };
-    // Where a don comes from half a second before its hit, and where it is hit.
     let (dons, _) = drawn_at(&chart("", "1"), 1500.0);
     assert_eq!(dons.len(), 1, "{dons:?}");
     let (hits, _) = drawn_at(&chart("", "1"), 2000.0);
@@ -1014,7 +922,6 @@ fn rolls_come_in_the_way_direction_sends_notes() {
         (heads[0].0 - hx).abs() < 0.1 && (heads[0].1 - hy).abs() < 0.1,
         "on the drum at its time: {heads:?}"
     );
-    // A balloon comes that way too.
     let (_, c) = drawn_at(&chart("", "7008"), 1500.0);
     assert!(
         c.shapes
@@ -1022,7 +929,6 @@ fn rolls_come_in_the_way_direction_sends_notes() {
             .any(|s| (s.center[0] - nx).abs() < 0.1 && (s.center[1] - ny).abs() < 0.1),
         "the balloon where the don would be"
     );
-    // TJAPlayer3's: along the lane from the right.
     let (heads, _) = rolls_drawn_at(&chart("COMPAT:tjap3\n", "5008"), 1500.0);
     assert_eq!(heads.len(), 1, "{heads:?}");
     assert!(
@@ -1031,18 +937,12 @@ fn rolls_come_in_the_way_direction_sends_notes() {
     );
 }
 
-/// Two bars of kats, then a branch picked by accuracy: Normal plays kats, Expert big kats,
-/// Master small dons; then a shared bar of kats.
 const BRANCHING: &str = "TITLE:Branches\nBPM:120\nOFFSET:0\nCOURSE:Oni\n#START\n2222,\n2222,\n#BRANCHSTART p,60,90\n#N\n2222,\n#E\n4444,\n#M\n1111,\n#BRANCHEND\n2222,\n#END\n";
 
-/// Every kat of the two bars before the branch hit on time (left rim).
 fn kats_hit() -> Vec<(f64, u8)> {
     (0..8).map(|k| (k as f64 * 500.0, 0)).collect()
 }
 
-/// A branching chart plays the branch the player earned: picked a bar ahead (at 2000 here), it
-/// takes over where it starts (4000), and only its notes come in. Its name shows under the
-/// lane.
 #[test]
 fn a_branching_chart_plays_the_branch_earned_and_shows_it() {
     let (dons, c) = drawn_played_at(BRANCHING, kats_hit(), 3500.0);
@@ -1051,17 +951,14 @@ fn a_branching_chart_plays_the_branch_earned_and_shows_it() {
     assert!(!shows(&c, "MASTER"));
     let (_, c) = drawn_played_at(BRANCHING, kats_hit(), 4600.0);
     assert!(shows(&c, "MASTER"));
-    // Nothing hit: Normal's kats come in, and none of Master's dons.
     let (dons, c) = drawn_played_at(BRANCHING, Vec::new(), 3500.0);
     assert!(dons.is_empty(), "{dons:?}");
     let (_, after) = drawn_played_at(BRANCHING, Vec::new(), 4600.0);
     assert!(shows(&c, "NORMAL") && shows(&after, "NORMAL"));
-    // A chart that doesn't branch shows no branch.
     let (_, plain) = drawn_at(&BRANCHING.replace("#BRANCHSTART p,60,90\n", ""), 4600.0);
     assert!(!shows(&plain, "NORMAL") && !shows(&plain, "MASTER"));
 }
 
-/// The song list rates a branching chart by its Master branch, as the arcade lists it.
 #[test]
 fn a_branching_chart_is_listed_by_its_master_branch() {
     let f = Folders::new("branch-info");
@@ -1076,9 +973,6 @@ fn a_branching_chart_is_listed_by_its_master_branch() {
     assert_eq!(format!("{a:?}"), format!("{b:?}"));
 }
 
-/// A negative #BPMCHANGE (with a negative #MEASURE, so time runs on) sends its notes in from the
-/// left, as fast as from the right at that BPM, and they meet the drum on time; it was ignored,
-/// the notes coming from the right at the BPM before.
 #[test]
 fn a_negative_bpm_brings_notes_in_from_the_left() {
     let plain = "TITLE:Gimmicks\nBPM:120\nOFFSET:0\nCOURSE:Oni\n#START\n0,\n1,\n#END\n";
@@ -1102,14 +996,11 @@ fn a_negative_bpm_brings_notes_in_from_the_left() {
     );
 }
 
-/// OpenTaiko's notes as they come in: a bomb dark, a Kadon purple, an ADLib not at all until
-/// it's hit; a bomb hit goes off in a burst round the drum.
 #[test]
 fn bombs_and_kadons_show_and_adlibs_stay_hidden() {
     let text = |body: &str| {
         format!("TITLE:Gimmicks\nBPM:120\nOFFSET:0\nCOURSE:Oni\n#START\n0,\n{body}\n#END\n")
     };
-    // What is drawn coming in (300 ms ahead, well right of the drum), note-sized, by its fill.
     let notes = |body: &str| {
         let (_, c) = drawn_at(&text(body), 1700.0);
         c.shapes
@@ -1134,7 +1025,6 @@ fn bombs_and_kadons_show_and_adlibs_stay_hidden() {
     );
     assert!(notes("F,").is_empty(), "the ADLib is hidden");
     assert!(!notes("1,").is_empty(), "a don shows as ever");
-    // Hit, the bomb goes off: red rings round the drum.
     let red = |c: &crate::hit::Canvas| {
         c.shapes
             .iter()
@@ -1146,8 +1036,6 @@ fn bombs_and_kadons_show_and_adlibs_stay_hidden() {
     assert!(!red(&by), "nothing went off");
 }
 
-/// A chart's picture (`BGIMAGE`, else `PREIMAGE`) is its background in the library, with a
-/// Windows path read as any system takes it.
 #[test]
 fn a_tja_chart_s_picture_is_its_background() {
     let f = Folders::new("tja-picture");
@@ -1166,15 +1054,12 @@ fn a_tja_chart_s_picture_is_its_background() {
     assert_eq!(entries[0].1.background.as_deref(), Some("cover.jpg"));
 }
 
-/// A pack song `title` playing `wave`, with the picture its genre's songs share.
 fn pack_chart(title: &str, wave: &str) -> String {
     CHART
         .replace("Regression TJA", title)
         .replace("WAVE:song.ogg", &format!("WAVE:{wave}\nBGIMAGE:genre.png"))
 }
 
-/// Pack songs `titles` side by side in `dir` (below the TJA folder), each with its music,
-/// and the genre's picture: their chart files.
 fn pack_songs(f: &Folders, dir: &str, titles: &[&str]) -> Vec<PathBuf> {
     let files = titles
         .iter()
@@ -1190,7 +1075,6 @@ fn pack_songs(f: &Folders, dir: &str, titles: &[&str]) -> Vec<PathBuf> {
     files
 }
 
-/// The chart files of the song select's songs, in order, each song's once.
 fn listed_songs(s: &State) -> Vec<Vec<PathBuf>> {
     let rows = s.select.rows();
     s.select
@@ -1207,7 +1091,6 @@ fn listed_songs(s: &State) -> Vec<Vec<PathBuf>> {
         .collect()
 }
 
-/// Puts the cursor on the library map at `path`, looked for again if a frame moved the rows.
 fn select_map(s: &mut State, now: Instant, path: &Path) {
     for _ in 0..5 {
         let at = s
@@ -1225,14 +1108,12 @@ fn select_map(s: &mut State, now: Instant, path: &Path) {
     panic!("{} isn't selected", path.display());
 }
 
-/// Where `original` went in the tests' bin, by the note left beside it.
 fn in_bin(s: &State, original: &Path) -> Option<PathBuf> {
     let map_trash::Bin::Folder(bin) = &s.map_bin else {
         panic!("tests' maps go to a folder of their own");
     };
     std::fs::read_dir(bin).ok()?.flatten().find_map(|slot| {
         let note = std::fs::read_to_string(slot.path().join(map_trash::FROM_NOTE)).ok()?;
-        // By its parts: on Windows "Pack/Genre" and "Pack\\Genre" are the same folder.
         (Path::new(note.trim_end()) == original)
             .then(|| slot.path().join(original.file_name().unwrap()))
     })
@@ -1242,8 +1123,6 @@ fn listed_course(s: &State, file: &Path) -> bool {
     s.select.rows().iter().any(|&i| s.library[i].file() == file)
 }
 
-/// A pack keeping many songs' `.tja` files in one folder lists a song per file, each with its
-/// own courses, not the whole folder as one song with every course of every chart in it.
 #[test]
 fn a_folder_of_many_tja_files_is_a_song_per_file() {
     let f = Folders::new("flat");
@@ -1258,7 +1137,6 @@ fn a_folder_of_many_tja_files_is_a_song_per_file() {
     for g in s.select.song_groups() {
         assert_eq!(g.len(), 2, "each song with its own two courses");
     }
-    // Right goes to the next song, not past the folder.
     let first = s.select.rows()[0];
     let first_file = s.library[first].file().to_path_buf();
     let first_path = s.library[first].path.clone();
@@ -1272,8 +1150,6 @@ fn a_folder_of_many_tja_files_is_a_song_per_file() {
         next.is_some_and(|n| n != first_file && files.contains(&n)),
         "the next song of the same folder"
     );
-    // A course can't be deleted alone (its chart file holds every course): the menu offers the
-    // song only.
     s.select.menu = Some(ui::SongMenu {
         cursor: None,
         row: s.select.cursor(),
@@ -1293,8 +1169,6 @@ fn a_folder_of_many_tja_files_is_a_song_per_file() {
     assert!(!actions.contains(&ui::MenuAction::DeleteDifficulty));
 }
 
-/// Deleting a song of a pack folder holding many takes its chart file and its music only: the
-/// folder, the picture the other songs show, and the other songs stay.
 #[test]
 fn deleting_a_tja_song_of_a_pack_folder_takes_only_its_files() {
     let f = Folders::new("delete-flat");
@@ -1304,7 +1178,6 @@ fn deleting_a_tja_song_of_a_pack_folder_takes_only_its_files() {
     refresh(&mut s, &mut now);
     let oni = tja_maps::course_path(&files[0], taiko_logic::tja::CourseKind::Oni);
     select_map(&mut s, now, &oni);
-    // Delete without Shift: a TJA course is its whole song.
     press(&mut s, KeyCode::Delete, now);
     let ask = s.select.deleting.clone().expect("asked first");
     assert!(ask.set && !ask.whole, "the song, not its folder");
@@ -1336,8 +1209,6 @@ fn deleting_a_tja_song_of_a_pack_folder_takes_only_its_files() {
     }
 }
 
-/// A song's folder with more songs in folders below it isn't taken whole with the song; a song
-/// alone in its folder is.
 #[test]
 fn a_tja_song_folder_goes_whole_only_with_no_other_song_in_it() {
     let f = Folders::new("delete-nested");
@@ -1386,10 +1257,6 @@ fn a_tja_song_folder_goes_whole_only_with_no_other_song_in_it() {
     assert!(f.tja.join("Pack/Box").is_dir());
 }
 
-/// A bar of zero (`#MEASURE 0/1`, TaikoManyGimmicks charts stack notes with it hundreds of
-/// times) lasts no time, as in OpenTaiko: its notes and the next bar's meet the drum together.
-/// It was ignored, the bar before's length used, and every one pushed the rest of the chart
-/// later off the song.
 #[test]
 fn notes_after_a_bar_of_zero_meet_the_drum_on_time() {
     let text = "TITLE:Gimmicks\nBPM:120\nOFFSET:0\nCOURSE:Oni\n#START\n#MEASURE 1/4\n0,\n#MEASURE 0/1\n1,\n#MEASURE 4/4\n1,\n#END\n";
@@ -1402,7 +1269,6 @@ fn notes_after_a_bar_of_zero_meet_the_drum_on_time() {
     );
 }
 
-/// The texts of the map panel once it shows the details of the course at `path`, selected.
 fn details_of(s: &mut State, now: &mut Instant, path: &Path) -> Vec<String> {
     select_map(s, *now, path);
     for _ in 0..300 {
@@ -1417,9 +1283,6 @@ fn details_of(s: &mut State, now: &mut Instant, path: &Path) -> Vec<String> {
     panic!("the details of {} never showed", path.display());
 }
 
-/// A TJA course using what this game doesn't support yet lists it in its details, most used
-/// first; a course using none of it (the same file's other course, or one with only a file's
-/// slips) lists nothing.
 #[test]
 fn a_tja_course_using_what_isnt_played_says_so_in_its_details() {
     let f = Folders::new("left-out");
@@ -1462,8 +1325,6 @@ fn a_tja_course_using_what_isnt_played_says_so_in_its_details() {
     }
 }
 
-/// A TJA chart names no mapper (no MAKER: line): song select says nothing of one, in the list or
-/// in the details, rather than an empty "mapped by".
 #[test]
 fn a_tja_course_without_a_maker_names_no_mapper() {
     let f = Folders::new("no-maker");

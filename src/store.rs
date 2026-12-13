@@ -1,13 +1,3 @@
-//! The player's own data in one SQLite database, `taiko.db` in the data folder: local scores,
-//! when each map was last played, each map's own offset, the maps whose skin is
-//! off and the music player's favourites. These used to be text files of their own next to
-//! config.txt; `config.txt` itself stays a text file (players edit it by hand) and so do the
-//! replays (the database keeps their file names).
-//!
-//! The schema's versions are the `store/N.sql` files, applied in order and counted in SQLite's
-//! `user_version`. A database from a newer build (a higher version than this build knows) is
-//! not touched: `open` refuses it.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -18,10 +8,8 @@ use crate::scores::ScoreRow;
 
 pub mod import;
 
-/// The database's file name in the data folder.
 pub const FILE: &str = "taiko.db";
 
-/// The schema, one script per version; version N is `MIGRATIONS[N - 1]`.
 const MIGRATIONS: &[&str] = &[
     include_str!("store/1.sql"),
     include_str!("store/2.sql"),
@@ -29,7 +17,6 @@ const MIGRATIONS: &[&str] = &[
     include_str!("store/4.sql"),
 ];
 
-/// The schema version this build writes.
 pub const VERSION: u32 = MIGRATIONS.len() as u32;
 
 pub struct Store {
@@ -40,13 +27,11 @@ fn err(e: rusqlite::Error) -> String {
     e.to_string()
 }
 
-/// A path as the database keeps it (as the text files did: `Path::display`).
 fn path_text(p: &Path) -> String {
     p.display().to_string()
 }
 
 impl Store {
-    /// Opens (or makes) the database at `path` and brings its schema up to this build's.
     pub fn open(path: &Path) -> Result<Store, String> {
         let conn = Connection::open(path).map_err(err)?;
         // One writer (the game), readers never block it, and a crash loses at most the last
@@ -58,7 +43,6 @@ impl Store {
         Store::start(conn)
     }
 
-    /// A database in memory only, for tests.
     #[cfg(test)]
     pub fn in_memory() -> Result<Store, String> {
         Store::start(Connection::open_in_memory().map_err(err)?)
@@ -67,7 +51,6 @@ impl Store {
     fn start(conn: Connection) -> Result<Store, String> {
         conn.busy_timeout(std::time::Duration::from_secs(2))
             .map_err(err)?;
-        // A deleted collection takes its maps with it.
         conn.pragma_update(None, "foreign_keys", true)
             .map_err(err)?;
         let mut store = Store { conn };
@@ -75,14 +58,12 @@ impl Store {
         Ok(store)
     }
 
-    /// The schema version the file is at.
     pub fn version(&self) -> Result<u32, String> {
         self.conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(err)
     }
 
-    /// Applies the versions the file doesn't have yet, each in its own transaction.
     fn upgrade(&mut self) -> Result<(), String> {
         let at = self.version()?;
         if at > VERSION {
@@ -118,7 +99,6 @@ impl Store {
             .map_err(err)
     }
 
-    /// Runs `f` in one transaction: all of its writes land, or none do.
     pub fn transaction<T>(
         &mut self,
         f: impl FnOnce(&Store) -> Result<T, String>,
@@ -164,8 +144,6 @@ impl Store {
             .map(drop)
             .map_err(err)
     }
-
-    // Scores.
 
     /// Every local score, oldest first, each replay file in `replays`.
     pub fn scores(&self, replays: &Path) -> Result<Vec<ScoreRow>, String> {
@@ -236,20 +214,15 @@ impl Store {
             .map_err(err)
     }
 
-    /// Replaces every score with `rows`, in their order.
     pub fn replace_scores(&mut self, rows: &[ScoreRow]) -> Result<(), String> {
         self.transaction(|s| s.write_scores(rows))
     }
 
-    /// `replace_scores` inside a transaction already open.
     pub(crate) fn write_scores(&self, rows: &[ScoreRow]) -> Result<(), String> {
         self.conn.execute("DELETE FROM scores", []).map_err(err)?;
         rows.iter().try_for_each(|r| self.add_score(r))
     }
 
-    // Plays.
-
-    /// When each map was last played, by its path.
     pub fn plays(&self) -> Result<HashMap<PathBuf, u64>, String> {
         let mut q = self
             .conn
@@ -278,7 +251,6 @@ impl Store {
             .map_err(err)
     }
 
-    /// Forgets when the maps at `paths` were played (they were deleted).
     pub fn forget_plays(&mut self, paths: &[PathBuf]) -> Result<(), String> {
         self.transaction(|s| {
             let mut q = s
@@ -292,7 +264,6 @@ impl Store {
         })
     }
 
-    /// The plays of maps whose folder moved (each `(from, to)`) follow them.
     pub fn move_plays(&mut self, moves: &[(PathBuf, PathBuf)]) -> Result<(), String> {
         let plays = self.plays()?;
         self.transaction(|s| {
@@ -315,13 +286,10 @@ impl Store {
         })
     }
 
-    /// Replaces every play with `plays` (inside a transaction already open).
     pub(crate) fn write_plays(&self, plays: &HashMap<PathBuf, u64>) -> Result<(), String> {
         self.conn.execute("DELETE FROM plays", []).map_err(err)?;
         plays.iter().try_for_each(|(p, &at)| self.add_play(p, at))
     }
-
-    // Each map's own offset.
 
     pub fn map_offsets(&self) -> Result<HashMap<u64, f64>, String> {
         let mut q = self
@@ -351,8 +319,6 @@ impl Store {
         }
         Ok(())
     }
-
-    // Sets of names: the map folders whose skin is off, the favourite songs.
 
     fn names(&self, table: Names) -> Result<HashSet<String>, String> {
         let (t, c) = table.sql();
@@ -401,8 +367,6 @@ impl Store {
 }
 
 impl Store {
-    // Each beatmap set's status on osu! (setstatus.rs).
-
     /// Set ID -> (status, when it was asked).
     pub fn set_statuses(&self) -> Result<HashMap<u32, (String, u64)>, String> {
         let mut q = self
@@ -417,7 +381,6 @@ impl Store {
         rows.collect::<Result<_, _>>().map_err(err)
     }
 
-    /// Keeps these answers (set ID, status, when), replacing earlier ones, in one transaction.
     pub fn put_set_statuses<'a>(
         &mut self,
         rows: impl IntoIterator<Item = (u32, &'a str, u64)>,
@@ -440,8 +403,6 @@ impl Store {
 }
 
 impl Store {
-    // Collections (collections.rs).
-
     /// Every collection, the player's own first, each in its order, with its maps in theirs.
     pub fn collections(&self) -> Result<Vec<Collection>, String> {
         let mut q = self
@@ -471,7 +432,6 @@ impl Store {
             .map_err(err)?;
         let mut out = Vec::with_capacity(heads.len());
         for (id, name, source) in heads {
-            // A source this build doesn't know (from a newer one) is left out, not misread.
             let Some(source) = Source::from_sql(&source) else {
                 continue;
             };
@@ -494,8 +454,6 @@ impl Store {
         Ok(out)
     }
 
-    /// Makes `collections` the ones from `source`, in this order (a collection kept by name
-    /// keeps when it was made). Call it in a transaction.
     pub(crate) fn write_collections(
         &self,
         source: Source,
@@ -528,7 +486,6 @@ impl Store {
                     r.get(0)
                 })
                 .map_err(err)?;
-            // The same name twice (osu! allows it) is one collection with both lists.
             if !kept.contains(&id) {
                 self.conn
                     .execute("DELETE FROM collection_maps WHERE collection_id = ?1", [id])
@@ -568,7 +525,6 @@ impl Store {
     }
 }
 
-/// The tables that are a set of names, and their column.
 #[derive(Clone, Copy)]
 pub(crate) enum Names {
     SkinsOff,
@@ -584,21 +540,15 @@ impl Names {
     }
 }
 
-/// The player's database for this run of the game (`with`).
 enum Players {
-    /// Not opened yet (or closed for the data folder to move): opened on first use.
     Unopened,
     Ready(Store),
-    /// None this run: tests, no data folder, or it couldn't be opened or the old files couldn't
-    /// be brought in (logged). The game keeps to the old files.
     Off,
 }
 
 static PLAYERS: std::sync::Mutex<Players> = std::sync::Mutex::new(Players::Unopened);
 
-/// Opens `taiko.db` in the data folder and brings the old files in on the first launch.
 fn open_players() -> Players {
-    // Tests never read or write the player's data.
     if cfg!(test) {
         return Players::Off;
     }
@@ -623,9 +573,6 @@ fn open_players() -> Players {
     }
 }
 
-/// What a launch does with the data folder `dir`: opens (or makes) its `taiko.db` and brings the
-/// old files in unless that was done before (then `true`). An error means the game keeps to
-/// the old files this run.
 pub fn open_in(dir: &Path, now: u64) -> Result<(Store, bool), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut store = Store::open(&dir.join(FILE))?;
@@ -650,8 +597,6 @@ pub fn with<T>(f: impl FnOnce(&mut Store) -> Result<T, String>) -> Option<T> {
     f(store).inspect_err(|e| eprintln!("{FILE}: {e}")).ok()
 }
 
-/// Closes the player's database (before the data folder moves, or after it changed); the next
-/// `with` opens the one in the data folder then.
 pub fn close() {
     *PLAYERS.lock().unwrap_or_else(|e| e.into_inner()) = Players::Unopened;
 }

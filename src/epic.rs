@@ -1,10 +1,3 @@
-//! The look of a map marked EPIC on taiko.rs (`online::Request::EpicMaps`): a prism that runs
-//! along whatever it colours and drifts slowly, with the glint group names have passing over it.
-//! The EPIC pill sits next to the map's status; on the selected map the music's spectrum plays
-//! round it and it bumps on the beat, and landing on such a map sends one glint across the panel
-//! and a handful of sparks out of the pill. Everything else stays as it was: the effects go on
-//! top of the existing screens, and with animations off they stand still.
-
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -12,19 +5,12 @@ use std::time::Instant;
 use crate::hit::Canvas;
 use crate::render::{self, pixel_size, rgba, snap_to_grid};
 
-/// The pill's word.
 pub const LABEL: &str = "EPIC";
-/// The status pills' height, which the EPIC pill shares.
 pub const PILL_H: f32 = 13.0;
-/// The star in front of the word, a pixel a unit.
 const STAR: [&str; 5] = ["..#..", "..#..", "#####", ".###.", ".#.#."];
-/// The spectrum round the pill: at most this many blocks out from its edge.
 const AURA_BLOCKS: usize = 4;
-/// How many of the spectrum's bands go round the pill (the top ones are mostly empty).
 const AURA_BANDS: usize = 48;
-/// The glint across the panel on landing on an epic map (ms).
 const SWEEP_MS: f32 = 650.0;
-/// The sparks out of the pill on landing on one.
 const SPARKS: usize = 24;
 
 /// Seconds the effects have run, for their slow motion: 0 with animations off, a still look.
@@ -36,7 +22,6 @@ pub fn secs() -> f32 {
     START.get_or_init(Instant::now).elapsed().as_secs_f32()
 }
 
-/// 0xRRGGBB of a hue (degrees), saturation and lightness (0 to 1).
 fn hsl(h: f32, s: f32, l: f32) -> u32 {
     let a = s * l.min(1.0 - l);
     let f = |n: f32| {
@@ -53,7 +38,6 @@ pub fn prism_at(u: f32, secs: f32) -> u32 {
     hsl((u * 280.0 + secs * 30.0).rem_euclid(360.0), 0.72, 0.68)
 }
 
-/// The prism at `u` now.
 pub fn prism(u: f32) -> u32 {
     prism_at(u, secs())
 }
@@ -66,8 +50,6 @@ pub fn shimmer_at(u: f32, secs: f32) -> u32 {
     crate::menu::tint(prism_at(u, secs), 0xffffff, 0.32 * (-d * d).exp())
 }
 
-/// Recolours the shapes from `first` on (glyphs `x` to `x + w` drawn in one colour) in the
-/// shimmer, by where each is across them.
 fn shimmer_since(c: &mut Canvas, first: usize, x: f32, w: f32, a: f32) {
     let t = secs();
     for sh in &mut c.shapes[first..] {
@@ -78,8 +60,6 @@ fn shimmer_since(c: &mut Canvas, first: usize, x: f32, w: f32, a: f32) {
     }
 }
 
-/// `s` at (`x`, `y`) in the shimmer, drawn as one text (for the layout checks and goldens).
-/// Returns its width.
 pub fn text(c: &mut Canvas, x: f32, y: f32, size: f32, s: &str, a: f32) -> f32 {
     let first = c.shapes.len();
     let w = c.text(x, y, size, rgba(0xffffff, a), s);
@@ -87,7 +67,6 @@ pub fn text(c: &mut Canvas, x: f32, y: f32, size: f32, s: &str, a: f32) -> f32 {
     w
 }
 
-/// The EPIC pill's width.
 pub fn pill_width() -> f32 {
     6.0 + 5.0 + 3.0 + Canvas::text_width(7.0, LABEL) + 6.0
 }
@@ -126,15 +105,10 @@ pub fn pill(c: &mut Canvas, x: f32, y: f32, a: f32, bump: f32) -> f32 {
     w
 }
 
-/// The music's spectrum round the pill at (`x`, `y`), on the pixel grid like the idle screen's
-/// rays: an equaliser of columns over its top (the lows in the middle, mirrored left and right)
-/// and short rays straight out of its ends (the highs), in the prism and whiter further out.
-/// Nothing under it: the line under the pill (the difficulty and its stars) sits close below.
 pub fn aura(c: &mut Canvas, x: f32, y: f32, bands: &[f32], a: f32) {
     const COLUMN_STEP: f32 = 2.0;
     const BLOCK_STEP: f32 = 2.0;
     const GAP: f32 = 2.0;
-    /// The rows of rays out of each end, by how far from the middle.
     const END_ROWS: [f32; 3] = [-3.0, 0.0, 3.0];
     let bands = &bands[..bands.len().min(AURA_BANDS)];
     if bands.is_empty() {
@@ -146,7 +120,6 @@ pub fn aura(c: &mut Canvas, x: f32, y: f32, bands: &[f32], a: f32) {
     let (cx, cy) = (x + w / 2.0, y + r);
     let block = pixel_size(1.5);
     let t = secs();
-    // The loudest of the bands from `from` to `to` (fractions of them).
     let level = |from: f32, to: f32| {
         let n = bands.len();
         let b0 = ((from * n as f32) as usize).min(n - 1);
@@ -167,14 +140,12 @@ pub fn aura(c: &mut Canvas, x: f32, y: f32, bands: &[f32], a: f32) {
             col,
         );
     };
-    // The columns over the top, out to where the ends curve down.
     let columns = ((w / 2.0 - 1.0) / COLUMN_STEP) as usize;
     let share = 0.75;
     for k in 0..columns {
         let d = (k as f32 + 0.5) * COLUMN_STEP;
         let (from, to) = (k as f32 / columns as f32, (k + 1) as f32 / columns as f32);
         let blocks = (level(from * share, to * share) * AURA_BLOCKS as f32).round() as usize;
-        // The pill's top at this distance from its middle (lower over the round ends).
         let top = if d <= straight {
             y
         } else {
@@ -188,7 +159,6 @@ pub fn aura(c: &mut Canvas, x: f32, y: f32, bands: &[f32], a: f32) {
             put(cx - d, by, u, j);
         }
     }
-    // The rays out of the ends.
     for (i, dy) in END_ROWS.iter().enumerate() {
         let n = END_ROWS.len() as f32;
         let from = share + (1.0 - share) * i as f32 / n;
@@ -203,7 +173,6 @@ pub fn aura(c: &mut Canvas, x: f32, y: f32, bands: &[f32], a: f32) {
     }
 }
 
-/// A stripe of the prism down the left edge of a list row at (`x`, `y`), `h` tall.
 pub fn stripe(c: &mut Canvas, x: f32, y: f32, h: f32, a: f32) {
     const PIECES: usize = 6;
     let t = secs();
@@ -219,7 +188,6 @@ pub fn stripe(c: &mut Canvas, x: f32, y: f32, h: f32, a: f32) {
     }
 }
 
-/// A spark running round the edge of `[x, y, w, h]`, its tail fading behind it.
 pub fn spark_round(c: &mut Canvas, [x, y, w, h]: [f32; 4], a: f32) {
     const TAIL: usize = 16;
     let per = 2.0 * (w + h);
@@ -279,19 +247,13 @@ struct Spark {
     size: f32,
 }
 
-/// What landing on an epic map sets off: one glint across the panel and sparks out of the pill,
-/// then nothing until another map is shown.
 #[derive(Default)]
 pub struct Burst {
-    /// The map the panel shows (its file), to notice another.
     shown: Option<PathBuf>,
     sparks: Vec<Spark>,
-    /// How far the glint has crossed, 0 to 1 (None: not crossing).
     sweep: Option<f32>,
 }
 
-/// A number from 0 to 1 for `n` and `salt`, the same every time (no randomness to tame in the
-/// screen goldens).
 fn hash01(n: u32, salt: u32) -> f32 {
     let mut h = n.wrapping_mul(0x9E37_79B9) ^ salt.wrapping_mul(0x85EB_CA6B);
     h ^= h >> 15;
@@ -301,9 +263,6 @@ fn hash01(n: u32, salt: u32) -> f32 {
 }
 
 impl Burst {
-    /// The panel shows map `map` now (`epic`: marked), its pill at `pill` (left, top). Another
-    /// epic map than before sets off the glint and the sparks (when `animate`: the UI animations
-    /// are on); another map of any kind ends them.
     pub fn show(&mut self, map: Option<&Path>, epic: bool, pill: Option<[f32; 2]>, animate: bool) {
         if self.shown.as_deref() == map {
             return;
@@ -339,14 +298,11 @@ impl Burst {
         }
     }
 
-    /// Whether anything is still moving.
     #[cfg(test)]
     fn is_active(&self) -> bool {
         self.sweep.is_some() || !self.sparks.is_empty()
     }
 
-    /// Moves it on by `dt_ms` and draws it: the glint over `panel` (`[x, y, w, h]`, clipped to
-    /// it), the sparks over everything.
     pub fn draw(&mut self, c: &mut Canvas, panel: [f32; 4], dt_ms: f32) {
         let dt = dt_ms.max(0.0) / 1000.0;
         let t = secs();
@@ -356,7 +312,6 @@ impl Burst {
             let eased = 1.0 - (1.0 - p) * (1.0 - p);
             let gx = x - 30.0 + (w + 90.0) * eased;
             let tint = crate::menu::tint(prism_at(0.3, t), 0xffffff, 0.6);
-            // A slanted band, brightest down its middle.
             for (half, a) in [(16.0, 0.04), (9.0, 0.06), (3.0, 0.08)] {
                 c.rect(gx - half, y - h * 0.2, 2.0 * half, h * 1.4, rgba(tint, a));
                 if let Some(sh) = c.shapes.last_mut() {
@@ -400,7 +355,6 @@ mod tests {
         for i in 0..=20 {
             let c = prism_at(i as f32 / 20.0, 3.0);
             let (r, g, b) = (c >> 16, (c >> 8) & 255, c & 255);
-            // Never black or white, never fully saturated: it sits on the dark panels.
             assert!(
                 r.max(g).max(b) <= 0xF0 && r.min(g).min(b) >= 0x50,
                 "{c:06x}"
@@ -408,13 +362,11 @@ mod tests {
         }
         assert_ne!(prism_at(0.0, 0.0), prism_at(0.5, 0.0));
         assert_ne!(prism_at(0.0, 0.0), prism_at(0.0, 2.0));
-        // A full turn of the hue comes back round.
         assert_eq!(prism_at(0.0, 0.0), prism_at(0.0, 12.0));
     }
 
     #[test]
     fn the_glint_passes_then_rests() {
-        // In the glint's way it lightens; once it has gone, the plain prism.
         let lit = shimmer_at(0.5, 4.5 * 0.36);
         assert_ne!(lit, prism_at(0.5, 4.5 * 0.36));
         assert_eq!(shimmer_at(0.0, 4.5 * 0.9), prism_at(0.0, 4.5 * 0.9));
@@ -427,14 +379,11 @@ mod tests {
         b.show(Some(a), true, Some([10.0, 10.0]), true);
         assert!(b.is_active());
         assert_eq!(b.sparks.len(), SPARKS);
-        // The same map again: it carries on, not starting over.
         b.sweep = Some(0.5);
         b.show(Some(a), true, Some([10.0, 10.0]), true);
         assert_eq!(b.sweep, Some(0.5));
-        // Another map, not epic: it stops.
         b.show(Some(Path::new("b.osu")), false, None, true);
         assert!(!b.is_active());
-        // Landing on the epic one again sets it off again.
         b.show(Some(a), true, Some([10.0, 10.0]), true);
         assert!(b.is_active());
     }

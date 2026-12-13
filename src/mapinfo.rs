@@ -1,6 +1,3 @@
-//! Per-map numbers for sorting the whole library (taiko star rating at 1.0x, length, BPM),
-//! computed in the background with rosu-pp and cached on disk, so a big library only pays once.
-
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,12 +12,10 @@ pub type Shared = Arc<Mutex<Vec<Option<Info>>>>;
 
 pub struct MapInfo {
     pub results: Shared,
-    /// Maps handled so far (cached or computed) out of `total`.
     pub done: Arc<AtomicUsize>,
     pub total: AtomicUsize,
     jobs: mpsc::Sender<Batch>,
     control: Arc<Control>,
-    /// When it began.
     pub started: Instant,
 }
 
@@ -37,16 +32,10 @@ impl Drop for MapInfo {
     }
 }
 
-/// How long the work has to take before it's worth showing: a library already in the cache is
-/// through it in a moment.
 const SHOW_AFTER: Duration = Duration::from_secs(2);
 
-/// How often the cache is written while working (maps): a big library can take longer than a
-/// session, and what's done shouldn't have to be done again.
 const SAVE_EVERY: usize = 2000;
 
-/// How many threads to work on: half the machine at most, so a first start with a big library
-/// leaves it usable, however many maps there are.
 fn thread_count(cores: usize) -> usize {
     (cores / 2).clamp(1, 4)
 }
@@ -55,7 +44,6 @@ fn cache_path() -> Option<PathBuf> {
     Some(crate::config::cache_dir()?.join("mapinfo-v1.tsv"))
 }
 
-/// (mtime, size, info) per path, as last saved.
 type Cache = HashMap<PathBuf, (u64, u64, Info)>;
 
 fn load_cache(path: &Path) -> Cache {
@@ -125,10 +113,8 @@ fn save_cache(path: &Path, changed: &mut Cache) {
     }
 }
 
-/// Star rating (taiko, converts included), drain length and BPM of one map.
 pub(crate) fn analyze(path: &Path) -> Option<Info> {
     if crate::tja_maps::is_course(path) {
-        // A branching chart is told by its Master branch, as the arcade lists it.
         let map = crate::tja_maps::load(path).ok()?;
         return Info::of_chart(&map.branch_path(taiko_logic::branch::MASTER));
     }
@@ -174,7 +160,6 @@ impl MapInfo {
         info
     }
 
-    /// Adds maps appended to the library later (downloads).
     pub fn extend(&self, maps: Batch) {
         if let Some(max) = maps.iter().map(|m| m.0 + 1).max() {
             let mut r = self.results.lock().unwrap();
@@ -189,12 +174,10 @@ impl MapInfo {
         }
     }
 
-    /// Stops the work for now, or lets it go on.
     pub fn hold(&self, on: bool) {
         self.control.held.store(on, Ordering::Relaxed);
     }
 
-    /// How far it's got (done, total), while it's worth showing.
     pub fn progress(&self, now: Instant) -> Option<(usize, usize)> {
         let shown = !self.finished() && now.saturating_duration_since(self.started) >= SHOW_AFTER;
         shown.then(|| {

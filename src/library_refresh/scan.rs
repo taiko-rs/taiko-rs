@@ -88,14 +88,12 @@ impl LibraryScan {
         self.refreshed_at = Some(Instant::now());
     }
 
-    // A custom move already reports its changes and can legitimately leave an empty folder.
     pub(crate) fn check_silently(&mut self) {
         if let Some(scan) = &mut self.running {
             scan.phase = Phase::Checking;
         }
     }
 
-    /// Consume at most one message per frame. Keep the worker alive after the early cache.
     pub(super) fn poll(&mut self, shown: &mut Option<ScanShown>) -> Option<Completion> {
         let scan = self.running.as_mut()?;
         let (rx, progress) = &scan.worker;

@@ -1,6 +1,3 @@
-//! The main menu's heart: what supporting the game means, with this month's goal on Boosty as a
-//! gauge like the play's HP bar, before Boosty itself opens.
-
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -11,7 +8,6 @@ use crate::render::rgba;
 pub const URL: &str = "https://boosty.to/taiko.rs";
 const GOAL_API: &str = "https://api.boosty.to/v1/target/taiko.rs/";
 
-/// This month's goal, in US dollars.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Goal {
     pub raised: f64,
@@ -31,7 +27,6 @@ impl Goal {
     }
 }
 
-/// What a background request brings back: `Done(None)` when it failed or had nothing.
 enum Fetched<T> {
     Loading(Receiver<Option<T>>),
     Done(Option<T>),
@@ -94,12 +89,10 @@ impl Note {
         self.data.poll();
     }
 
-    /// None while loading; Some(None) when there's no gauge to show.
     pub fn goal(&self) -> Option<Option<Goal>> {
         self.data.get().map(|data| data.and_then(|d| d.goal))
     }
 
-    /// Supporters' names, longest-standing first; empty while loading or unreachable.
     pub fn supporters(&self) -> &[String] {
         self.data
             .get()
@@ -107,7 +100,6 @@ impl Note {
             .map_or(&[], |data| data.names.as_slice())
     }
 
-    /// For the support note's screen goldens, which are Linux only.
     #[cfg(all(test, target_os = "linux"))]
     pub fn with_goal(goal: Option<Goal>, now: Instant) -> Note {
         Note {
@@ -130,8 +122,6 @@ impl Note {
     }
 }
 
-/// "Thanks to: A, B and C" in `room` at `size`: as many names as fit, longest-standing first,
-/// and how many more there are. None without supporters.
 pub fn thanks_line(names: &[String], size: f32, room: f32) -> Option<String> {
     if names.is_empty() {
         return None;
@@ -211,7 +201,6 @@ fn fetch_supporters_from(url: &str) -> Result<(Vec<String>, Option<Goal>), Strin
     parse_supporters_response(&text).ok_or_else(|| "invalid supporters response".to_string())
 }
 
-/// Parses `{ names, goal? }` from the taiko.rs server; older servers omit `goal`.
 pub fn parse_supporters_response(text: &str) -> Option<(Vec<String>, Option<Goal>)> {
     #[derive(serde::Deserialize)]
     struct GoalPayload {
@@ -234,7 +223,6 @@ pub fn parse_supporters_response(text: &str) -> Option<(Vec<String>, Option<Goal
     Some((parsed.names, goal))
 }
 
-/// The first money goal of Boosty's answer, in dollars.
 pub fn parse_goal(text: &str) -> Option<Goal> {
     #[derive(serde::Deserialize)]
     struct Sums {
@@ -268,8 +256,6 @@ const RED: u32 = 0xEB452C;
 const BLUE: u32 = 0x4FB4FF;
 const GOLD: u32 = 0xFFD34D;
 
-/// The goal's gauge across `w` from (`x`, `y`): its line of text above an HP-like bar, which
-/// glitches once the month is covered. `t`: seconds since the note opened.
 pub fn draw_gauge(c: &mut Canvas, note: &Note, x: f32, y: f32, w: f32, t: f32) {
     let goal = match note.goal() {
         None => {
@@ -297,7 +283,6 @@ pub fn draw_gauge(c: &mut Canvas, note: &Note, x: f32, y: f32, w: f32, t: f32) {
             "今月分は達成! ありがとう!",
             "Этот месяц закрыт. Спасибо!"
         );
-        // Every fifth of a second the colours jump by a pixel or two, like the bar under them.
         let step = (t * 5.0) as u32;
         let jitter = (hash(step) % 3) as f32 - 1.0;
         let cx = x + w / 2.0;
@@ -352,7 +337,6 @@ fn draw_glitched(c: &mut Canvas, x: f32, y: f32, w: f32, t: f32) {
     draw_bar(c, x - split, y - lift, w, 1.0, RED, 0.7);
     draw_bar(c, x + split, y + lift, w, 1.0, BLUE, 0.7);
     draw_bar(c, x, y, w, 1.0, GOLD, 0.95);
-    // A couple of torn slices that move every step.
     for k in 0..2 {
         let h = hash(step.wrapping_mul(7).wrapping_add(k));
         let from = (h % 1000) as f32 / 1000.0 * (w - 30.0);

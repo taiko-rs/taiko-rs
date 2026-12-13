@@ -1,5 +1,3 @@
-//! Finds beatmaps: Songs folders, single map folders, `.osz` archives and `.osu` files.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{OnceLock, RwLock};
@@ -15,22 +13,12 @@ use crate::{net, online};
 pub struct Entry {
     pub path: PathBuf,
     pub meta: Meta,
-    /// File size: orders difficulties within a set (more objects = bigger file) without parsing them.
     pub size: u64,
-    /// Last modified (Unix seconds): "date added" for sorting.
     pub modified: u64,
-    /// Content hash of the `.osu` for matching maps between multiplayer clients. Computed on first
-    /// use: hashing every file up front would make startup with a big library crawl.
     hash: OnceLock<u64>,
-    /// Its background picture's path and the key song select's cards keep it by
-    /// (`render::path_picture_key`), worked out the first time: the list asks for them every
-    /// frame for every card near the view.
     cover: OnceLock<Option<(PathBuf, String)>>,
     text: crate::search::Text,
-    /// In taiko.rs's own custom maps folder (`is_own_map`): a taiko.rs map, whatever osu! set
-    /// its file names.
     own: bool,
-    /// A TJA course (`song.tja#oni`): worked out once, song select asks for every map.
     tja: bool,
 }
 
@@ -38,13 +26,10 @@ thread_local! {
     static ORIGINAL_NAMES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Settings > Original names, for the frames this thread builds (set at the start of each).
 pub fn set_original_names(on: bool) {
     ORIGINAL_NAMES.with(|c| c.set(on));
 }
 
-/// The name to show: the one in its own script if asked for, there and drawable, else the
-/// romanised one (or the other when it's missing).
 fn shown_name<'a>(romanised: &'a str, own: &'a str) -> &'a str {
     let own_drawn = !own.trim().is_empty() && own.chars().all(crate::font::drawable);
     if own_drawn && (ORIGINAL_NAMES.with(std::cell::Cell::get) || romanised.trim().is_empty()) {
@@ -78,7 +63,6 @@ impl Entry {
         }
     }
 
-    /// Its background picture (`preview::background_path`) and its picture key, if it names one.
     pub fn cover(&self) -> Option<(&Path, &str)> {
         self.cover
             .get_or_init(|| {
@@ -108,7 +92,6 @@ impl Entry {
         shown_name(&self.meta.artist, self.meta.original_artist())
     }
 
-    /// `label` with the names as shown, for a screen to show (not to know the map by).
     pub fn shown_label(&self) -> String {
         format!(
             "{} - {} [{}]",
@@ -126,7 +109,6 @@ impl Entry {
     /// None for a map in taiko.rs's own custom maps folder: a custom map made from an osu! set
     /// keeps that set's IDs, but osu! has none of its difficulties.
     pub fn set_id(&self) -> Option<u32> {
-        // Nor for a TJA chart: its folder's name (`12345 Song`) isn't an osu! set's.
         if self.own || self.tja {
             return None;
         }
@@ -155,8 +137,6 @@ impl Entry {
         self.chart_file().unwrap_or(&self.path)
     }
 
-    /// A TJA course's chart file: its path up to the `#` before the course. Not kept apart, so
-    /// a library of many thousand maps isn't any bigger for it.
     fn chart_file(&self) -> Option<&Path> {
         if !self.tja {
             return None;
@@ -165,7 +145,6 @@ impl Entry {
         path.rfind('#').map(|at| Path::new(&path[..at]))
     }
 
-    /// Whether it's in taiko.rs's own custom maps folder.
     pub fn is_own(&self) -> bool {
         self.own
     }
@@ -182,7 +161,6 @@ impl Entry {
         self.hash.get().copied()
     }
 
-    /// A course of a TJA chart (`tja_maps`): played here only, never sent to the server.
     pub fn is_tja(&self) -> bool {
         self.tja
     }
@@ -199,7 +177,6 @@ pub fn index_in(library: &[Entry], e: &Entry) -> Option<usize> {
         .map(|_| i)
 }
 
-/// The content hash of the map at `path` (`Entry::hash`): read from its file.
 fn work_out_hash(path: &Path, tja: bool) -> u64 {
     if tja {
         return crate::tja_maps::hash(path);
@@ -207,17 +184,11 @@ fn work_out_hash(path: &Path, tja: bool) -> u64 {
     crate::net::map_hash(&std::fs::read(path).unwrap_or_default())
 }
 
-/// Works out library entries' hashes (`Entry::hash`) on a thread of its own, below the game: song
-/// select draws a letter on each row and a board by the selected map, both by hash, and reading
-/// each map's file for it as its row came into view was a file read a row in the frame.
 pub struct Hasher {
     tx: mpsc::Sender<(usize, PathBuf, bool)>,
     rx: Receiver<(usize, PathBuf, u64)>,
-    /// Asked for and not in yet, by library index.
     asked: std::collections::HashSet<usize>,
-    /// Holds hashing while a song is played (`hold`).
     paused: Arc<AtomicBool>,
-    /// Signals the thread to exit on drop even while paused.
     stop: Arc<AtomicBool>,
 }
 
@@ -267,13 +238,11 @@ impl Hasher {
         self.paused.store(on, Ordering::Relaxed);
     }
 
-    /// Tests: hashing is held.
     #[cfg(test)]
     pub fn held(&self) -> bool {
         self.paused.load(Ordering::Relaxed)
     }
 
-    /// Asks for the hash of `library`'s entry `i` if it isn't known or asked for already.
     pub fn want(&mut self, library: &[Entry], i: usize) {
         let Some(e) = library.get(i) else {
             return;
@@ -294,16 +263,12 @@ impl Hasher {
         }
     }
 
-    /// Whether a hash is still on its way.
     #[cfg(test)]
     pub fn is_busy(&self) -> bool {
         !self.asked.is_empty()
     }
 }
 
-/// The folder `path` is in, as `Path::parent` has it: cut at the last separator, since
-/// `parent` takes the whole path apart into components and song select asks this of every row
-/// on each refilter (`Entry::set_key`). A file at the top of a drive or of `/` goes the long way.
 pub fn folder_of(path: &Path) -> &Path {
     if let Some(s) = path
         .to_str()
@@ -319,7 +284,6 @@ pub fn folder_of(path: &Path) -> &Path {
 
 /// (size, modified as Unix seconds) of a file.
 pub fn file_stats(path: &Path) -> (u64, u64) {
-    // A TJA course: its chart file's.
     let file = crate::tja_maps::split(path).map(|(file, _)| file);
     let Ok(md) = std::fs::metadata(file.as_deref().unwrap_or(path)) else {
         return (0, 0);
@@ -333,12 +297,8 @@ pub fn file_stats(path: &Path) -> (u64, u64) {
     (md.len(), modified)
 }
 
-/// taiko.rs's own custom maps folders (`State::custom_dir`; a test has one of its own). Only
-/// ever added to, so a map read while another test runs is never taken for its own.
 static OWN_ROOTS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
-/// Makes `root` a folder of taiko.rs's own custom maps: maps read from now on in it are its own
-/// (`Entry::is_own`).
 pub fn add_own_root(root: &Path) {
     let mut roots = OWN_ROOTS.write().unwrap_or_else(|e| e.into_inner());
     if !roots.iter().any(|r| r == root) {
@@ -346,7 +306,6 @@ pub fn add_own_root(root: &Path) {
     }
 }
 
-/// Whether the map file at `path` is in a folder of taiko.rs's own custom maps.
 pub fn is_own_map(path: &Path) -> bool {
     OWN_ROOTS
         .read()
@@ -355,15 +314,12 @@ pub fn is_own_map(path: &Path) -> bool {
         .any(|r| path.starts_with(r))
 }
 
-/// The Songs folder picked in settings (None = look in the usual places).
 static SONGS_FOLDER: RwLock<Option<PathBuf>> = RwLock::new(None);
 
 pub fn set_songs_folder(dir: Option<PathBuf>) {
     *SONGS_FOLDER.write().unwrap_or_else(|e| e.into_inner()) = dir;
 }
 
-/// The Songs folders to scan: the one picked in settings, else the osu! installs found,
-/// always plus taiko.rs's own Songs folder when it exists on disk.
 pub fn song_dirs() -> Vec<PathBuf> {
     let mut dirs = match SONGS_FOLDER
         .read()
@@ -383,7 +339,6 @@ pub fn song_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// osu!'s own exe beside a Songs folder being used, else where osu! installs by default.
 #[cfg(not(target_os = "android"))]
 fn osu_exe() -> Option<PathBuf> {
     let beside = song_dirs()
@@ -396,8 +351,6 @@ fn osu_exe() -> Option<PathBuf> {
     beside.into_iter().find(|p| p.is_file())
 }
 
-/// Starts osu!stable, on its own (krokodil_koban mode): osu-winello's `osu-wine` on Linux,
-/// else its osu!.exe (through Wine off Windows).
 pub fn launch_osu() -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
@@ -489,7 +442,6 @@ pub fn pick_folder(start: &Path) -> Result<Option<PathBuf>, String> {
             .arg("--getexistingdirectory")
             .arg(start)
             .args(["--title", TITLE]);
-        // KDE's own dialog on KDE, GNOME's elsewhere.
         let kde = std::env::var("XDG_CURRENT_DESKTOP")
             .is_ok_and(|d| d.to_ascii_uppercase().contains("KDE"));
         tries.extend(if kde {
@@ -502,8 +454,6 @@ pub fn pick_folder(start: &Path) -> Result<Option<PathBuf>, String> {
     run_dialogs(tries)
 }
 
-/// Runs the first of the system's dialogs that exists: Ok(None) when cancelled, Err when there
-/// is none to show.
 fn run_dialogs(tries: Vec<std::process::Command>) -> Result<Option<PathBuf>, String> {
     if !crate::offline::may_spawn() {
         return Err(crate::offline::BLOCKED.into());
@@ -520,7 +470,6 @@ fn run_dialogs(tries: Vec<std::process::Command>) -> Result<Option<PathBuf>, Str
     Err("no file dialog to show".into())
 }
 
-/// What a file dialog should offer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FileKind {
     Audio,
@@ -535,7 +484,6 @@ impl FileKind {
         }
     }
 
-    /// The dialogs' name for the files (macOS's dialog has no filter to name).
     #[cfg(not(any(target_os = "android", target_os = "macos")))]
     fn label(self) -> &'static str {
         match self {
@@ -544,7 +492,6 @@ impl FileKind {
         }
     }
 
-    /// Whether `path` has one of the extensions.
     pub fn matches(self, path: &Path) -> bool {
         path.extension()
             .and_then(|e| e.to_str())
@@ -628,14 +575,11 @@ pub fn pick_file(kind: FileKind, title: &str, start: &Path) -> Result<Option<Pat
     run_dialogs(tries)
 }
 
-/// Default osu! stable install locations that have a Songs folder.
 pub fn default_song_dirs() -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut candidates = Vec::new();
     #[cfg(windows)]
     {
-        // osu! stable installs per-user here by default, but can go anywhere: osu:// links and
-        // .osz files are registered to wherever it is.
         if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
             candidates.push(install_songs(&local.join("osu!")));
         }
@@ -647,7 +591,6 @@ pub fn default_song_dirs() -> Vec<PathBuf> {
     candidates.extend(crate::android::songs_dir());
     #[cfg(not(any(windows, target_os = "android")))]
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        // osu-winello records the install path here.
         if let Ok(p) = std::fs::read_to_string(home.join(".local/share/osuconfig/osupath")) {
             candidates.push(PathBuf::from(p.trim()).join("Songs"));
         }
@@ -690,14 +633,11 @@ pub fn install_songs(install: &Path) -> PathBuf {
         .filter(|p| user_cfg(p))
         .find_map(|p| beatmap_dir(std::fs::read_to_string(p).ok()?))
         .filter(|d| !d.is_empty())
-        // A relative one is relative to the install; an absolute one replaces it.
         .map(|d| install.join(d))
         .filter(|d| d.is_dir())
         .unwrap_or_else(|| install.join("Songs"))
 }
 
-/// What to scan for a folder picked in Settings: the Songs folder of an osu! install, else the
-/// folder itself.
 pub fn picked_songs(picked: &Path) -> PathBuf {
     let install = picked.join("osu!.exe").is_file() || picked.join("osu!.db").is_file();
     let songs = install_songs(picked);
@@ -708,7 +648,6 @@ pub fn picked_songs(picked: &Path) -> PathBuf {
     }
 }
 
-/// The osu! stable install the registry opens osu:// links / .osz files with.
 #[cfg(windows)]
 fn registered_osu() -> Option<PathBuf> {
     use std::os::windows::process::CommandExt;
@@ -724,7 +663,6 @@ fn registered_osu() -> Option<PathBuf> {
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .ok()?;
-        // (Default)    REG_SZ    "C:\...\osu!.exe" "%1"
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         let dir = Path::new(text.split('"').nth(1)?).parent()?.to_path_buf();
         dir.is_dir().then_some(dir)
@@ -735,9 +673,6 @@ fn cache_dir() -> PathBuf {
     crate::config::cache_dir().unwrap_or_else(|| std::env::temp_dir().join("taiko-rs"))
 }
 
-/// A set of maps in one file: osu!'s `.osz`, osu!lazer's `.olz` export (the same zip, files
-/// untouched), or taiko.rs's own `.rsz` (the same zip, made for a set with `.tko` maps in it, and
-/// opened with taiko.rs rather than osu!).
 pub fn is_map_archive(path: &Path) -> bool {
     path.extension().is_some_and(|x| {
         ["osz", "olz", "rsz"]
@@ -746,18 +681,15 @@ pub fn is_map_archive(path: &Path) -> bool {
     })
 }
 
-/// taiko.rs's own map archive (`is_map_archive`).
 pub fn is_rsz(path: &Path) -> bool {
     path.extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("rsz"))
 }
 
-/// Where `.osz` and `.rsz` files opened in place (not imported) are unpacked: a folder per archive.
 pub fn extracted_dir() -> PathBuf {
     cache_dir().join("osz")
 }
 
-/// Extracts an `.osz` (or `.olz`, `.rsz`) once into the cache and returns the folder.
 fn extract_osz(path: &Path) -> Result<PathBuf, String> {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("map");
     let dest = extracted_dir().join(stem);
@@ -770,22 +702,15 @@ fn extract_osz(path: &Path) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
-/// Whether a directory entry is a folder (or a link to one). From the listing itself: asking the
-/// file system about each of tens of thousands of maps again is slow on a hard drive.
 fn is_dir(e: &std::fs::DirEntry) -> bool {
     e.file_type()
         .is_ok_and(|t| t.is_dir() || (t.is_symlink() && e.path().is_dir()))
 }
 
-/// A path the library can read when given on the command line: a folder, a map or a map
-/// archive.
 fn is_library_input(p: &Path) -> bool {
     p.is_dir() || (p.is_file() && (is_map_file(p) || is_map_archive(p)))
 }
 
-/// What the library scans at start: what the command line gives that it can read, else the
-/// usual song folders. A file it can't read (one a file manager opened the game with) is
-/// skipped rather than leaving song select empty.
 pub(crate) fn startup_inputs(args: &[PathBuf], cfg: &Config) -> Vec<PathBuf> {
     let given: Vec<PathBuf> = args
         .iter()
@@ -799,7 +724,6 @@ pub(crate) fn startup_inputs(args: &[PathBuf], cfg: &Config) -> Vec<PathBuf> {
     }
 }
 
-/// A chart file: `.osu`, or `.tko` (an `.osu` with the client's own gimmicks added).
 pub(crate) fn is_map_file(p: &Path) -> bool {
     p.extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("osu") || x.eq_ignore_ascii_case("tko"))
@@ -821,11 +745,8 @@ pub(crate) fn collect_map_files(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) 
     }
 }
 
-/// How many folders down from the TJA folder charts are looked for: deeper than any pack goes,
-/// and a folder linked into itself still ends.
 const TJA_DEPTH: u32 = 12;
 
-/// The folders from `dir` down (`depth` more levels) holding a `.tja` file, `dir` first.
 fn tja_folders(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
@@ -851,12 +772,10 @@ fn tja_folders(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// A `.tja` file in the TJA folder, the only place they're read from.
 fn is_tja_here(p: &Path) -> bool {
     crate::tja_maps::is_tja_file(p) && crate::tja_maps::in_folder(p)
 }
 
-/// A map as the last scan read it.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct CachedMap {
     path: PathBuf,
@@ -865,25 +784,17 @@ struct CachedMap {
     modified: u64,
 }
 
-/// A set folder as the last scan saw it: when it last changed (ns since 1970) and its maps, every
-/// one read (not only the playable ones, so a mania set isn't read again either).
 #[derive(serde::Serialize, serde::Deserialize)]
 struct CachedFolder {
     dir: PathBuf,
     modified: u128,
     maps: Vec<CachedMap>,
-    /// What its TJA courses were read as (`TJA_READ`); 0 in a cache from before.
     #[serde(default)]
     tja: u32,
 }
 
-/// How TJA courses are read: when it goes up, a cached folder holding one is read again (and
-/// only those, a whole osu! library staying as it is). 1: the course's own charter and its
-/// `LEVEL` apart from its name. 2: its pictures (`BGIMAGE`, `PREIMAGE`).
 const TJA_READ: u32 = 2;
 
-/// Named for what its maps hold: a new field needs every map read again, once. v4: the names
-/// in their own script apart from the romanised ones (v3 had Cyrillic ones in their place).
 fn library_cache() -> PathBuf {
     for old in ["library.json", "library-v2.json", "library-v3.json"] {
         let _ = std::fs::remove_file(cache_dir().join(old));
@@ -891,18 +802,14 @@ fn library_cache() -> PathBuf {
     cache_dir().join("library-v4.json")
 }
 
-/// How the cache could be read, for the scan's log.
 #[derive(Debug, PartialEq, Eq)]
 enum CacheState {
     Missing,
     Read,
-    /// Part of it could be read: how many folders couldn't, and why the file as a whole couldn't.
     Damaged(usize, String),
     Unreadable(String),
 }
 
-/// What a folder is known by in the cache: on Windows, the same folder may be spelled in another
-/// case another time (a drive letter, osu!'s install from the registry), which isn't another folder.
 fn folder_key(p: &Path) -> PathBuf {
     if cfg!(windows) {
         PathBuf::from(p.to_string_lossy().to_lowercase())
@@ -918,7 +825,6 @@ fn load_cache(path: &Path) -> (std::collections::HashMap<PathBuf, CachedFolder>,
     let (folders, state) = match serde_json::from_slice::<Vec<CachedFolder>>(&bytes) {
         Ok(folders) => (folders, CacheState::Read),
         Err(e) => match serde_json::from_slice::<Vec<serde_json::Value>>(&bytes) {
-            // One folder gone wrong doesn't cost all the others being read again.
             Ok(values) => {
                 let total = values.len();
                 let folders: Vec<CachedFolder> = values
@@ -941,11 +847,8 @@ fn load_cache(path: &Path) -> (std::collections::HashMap<PathBuf, CachedFolder>,
     (folders, state)
 }
 
-/// The last lines of the scan's log: enough to compare a slow launch with a quick one.
 const SCAN_LOG_LINES: usize = 60;
 
-/// Adds a line to `library-scan.log`, by the cache: what each scan found and how long its steps
-/// took. Release builds have no console, and this is what tells a slow disk from a cache not used.
 fn log_scan(cache_path: &Path, line: &str) {
     let log = cache_path.with_file_name("library-scan.log");
     let old = std::fs::read_to_string(&log).unwrap_or_default();
@@ -973,19 +876,14 @@ fn save_cache(path: &Path, folders: Vec<CachedFolder>) {
 
 #[cfg(test)]
 thread_local! {
-    /// Tests: the library cache `forget_cached` changes on this thread (None: none at all, so
-    /// tests never touch the cache other tests scan with).
     static TEST_CACHE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Tests: the library cache `forget_cached` changes on this thread from now on.
 #[cfg(test)]
 pub fn set_test_cache(path: Option<PathBuf>) {
     TEST_CACHE.with(|c| *c.borrow_mut() = path);
 }
 
-/// Maps deleted (`paths`, and the set `folder` if it went whole) leave the library cache at
-/// once, so the next start doesn't list them while the Songs folder is looked through.
 pub fn forget_cached(paths: &[PathBuf], folder: Option<&Path>) {
     #[cfg(test)]
     let cache = TEST_CACHE.with(|c| c.borrow().clone());
@@ -1039,7 +937,6 @@ pub fn scan(
     scan_cached(inputs, found, &library_cache(), early)
 }
 
-/// How far a library scan is, for song select to show.
 #[derive(Default)]
 pub(crate) struct ScanProgress {
     read: AtomicUsize,
@@ -1066,7 +963,6 @@ impl ScanProgress {
     }
 }
 
-/// `total`: 0 while unknown; the last scan's count until `exact`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ScanShown {
     pub read: usize,
@@ -1086,8 +982,6 @@ impl ScanShown {
     }
 }
 
-/// Where `p` really is: the same folder reached two ways (a link, another case on Windows) is
-/// the same place.
 fn place(p: &Path) -> PathBuf {
     let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     if cfg!(windows) {
@@ -1129,8 +1023,6 @@ fn scan_cached_counting(
     let (mut cache, cache_state) = load_cache(cache_path);
     let cached_folders = cache.len();
     let keys: Vec<PathBuf> = inputs.iter().map(|i| folder_key(i)).collect();
-    // A folder of what's being scanned: the rest stay cached, but aren't ours to show or drop. In
-    // a TJA folder, one any number of folders down.
     let tja_keys: Vec<PathBuf> = inputs
         .iter()
         .filter(|i| crate::tja_maps::is_root(i))
@@ -1149,8 +1041,6 @@ fn scan_cached_counting(
         .filter(|f| scanned(&f.dir))
         .flat_map(|f| f.maps.iter().cloned())
         .collect();
-    // Cached under another path (the same Songs folder reached another way), the maps are still
-    // about as many.
     let last_total = match cached.len() {
         0 => cache.values().map(|f| f.maps.len()).sum(),
         n => n,
@@ -1162,7 +1052,6 @@ fn scan_cached_counting(
     let shown_ms = started.elapsed().as_millis();
     let (mut moved, mut unseen) = (0usize, 0usize);
     let mut kept: Vec<CachedFolder> = Vec::new();
-    // Files to read, with the set folder (index into `walked`) they are cached under, if any.
     let mut files: Vec<(Option<usize>, PathBuf)> = Vec::new();
     let mut walked: Vec<(PathBuf, u128)> = Vec::new();
     let loose = |files: &mut Vec<(Option<usize>, PathBuf)>, dir: &Path| {
@@ -1189,9 +1078,6 @@ fn scan_cached_counting(
                 for e in rd.flatten() {
                     let p = e.path();
                     if is_dir(&e) {
-                        // In the TJA folder charts can be any number of folders down (a pack, its
-                        // genres, then the songs): each folder holding one is a set of its own.
-                        // Elsewhere, a set folder and the folders in it.
                         let sets: Vec<(PathBuf, u32)> = if tja_root {
                             let mut sets = Vec::new();
                             tja_folders(&p, TJA_DEPTH, &mut sets);
@@ -1228,11 +1114,10 @@ fn scan_cached_counting(
                         }
                     } else if is_map_file(&p) || is_tja_here(&p) {
                         files.push((None, p));
-                    } else if is_map_archive(&p) {
-                        // A Songs folder: also pick up .osz, .olz and .rsz files dropped into it.
-                        if let Ok(dir) = extract_osz(&p) {
-                            loose(&mut files, &dir);
-                        }
+                    } else if is_map_archive(&p)
+                        && let Ok(dir) = extract_osz(&p)
+                    {
+                        loose(&mut files, &dir);
                     }
                 }
             }
@@ -1252,7 +1137,6 @@ fn scan_cached_counting(
         // One malformed map must not take the whole scan down with it.
         let maps = std::panic::catch_unwind(|| {
             if crate::tja_maps::is_tja_file(path) {
-                // A TJA file: an entry per course.
                 crate::tja_maps::entries(path).unwrap_or_default()
             } else {
                 beatmap::read_meta_file(path)
@@ -1277,7 +1161,6 @@ fn scan_cached_counting(
             })
             .collect()
     };
-    // Reading headers is I/O-bound: spread it over a thread per core.
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
@@ -1311,8 +1194,6 @@ fn scan_cached_counting(
         maps.push(map);
     }
     let read_ms = started.elapsed().as_millis();
-    // Folders of other scans (another Songs folder, a single map) stay cached; ones gone from
-    // a folder just scanned are dropped.
     let unchanged = kept.len();
     let gone = cache.values().filter(|f| scanned(&f.dir)).count();
     kept.extend(fresh);
@@ -1331,7 +1212,6 @@ fn scan_cached_counting(
     entries
 }
 
-/// The playable maps of `maps`, in the list's order, each difficulty once.
 fn entries_of(maps: Vec<CachedMap>) -> Vec<Entry> {
     let mut entries: Vec<Entry> = maps
         .into_iter()
@@ -1339,7 +1219,6 @@ fn entries_of(maps: Vec<CachedMap>) -> Vec<Entry> {
         .map(|m| Entry::from_parts(m.path, m.meta, m.size, m.modified))
         .collect();
     entries.sort_by(|a, b| {
-        // Same-named songs from different folders stay separate sets.
         let key = |e: &Entry| {
             (
                 e.meta.artist.to_lowercase(),
@@ -1367,7 +1246,6 @@ fn entries_of(maps: Vec<CachedMap>) -> Vec<Entry> {
     entries
 }
 
-/// The same beatmap set: by set ID when both maps have one, else by artist, title and mapper.
 fn same_set(a: &Meta, b: &Meta) -> bool {
     match (a.set_id.filter(|&id| id > 0), b.set_id.filter(|&id| id > 0)) {
         (Some(x), Some(y)) => x == y,
@@ -1388,14 +1266,11 @@ pub fn osz_news<'a>(
     let mut fresh = 0;
     for (meta, hash) in maps {
         let mut here = pending.contains(hash);
-        // A map deleted this session is still in the library (song select only leaves it out):
-        // dropped in again, it's new.
         for e in library
             .iter()
             .filter(|e| same_set(&e.meta, meta) && !gone.contains(&e.path))
         {
             home = home.or(e.path.parent());
-            // Only same-named difficulties get hashed: reading every file would take a while.
             here = here || (e.meta.version == meta.version && e.hash() == *hash);
         }
         fresh += usize::from(!here);
@@ -1403,7 +1278,6 @@ pub fn osz_news<'a>(
     (fresh, home)
 }
 
-/// When each map was last played in taiko.rs (`plays.tsv`: Unix seconds, tab, path).
 pub(crate) fn load_plays() -> std::collections::HashMap<PathBuf, u64> {
     if let Some(plays) = crate::store::with(|s| s.plays()) {
         return plays;
@@ -1414,7 +1288,6 @@ pub(crate) fn load_plays() -> std::collections::HashMap<PathBuf, u64> {
         .unwrap_or_default()
 }
 
-/// `plays.tsv`'s lines; a map played more than once keeps its latest.
 pub(crate) fn parse_plays(text: &str) -> std::collections::HashMap<PathBuf, u64> {
     let mut out = std::collections::HashMap::new();
     for line in text.lines() {
@@ -1428,8 +1301,6 @@ pub(crate) fn parse_plays(text: &str) -> std::collections::HashMap<PathBuf, u64>
     out
 }
 
-/// Where downloaded maps go: the first Songs folder being scanned, else taiko.rs's own (which
-/// is scanned at startup when it exists).
 pub(crate) fn download_dir(inputs: &[PathBuf]) -> PathBuf {
     if let Some(dir) = inputs.iter().find(|p| p.is_dir()) {
         return dir.clone();
@@ -1437,7 +1308,6 @@ pub(crate) fn download_dir(inputs: &[PathBuf]) -> PathBuf {
     config::own_dir("Songs").unwrap_or_else(|| PathBuf::from("Songs"))
 }
 
-/// Of a set's maps, the ones to show: its taiko difficulties, else (a set of converts) all.
 pub(crate) fn main_maps<'a>(maps: impl Iterator<Item = &'a Entry>) -> Vec<PathBuf> {
     let maps: Vec<&Entry> = maps.collect();
     let taiko = maps.iter().any(|e| e.meta.mode == 1);
@@ -1447,18 +1317,12 @@ pub(crate) fn main_maps<'a>(maps: impl Iterator<Item = &'a Entry>) -> Vec<PathBu
         .collect()
 }
 
-/// What to scan without arguments: the Songs folder (picked in settings, else osu!'s), plus the
-/// config's extra `songs =` lines.
 pub(crate) fn song_inputs(cfg: &Config) -> Vec<PathBuf> {
     let mut inputs = song_dirs();
     inputs.extend(cfg.songs.iter().cloned());
     inputs
 }
 
-/// What the library scans: `inputs`, plus taiko.rs's own custom maps folder `custom` and the
-/// TJA charts' folder `tja` when they exist (`custom` when it
-/// exists, whatever the Songs folder setting says. It is kept out of the Songs folders (where
-/// osu! maps are downloaded and osu!.db is looked for).
 pub(crate) fn with_custom(
     mut inputs: Vec<PathBuf>,
     custom: &Path,
@@ -1468,7 +1332,6 @@ pub(crate) fn with_custom(
     if custom.is_dir() && !inputs.iter().any(|i| i == custom) {
         inputs.push(custom.to_path_buf());
     }
-    // The TJA charts' folder too (`tja_maps`), made if it isn't there yet.
     if let Some(tja) = tja {
         crate::tja_maps::add_root(tja);
         let _ = std::fs::create_dir_all(tja);
@@ -1479,15 +1342,11 @@ pub(crate) fn with_custom(
     inputs
 }
 
-/// What a library scan hands over: the list from the cache straight away, if there's one, then the
-/// list as it is on disk.
 pub(crate) enum Scanned {
     Cached(Vec<Entry>),
     Done(Vec<Entry>),
 }
 
-/// Scans `inputs` on a background thread so the window appears at once, even with a huge
-/// library.
 pub(crate) fn start_scan(inputs: Vec<PathBuf>) -> (Receiver<Scanned>, Arc<ScanProgress>) {
     let found = Arc::new(ScanProgress::default());
     let (tx, rx) = mpsc::channel();
@@ -1512,17 +1371,12 @@ pub(crate) fn start_scan(inputs: Vec<PathBuf>) -> (Receiver<Scanned>, Arc<ScanPr
     (rx, found)
 }
 
-/// The library entry for a map someone else named: the file's content hash identifies it (the
-/// title can differ, e.g. romanised on one side and Cyrillic on the other).
 pub(crate) fn find_map(library: &[Entry], m: &net::MapInfo) -> Option<usize> {
     library
         .iter()
         .position(|e| e.meta.version == m.version && e.hash() == m.hash)
 }
 
-/// Freestyle: the difficulties a player can pick for the lobby map at `host` (library indices):
-/// the osu! maps in its set's folder that play its music, the host's among them. A TJA chart has
-/// only itself.
 pub(crate) fn freestyle_choices(library: &[Entry], host: usize) -> Vec<usize> {
     let Some(h) = library.get(host) else {
         return Vec::new();
@@ -1543,8 +1397,6 @@ pub(crate) fn freestyle_choices(library: &[Entry], host: usize) -> Vec<usize> {
         .collect()
 }
 
-/// The map an online score was played on: only maps of its set or with its name are hashed
-/// (hashing reads the file).
 pub(crate) fn find_score_map(library: &[Entry], s: &online::OnlineScore) -> Option<usize> {
     library.iter().position(|e| {
         let candidate = match (s.set_id, e.set_id()) {
@@ -1601,7 +1453,6 @@ mod hash_tests {
             assert_eq!(entries[i].hash(), read);
         }
 
-        // Its picture and key, as song select's cards ask for them.
         let (path, key) = entries[0].cover().expect("names a picture");
         let bg = crate::preview::background_path(&entries[0]).unwrap();
         assert_eq!(path, bg.as_path());
@@ -1673,8 +1524,6 @@ mod tests {
 
     use super::*;
 
-    /// osu!lazer's `.olz` export is the same zip as an `.osz`: it is a map archive, it is read
-    /// and the game can be opened with it.
     #[test]
     fn an_olz_from_osu_lazer_is_read_like_an_osz() {
         for name in ["a.olz", "a.OLZ", "a.osz", "a.rsz"] {
@@ -1709,8 +1558,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A file the game was opened with that it can't read (an archive type it doesn't know, a
-    /// path that isn't there) leaves the usual songs in place instead of an empty list.
     #[test]
     fn a_file_the_library_cant_read_on_the_command_line_keeps_the_usual_songs() {
         let root = std::env::temp_dir().join(format!("taiko-rs-args-{}", std::process::id()));
@@ -1727,7 +1574,6 @@ mod tests {
         assert_eq!(startup_inputs(&[], &cfg), usual);
         assert_eq!(startup_inputs(std::slice::from_ref(&unknown), &cfg), usual);
         assert_eq!(startup_inputs(&[root.join("gone.rsz")], &cfg), usual);
-        // What it can read is what it scans.
         let map = root.join("a.osu");
         std::fs::write(&map, b"osu").unwrap();
         assert_eq!(startup_inputs(&[unknown, map.clone()], &cfg), vec![map]);
@@ -1756,7 +1602,6 @@ mod tests {
         let hash = |b: &[u8]| crate::net::map_hash(b);
         let none = std::collections::HashSet::new();
         let no_gone = std::collections::HashSet::new();
-        // The same file: nothing new, and the set's folder is known.
         assert_eq!(
             osz_news(
                 &library,
@@ -1766,16 +1611,13 @@ mod tests {
             ),
             (0, Some(set.as_path()))
         );
-        // One more difficulty, and an updated Oni.
         let maps = [
             (meta("Oni", Some(123)), hash(b"oni v2")),
             (meta("Muzukashii", Some(123)), hash(b"muzu")),
         ];
         assert_eq!(osz_news(&library, &no_gone, &none, &maps).0, 2);
-        // Dropped twice: the first one is still unpacking.
         let pending = maps.iter().map(|m| m.1).collect();
         assert_eq!(osz_news(&library, &no_gone, &pending, &maps).0, 0);
-        // Unsubmitted maps (no set ID) match by artist, title and mapper.
         assert_eq!(
             osz_news(
                 &library,
@@ -1800,8 +1642,6 @@ mod tests {
             ),
             (1, None)
         );
-        // Deleted this session (still in the library, left out of song select): dropped in
-        // again, it's new.
         let gone = std::collections::HashSet::from([set.join("oni.osu")]);
         assert_eq!(
             osz_news(
@@ -1841,9 +1681,7 @@ mod tests {
             v
         };
         assert_eq!(scan().len(), 3);
-        // Rewritten in place, its folder unchanged: not read again (the cached header is shown).
         std::fs::write(songs.join("1 A").join("oni.osu"), osu("renamed", "Oni")).unwrap();
-        // A new difficulty changes its folder, a new folder is read, a deleted one goes.
         std::fs::write(songs.join("2 B").join("muzu.osu"), osu("2 B", "Muzukashii")).unwrap();
         std::fs::create_dir_all(songs.join("3 C")).unwrap();
         std::fs::write(songs.join("3 C").join("kantan.osu"), osu("3 C", "Kantan")).unwrap();
@@ -1858,7 +1696,6 @@ mod tests {
         .map(|(a, b)| (a.to_string(), b.to_string()))
         .collect();
         assert_eq!(scan(), names);
-        // And again, all from the cache.
         assert_eq!(scan(), names);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1877,7 +1714,6 @@ mod tests {
             std::fs::create_dir_all(songs.join(set)).unwrap();
             std::fs::write(songs.join(set).join("oni.osu"), osu("Oni")).unwrap();
         }
-        // Edited (another difficulty name): a map of its own.
         std::fs::write(songs.join("3 A - T (1)").join("od10.osu"), osu("Oni OD10")).unwrap();
         let found = AtomicUsize::new(0);
         let scanned = scan_cached(
@@ -1899,7 +1735,6 @@ mod tests {
         std::fs::create_dir_all(install.join("Songs")).unwrap();
         std::fs::write(install.join("osu!.db"), b"").unwrap();
         assert_eq!(picked_songs(&install), install.join("Songs"));
-        // A Songs folder moved in osu!'s settings.
         std::fs::create_dir_all(root.join("Maps")).unwrap();
         std::fs::write(
             install.join("osu!.player.cfg"),
@@ -1910,12 +1745,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(picked_songs(&install), root.join("Maps"));
-        // Any other folder is scanned as it is.
         assert_eq!(picked_songs(&root.join("Maps")), root.join("Maps"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A folder to scan, with a cache beside it. `name` keeps tests apart.
     fn songs_folder(name: &str) -> (PathBuf, PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!("taiko-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -1946,8 +1779,6 @@ mod tests {
         (entries, log.lines().last().unwrap().to_string())
     }
 
-    /// A TJA folder cached as an older game read its courses (no `tja` mark, the level in the
-    /// name) is read again; an osu! set in the same cache is not.
     #[test]
     fn tja_courses_cached_the_old_way_are_read_again() {
         let (root, songs, cache) = songs_folder("tja-read");
@@ -1968,7 +1799,6 @@ mod tests {
         };
         let now = ("Oni".to_string(), Some(8.0), "Oni Person".to_string());
         assert_eq!(course(&scan()), now);
-        // As a cache from before this game read levels and charters had it.
         let mut json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
         for folder in json.as_array_mut().unwrap() {
@@ -2063,12 +1893,10 @@ mod tests {
             maps.sort();
             maps
         };
-        // A difficulty: its folder stays cached without it.
         let easy = songs.join("2 set/easy.osu");
         forget_in_cache(&cache, std::slice::from_ref(&easy), None);
         assert!(!early(&cache).contains(&easy));
         assert_eq!(early(&cache).len(), 3);
-        // A whole set: its folder goes.
         let set = songs.join("3 gone");
         forget_in_cache(&cache, &[set.join("oni.osu")], Some(&set));
         let left = early(&cache);
@@ -2077,7 +1905,6 @@ mod tests {
             [songs.join("1 kept/oni.osu"), songs.join("2 set/oni.osu")]
         );
         assert!(!load_cache(&cache).0.contains_key(&folder_key(&set)));
-        // Without a cache there's nothing to change, and none is made.
         let none = root.join("none.json");
         forget_in_cache(&none, &[easy], None);
         assert!(!none.exists());
@@ -2111,7 +1938,6 @@ mod tests {
         add_map(&songs, "2 good", "5");
         add_map(&songs, "3 bad", "5");
         quiet_scan(&songs, &cache);
-        // What a map of `nan` used to leave in the cache.
         let text = std::fs::read_to_string(&cache).unwrap();
         let (bad, _) = text
             .match_indices("\"od\":5.0")
@@ -2131,7 +1957,6 @@ mod tests {
             log.contains("2 unchanged") && log.contains("1 files read"),
             "{log}"
         );
-        // And it's whole again.
         assert!(quiet_scan(&songs, &cache).1.contains("cache Read"));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2156,7 +1981,6 @@ mod tests {
         add_map(&songs, "1 a", "5");
         add_map(&songs, "2 b", "5");
         quiet_scan(&songs, &cache);
-        // What's on disk has moved on since; the early list doesn't know yet, the last one does.
         add_map(&songs, "3 new", "5");
         std::fs::remove_dir_all(songs.join("1 a")).unwrap();
         let mut early = Vec::new();

@@ -1,7 +1,3 @@
-//! Custom maps from the game's side: packing a map's folder into an `.osz`, sending it to the
-//! server, and the little file that remembers which set on the server
-//! the folder is, so the next upload updates it instead of making another.
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -13,35 +9,22 @@ pub mod approved;
 pub mod migrate;
 pub mod store;
 
-/// The file in a map's folder that keeps its number on the server.
 pub const SIDECAR: &str = "taiko-rs.custom";
-/// Fewest notes a difficulty needs to be sent (the server's rule too).
 pub const MIN_NOTES: usize = 10;
-/// The biggest set the server takes.
 pub const MAX_OSZ: usize = 40 << 20;
-/// The most files in one.
 const MAX_FILES: usize = 200;
-/// How deep into the folder the packer looks (storyboard elements sit in subfolders).
 const MAX_DEPTH: usize = 3;
-/// GIF and WebP go along for the animated pictures of `.tko` effects.
 const SENDABLE: [&str; 16] = [
     "osu", "tko", "osb", "mp3", "ogg", "wav", "flac", "m4a", "opus", "png", "jpg", "jpeg", "gif",
     "webp", "mp4", "avi",
 ];
-/// Already compressed: keeping them as they are is faster and no bigger.
 const PACKED: [&str; 10] = [
     "mp3", "ogg", "m4a", "opus", "png", "jpg", "jpeg", "gif", "webp", "mp4",
 ];
 
-/// The `[Metadata]` key that names the original mapper of an osu! map this one is an edit of.
-/// The server takes a map with an osu! `BeatmapSetID` only with it (the editor's Song setup
-/// writes it): the mapper's word that the file is their edit, not a copy.
 pub const BASED_ON_KEY: &str = "TaikoRsBasedOn";
-/// The longest original mapper name the server keeps.
 pub const MAX_ORIGINAL_MAPPER: usize = 64;
 
-/// The osu! set a map file's text names (a `BeatmapSetID` above 0), and the original mapper
-/// it credits under `BASED_ON_KEY`.
 pub fn edit_of(text: &str) -> (Option<u32>, Option<String>) {
     let (mut section, mut set, mut mapper) = ("", None, None);
     for line in text.lines() {
@@ -66,36 +49,24 @@ pub fn edit_of(text: &str) -> (Option<u32>, Option<String>) {
     (set.flatten(), mapper.flatten())
 }
 
-/// Where a set's page is on the website.
 pub fn page_url(id: u32) -> String {
     format!("{WEBSITE}/c/{id}")
 }
 
-/// Where a set in taiko.rs's own custom maps folder came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Origin {
-    /// Downloaded from the website (or its archive opened).
     Site,
-    /// Made in the editor here.
     Local,
-    /// A guest's copy of a collab mapping session's set.
     Collab,
-    /// Sent by a lobby host.
     Lobby,
-    /// Taken from an archive opened in the game.
     Import,
 }
 
-/// What `SIDECAR` says of its folder. Version 1 (what the website puts in its archives, and older
-/// clients wrote) is `{"id": N}` only; every other field is optional, so both read the same and
-/// what a reader doesn't know of is kept when it writes.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Manifest {
-    /// The set's number on the website; none for a set never sent there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<u32>,
-    /// The website's version of the set this folder holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<u32>,
     /// Seconds since 1970 of that version's upload.
@@ -103,26 +74,19 @@ pub struct Manifest {
     pub updated: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
-    /// The osu! set it was made from, if any (for show: it is never asked about).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub based_on: Option<u32>,
-    /// The charts the install brought, by file name, with their content hash (`net::map_hash`,
-    /// 16 hex digits). A chart that isn't here is the player's own.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub files: std::collections::BTreeMap<String, String>,
-    /// Seconds since 1970 of the install.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed: Option<u64>,
-    /// Files of the player's own carried over from an older version (paths in the folder).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub own: Vec<String>,
-    /// Fields of a newer client, kept as they are.
     #[serde(flatten)]
     pub rest: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Manifest {
-    /// The manifest in `folder`, if it has one that can be read.
     pub fn read(folder: &Path) -> Option<Manifest> {
         Manifest::parse(&std::fs::read_to_string(folder.join(SIDECAR)).ok()?)
     }
@@ -131,8 +95,6 @@ impl Manifest {
         serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
     }
 
-    /// Writes it into `folder` whole (through a temporary file, so a crash never leaves half a
-    /// manifest).
     pub fn write(&self, folder: &Path) -> std::io::Result<()> {
         let mut text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
         text.push('\n');
@@ -141,18 +103,15 @@ impl Manifest {
         std::fs::rename(&part, folder.join(SIDECAR))
     }
 
-    /// The hash recorded for chart `name`, if the install brought it.
     pub fn file_hash(&self, name: &str) -> Option<u64> {
         u64::from_str_radix(self.files.get(name)?, 16).ok()
     }
 
-    /// Records chart `name` with content hash `hash` as one the install brought.
     pub fn add_file(&mut self, name: &str, hash: u64) {
         self.files.insert(name.to_string(), format!("{hash:016x}"));
     }
 }
 
-/// The set number the folder was sent as, if it was.
 pub fn sidecar_id(folder: &Path) -> Option<u32> {
     Manifest::read(folder)?.id
 }
@@ -194,13 +153,8 @@ pub fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The marker's `deleted` list: content hashes of the difficulties the player deleted from the
-/// set (as 16 hex digits).
 pub(crate) const DELETED_KEY: &str = "deleted";
 
-/// Notes in the folder's marker (if it has one) that the player deleted the difficulty with
-/// content hash `hash`: the website still having it is no reason to call the set outdated and
-/// bring it back. Returns whether it was noted.
 pub fn note_deleted(folder: &Path, hash: u64) -> bool {
     let path = folder.join(SIDECAR);
     let Some(mut json) = std::fs::read_to_string(&path)
@@ -223,7 +177,6 @@ pub fn note_deleted(folder: &Path, hash: u64) -> bool {
     std::fs::write(&path, format!("{json}\n")).is_ok()
 }
 
-/// The content hashes of the difficulties the player deleted from the set in `folder`.
 pub fn deleted(folder: &Path) -> Vec<u64> {
     let Some(json) = std::fs::read_to_string(folder.join(SIDECAR))
         .ok()
@@ -258,13 +211,10 @@ pub fn mode_and_notes(text: &str) -> (Option<u8>, usize) {
     (mode, notes)
 }
 
-/// A folder packed for sending.
 #[derive(Debug)]
 pub struct Packed {
     pub bytes: Vec<u8>,
-    /// The taiko difficulties that went (their file names).
     pub sent: Vec<String>,
-    /// Difficulties left out, and why.
     pub left_out: Vec<String>,
 }
 
@@ -298,10 +248,6 @@ fn collect(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Packs the folder: the taiko difficulties with enough notes, and everything else a map of
-/// the set needs (music, pictures, storyboard, hitsounds). Other modes' maps, backups
-/// (`.bak`, `.osu.old`) and the sidecar stay behind, and so do osu! maps that name no original
-/// mapper: only the mapper's own maps and edits go to the server.
 pub fn pack(folder: &Path) -> Result<Packed, String> {
     pack_with(folder, MIN_NOTES, MAX_OSZ, "the server takes", true)
 }
@@ -309,15 +255,10 @@ pub fn pack(folder: &Path) -> Result<Packed, String> {
 /// The most a set exported to a file (`.rsz` or `.osz`) holds.
 pub const MAX_EXPORT: usize = 300 << 20;
 
-/// Packs the folder for a file to give to people (`export`): every taiko difficulty with a
-/// note, and what they need.
 pub fn pack_export(folder: &Path) -> Result<Packed, String> {
     pack_with(folder, 1, MAX_EXPORT, "a file holds", false)
 }
 
-/// `pack`, keeping the difficulties with at least `min_notes` notes, and at most `max` bytes
-/// in all (`who` says who takes no more: "the server takes"). `own` leaves out the osu! maps
-/// that credit no original mapper.
 fn pack_with(
     folder: &Path,
     min_notes: usize,
@@ -392,14 +333,12 @@ fn pack_with(
     })
 }
 
-/// What the server said about a set it took.
 #[derive(Debug, PartialEq)]
 pub struct Sent {
     pub id: u32,
     pub version: u32,
 }
 
-/// Sends a packed set with the game's `token`: a new set, or a new version of `id`.
 pub fn upload(token: &str, id: Option<u32>, osz: &[u8]) -> Result<Sent, String> {
     crate::offline::internet()?;
     let url = match id {
@@ -426,14 +365,10 @@ pub fn upload(token: &str, id: Option<u32>, osz: &[u8]) -> Result<Sent, String> 
     answer(&text)
 }
 
-/// Where the website gives a custom set's archive (with its sidecar in it, so the folder it
-/// unpacks to is known as that set).
 pub fn download_url(id: u32) -> String {
     format!("{WEBSITE}/c/{id}/download")
 }
 
-/// The custom sets on the website matching `query` (song, mapper or sender), approved ones only
-/// if `approved`, in `sort` order (newest first for relevance without search text).
 pub fn search(
     query: &str,
     approved: bool,
@@ -486,7 +421,6 @@ pub fn set_by_id(id: u32) -> Result<Option<SetInfo>, String> {
     Ok(sets.into_iter().find(|s| s.id == id))
 }
 
-/// The sets of an `/api/custom` answer. A difficulty's number is its place in the set, from 1.
 fn parse_list(text: &str) -> Result<Vec<SetInfo>, String> {
     #[derive(serde::Deserialize)]
     struct ApiDiff {
@@ -559,7 +493,6 @@ fn parse_list(text: &str) -> Result<Vec<SetInfo>, String> {
         .collect())
 }
 
-/// Where a custom set's preview is kept: its archive, and what it unpacks to.
 fn preview_dir(set: &SetInfo) -> PathBuf {
     let version = set.custom.as_ref().map_or(0, |c| c.version);
     crate::config::cache_dir()
@@ -568,22 +501,16 @@ fn preview_dir(set: &SetInfo) -> PathBuf {
         .join(format!("c{}-v{version}", set.id))
 }
 
-/// Where a preview of this version of the set keeps its archive (tests put one there).
 #[cfg(test)]
 pub fn preview_archive(set: &SetInfo) -> PathBuf {
     preview_dir(set).join("set.osz")
 }
 
-/// The archive a preview of this version of the set already fetched, if there is one: the
-/// download takes it instead of asking the website again.
 pub fn cached_archive(set: &SetInfo) -> Option<PathBuf> {
     let file = preview_dir(set).join("set.osz");
     file.is_file().then_some(file)
 }
 
-/// Fetches a custom set for the download tab's preview: the website has no single difficulty
-/// to give, so the whole archive comes (custom sets are small) and is unpacked into the cache.
-/// Returns the folder its maps are in.
 pub fn fetch_preview(set: &SetInfo) -> Result<PathBuf, String> {
     let dir = preview_dir(set);
     let maps = dir.join("maps");
@@ -619,7 +546,6 @@ pub fn set_of_map(hash: u64) -> Option<u32> {
     status_set(&reply.body_mut().read_to_string().ok()?, hash)
 }
 
-/// Of `/api/custom/status`'s answer (`{"<hex hash>": {"id": N, ...}}`), the set map `hash` is in.
 fn status_set(text: &str, hash: u64) -> Option<u32> {
     let found: std::collections::HashMap<String, serde_json::Value> =
         serde_json::from_str(text).ok()?;
@@ -632,11 +558,9 @@ fn status_set(text: &str, hash: u64) -> Option<u32> {
         .and_then(|id| u32::try_from(id).ok())
 }
 
-/// A custom set as the website has it now.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SiteSet {
     pub id: u32,
-    /// Approved: its plays give pp.
     pub approved: bool,
     /// Its difficulties' content hashes (`Entry::hash`): what a folder with this version of the
     /// set has.
@@ -692,10 +616,6 @@ fn sets_in(text: &str) -> Option<Vec<SiteSet>> {
     )
 }
 
-/// Whether the copy of custom set `site` in `folder` is an older version than the website's:
-/// a difficulty of the website's isn't in it, and nothing in it changed since the upload (a
-/// mapper's own folder they've gone on editing isn't old, it's ahead). A difficulty the player
-/// deleted (`note_deleted`) isn't missing.
 pub fn outdated(folder: &Path, site: &SiteSet) -> bool {
     let deleted = deleted(folder);
     let wanted: Vec<u64> = site
@@ -707,7 +627,6 @@ pub fn outdated(folder: &Path, site: &SiteSet) -> bool {
     if wanted.is_empty() {
         return false;
     }
-    // Installed (or sent) whole: the version it is is the charts its manifest lists.
     if let Some(m) = Manifest::read(folder).filter(|m| !m.files.is_empty()) {
         let have: Vec<u64> = m
             .files
@@ -750,9 +669,6 @@ fn answer(text: &str) -> Result<Sent, String> {
     })
 }
 
-/// Packs the map's folder into a file in `dir` named after the folder: `.rsz` when a
-/// difficulty of it is a `.tko` (for taiko.rs only), `.osz` otherwise (osu! opens it too). An
-/// older export of the same name is replaced. Returns the file.
 pub fn export(folder: &Path, dir: &Path) -> Result<PathBuf, String> {
     let packed = pack_export(folder)?;
     let tko = packed
@@ -804,7 +720,6 @@ mod tests {
         text
     }
 
-    /// Records that `folder` is website set `id`, keeping the rest of its manifest.
     fn write_sidecar(folder: &Path, id: u32) {
         let mut m = Manifest::read(folder).unwrap_or_default();
         m.id = Some(id);
@@ -838,15 +753,12 @@ mod tests {
 
     #[test]
     fn the_manifest_reads_version_one_and_keeps_what_it_doesnt_know() {
-        // What the website puts in its archives.
         let v1 = Manifest::parse("{\"id\": 12}\n").unwrap();
         assert_eq!(v1.id, Some(12));
         assert_eq!(v1.version, None);
         assert!(v1.files.is_empty());
-        // A local set, never sent: no id at all.
         assert_eq!(Manifest::parse("{\"origin\": \"local\"}").unwrap().id, None);
         assert_eq!(Manifest::parse("junk"), None);
-        // Round trip, with a newer client's field kept.
         let dir = folder("manifest");
         let mut m = Manifest::parse("{\"id\": 12, \"later\": [1, 2]}").unwrap();
         m.version = Some(4);
@@ -871,7 +783,6 @@ mod tests {
         );
         assert_eq!(back.file_hash("other.tko"), None);
         assert!(!dir.join(format!("{SIDECAR}.part")).exists());
-        // Writing the id again keeps the rest.
         write_sidecar(&dir, 13);
         let again = Manifest::read(&dir).unwrap();
         assert_eq!(again.id, Some(13));
@@ -915,7 +826,6 @@ mod tests {
         std::fs::write(dir.join("audio.mp3"), [1u8; 64]).unwrap();
         std::fs::write(dir.join("bg.png"), [2u8; 16]).unwrap();
         std::fs::write(dir.join("sb/star.png"), [3u8; 16]).unwrap();
-        // An effect's animated pictures go along.
         std::fs::write(dir.join("fx.gif"), [4u8; 16]).unwrap();
         std::fs::write(dir.join("sb/fx.webp"), [5u8; 16]).unwrap();
         std::fs::write(dir.join("notes.txt"), "mine").unwrap();
@@ -948,7 +858,6 @@ mod tests {
         assert_eq!(packed.sent, ["a [Inner].tko", "a [Oni].osu"]);
         assert_eq!(packed.left_out.len(), 1);
         assert!(packed.left_out[0].contains("Empty"));
-        // What went in is the file itself, byte for byte (the server hashes it).
         let mut got = Vec::new();
         zip.by_name("a [Oni].osu")
             .unwrap()
@@ -995,7 +904,6 @@ mod tests {
             packed.left_out,
             ["a [Theirs].osu (an osu! map, no original mapper named)"]
         );
-        // A file to give to people keeps the whole set.
         assert_eq!(pack_export(&dir).unwrap().sent.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1056,16 +964,12 @@ mod tests {
             hashes: vec![new],
             updated,
         };
-        // Uploaded after this copy was made: an older version.
         assert!(outdated(&dir, &site(now + 60)));
-        // The folder changed after the upload: the mapper's own edit, ahead of the site.
         assert!(!outdated(&dir, &site(now - 60)));
-        // The copy has the website's difficulty: up to date, whatever else is in the folder.
         std::fs::write(dir.join("a [Oni].tko"), "new version").unwrap();
         std::fs::write(dir.join("a [Mine].osu"), "home-made").unwrap();
         assert!(!outdated(&dir, &site(now + 3600)));
         assert!(!outdated(&dir, &SiteSet::default()));
-        // Installed whole: its manifest says which version it is, whatever the file times.
         let mut m = Manifest {
             id: Some(1),
             ..Manifest::default()
@@ -1091,7 +995,6 @@ mod tests {
             hashes: vec![oni, easy],
             updated: now + 60,
         };
-        // Without a marker there's nowhere to note it.
         assert!(!note_deleted(&dir, easy));
         write_sidecar(&dir, 3);
         assert!(outdated(&dir, &site), "[Easy] is missing");
@@ -1100,7 +1003,6 @@ mod tests {
         assert_eq!(deleted(&dir), vec![easy]);
         assert_eq!(sidecar_id(&dir), Some(3), "the set number stays");
         assert!(!outdated(&dir, &site), "the player deleted it");
-        // A difficulty the website added since still is news.
         let hard = crate::net::map_hash(b"hard");
         let newer = SiteSet {
             hashes: vec![oni, easy, hard],
@@ -1145,7 +1047,6 @@ mod tests {
         let text = r#"{"4afe7841b490d3f8": {"id": 12, "owner": "a", "approved": true},
             "ff": {"id": 3, "owner": "b", "approved": false}}"#;
         assert_eq!(status_set(text, 0x4afe_7841_b490_d3f8), Some(12));
-        // Hex without leading zeros, as the website writes it.
         assert_eq!(status_set(text, 0xff), Some(3));
         assert_eq!(status_set(text, 7), None);
         assert_eq!(status_set("{}", 7), None);
@@ -1165,13 +1066,11 @@ mod tests {
         std::fs::write(dir.join("a [Oni].osu"), map(1, 3)).unwrap();
         std::fs::write(dir.join("audio.mp3"), [1u8; 64]).unwrap();
         write_sidecar(&dir, 7);
-        // Only an .osu, with fewer notes than an upload needs: still a file to give to people.
         let osz = export(&dir, &out).unwrap();
         assert_eq!(osz.extension().unwrap(), "osz");
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&osz).unwrap()).unwrap();
         assert!(zip.by_name("a [Oni].osu").is_ok() && zip.by_name("audio.mp3").is_ok());
         assert!(zip.by_name(SIDECAR).is_err(), "the set number stays home");
-        // With a .tko it is taiko.rs's own archive, and an export again replaces it.
         std::fs::write(dir.join("a [Fx].tko"), map(1, 3)).unwrap();
         let rsz = export(&dir, &out).unwrap();
         assert_eq!(rsz.extension().unwrap(), "rsz");
@@ -1180,7 +1079,6 @@ mod tests {
         assert_eq!(again, rsz);
         let maps = crate::download::archive_maps(&rsz).unwrap();
         assert_eq!(maps.len(), 2, "both difficulties count as maps");
-        // Nothing to play: nothing written.
         let empty = folder("export-empty");
         assert!(export(&empty, &empty.join("Exports")).is_err());
         assert!(!empty.join("Exports").exists());
@@ -1201,7 +1099,6 @@ mod tests {
              "diffs": [{"version": "Muzukashii"}], "updated": 30}
         ]"#;
         let sets = parse_list(text).unwrap();
-        // A set with no difficulty has nothing to play.
         assert_eq!(sets.iter().map(|s| s.id).collect::<Vec<_>>(), [4, 5]);
         let a = &sets[0];
         let custom = a.custom.as_ref().unwrap();
@@ -1213,7 +1110,6 @@ mod tests {
         assert_eq!(a.diffs.iter().map(|d| d.id).collect::<Vec<_>>(), [1, 2]);
         assert_eq!(a.diffs[1].version, "Oni (fx)");
         assert!(!sets[1].custom.as_ref().unwrap().approved);
-        // Its folder isn't read as osu! set 4, and it isn't the same set as osu!'s 4.
         let folder = a.folder_name();
         assert_eq!(folder, "c4 A - T_x");
         assert_eq!(crate::download::set_id_of_folder(Path::new(&folder)), None);

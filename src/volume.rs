@@ -1,8 +1,3 @@
-//! The volume overlay: three notes on a little lane, each filled as far as its volume goes. Alt +
-//! wheel turns the overall volume; only moving the pointer onto another note picks that one, and
-//! over it the wheel works without Alt, like osu!. A change hits the note: it glitches like
-//! the logo, its fill sloshes, and the ends of the range get a word of their own.
-
 use std::time::{Duration, Instant};
 
 use crate::config::Config;
@@ -17,7 +12,6 @@ pub const HITSOUNDS: usize = 2;
 const NOTES: usize = 3;
 
 const GOLD: u32 = 0xFFD34D;
-/// What a miss says it in.
 const MISS_RED: u32 = 0xFF4B4B;
 const MUTE: &str = "MUTE";
 const OUTLINE: u32 = 0x0f0f16;
@@ -25,7 +19,6 @@ const EMPTY: u32 = 0x23232f;
 const GLITCH_RED: u32 = 0x9f2137;
 const GLITCH_CYAN: u32 = 0x2a9fb5;
 
-/// How long the lane stays up after the last change, and how long it fades.
 const SHOWN: Duration = Duration::from_millis(1600);
 const FADE_S: f32 = 0.3;
 const SLIDE_MS: f32 = 160.0;
@@ -72,42 +65,28 @@ fn level_mut(cfg: &mut Config, note: usize) -> &mut f32 {
     }
 }
 
-/// Where the lane is on a `width` wide screen: bottom right, or higher up so it ends `GAP` above
-/// `floor` (what a screen keeps clear under it: song select's lane of actions).
 fn panel(width: f32, floor: Option<f32>) -> [f32; 2] {
     let y = VIRTUAL_HEIGHT - PANEL_H - 30.0;
     let y = floor.map_or(y, |f| y.min(f - GAP - PANEL_H));
     [width - PANEL_W - 16.0, y]
 }
 
-/// The room between the lane and what it keeps clear of.
 const GAP: f32 = 8.0;
 
-/// The note at `x, y` on the lane at `[px, py]`.
 fn note_in(px: f32, py: f32, x: f32, y: f32) -> Option<usize> {
     (y >= py && y <= py + PANEL_H && x >= px + 8.0 && x < px + 8.0 + CELL * NOTES as f32)
         .then(|| (((x - px - 8.0) / CELL) as usize).min(NOTES - 1))
 }
 
 pub struct Overlay {
-    /// The note the wheel turns.
     pub selected: usize,
-    /// The pointer was moved onto a note and is still there. One the lane just came up under
-    /// doesn't count: nobody aimed it.
     hovering: bool,
-    /// When it was last touched, and when it came up: None while it's away.
     touched: Option<Instant>,
     opened: Option<Instant>,
-    /// ms it has been drawn: the animations below are timed on it.
     clock: f32,
-    /// When each note was last hit.
     hit: [f32; NOTES],
-    /// How full each note is drawn, catching up with its volume.
     shown: [f32; NOTES],
-    /// A word over a note and when it came.
     word: Option<(usize, &'static str, f32)>,
-    /// What the screen drawn this frame keeps clear under the lane (`keep_above`), and where
-    /// the lane was last drawn (the pointer is matched against that).
     floor: Option<f32>,
     at: Option<[f32; 2]>,
 }
@@ -140,7 +119,6 @@ impl Overlay {
         self.at = None;
     }
 
-    /// Where the lane is now on a `width` wide screen: where it was last drawn.
     fn spot(&self, width: f32) -> [f32; 2] {
         self.at.unwrap_or_else(|| panel(width, self.floor))
     }
@@ -150,7 +128,6 @@ impl Overlay {
             .is_some_and(|t| now.saturating_duration_since(t) < SHOWN)
     }
 
-    /// Brings the lane up, or keeps it up.
     pub fn touch(&mut self, now: Instant) {
         if !self.visible(now) {
             self.opened = Some(now);
@@ -161,8 +138,6 @@ impl Overlay {
         self.touched = Some(now);
     }
 
-    /// The pointer moved to `x, y`: the note it's moved onto is the picked one, and moving off
-    /// goes back to the overall volume.
     pub fn point(&mut self, x: f32, y: f32, width: f32, now: Instant) {
         if !self.visible(now) {
             self.hovering = false;
@@ -186,19 +161,16 @@ impl Overlay {
         }
     }
 
-    /// The pointer is on a note on purpose: the wheel turns it without Alt.
     pub fn hovering(&self, now: Instant) -> bool {
         self.hovering && self.visible(now)
     }
 
-    /// Keeps the lane up while the pointer's on a note.
     pub fn hold(&mut self, now: Instant) {
         if self.hovering(now) {
             self.touched = Some(now);
         }
     }
 
-    /// The next note along (Alt + Left / Right).
     pub fn pick_next(&mut self, dir: i32, now: Instant) {
         self.touch(now);
         self.selected = (self.selected as i32 + dir).clamp(0, NOTES as i32 - 1) as usize;
@@ -237,7 +209,6 @@ impl Overlay {
         let a = (left / FADE_S).min(1.0);
         let slide = (1.0 - self.opened.map_or(1.0, |t| render::progress(t, SLIDE_MS))) * 40.0;
         let px = px + slide;
-        // The main menu's panel, all but opaque: nothing under it shows through its labels.
         {
             use crate::style::{radius, tone};
             c.round_rect(
@@ -257,7 +228,6 @@ impl Overlay {
             let k = (self.clock - at) / WORD_MS;
             if k < 1.0 {
                 let cx = px + 8.0 + CELL * (note as f32 + 0.5);
-                // MAX rises; MUTE is a miss: red, and it drops.
                 let (col, y) = if word == MUTE {
                     (MISS_RED, py - 26.0 + k * 12.0)
                 } else {
@@ -268,7 +238,6 @@ impl Overlay {
         }
     }
 
-    /// The lane under the notes, its bar lines running like a song's.
     fn draw_lane(&self, c: &mut Canvas, px: f32, py: f32, a: f32) {
         const GAP: f32 = 24.0;
         let (top, h) = (py + NOTE_Y - NOTE_R - 3.0, (NOTE_R + 3.0) * 2.0);
@@ -350,21 +319,16 @@ impl Overlay {
     }
 }
 
-/// How a note is drawn this frame.
 struct Look {
     col: u32,
-    /// How full it is.
     fill: f32,
-    /// How much of the hit's glitch and slosh is left (0 to 1).
     glitch: f32,
     slosh: f32,
     clock: f32,
     a: f32,
 }
 
-/// How far the glitch throws row `row` this moment, and which way.
 fn glitched(row: i32, clock: f32) -> i32 {
-    // A new pattern every 40 ms.
     let seed = (clock / 40.0) as u32;
     let mix = (row as u32).wrapping_mul(2_654_435_761) ^ seed.wrapping_mul(40_503);
     match (mix >> 7) % 7 {
@@ -375,8 +339,6 @@ fn glitched(row: i32, clock: f32) -> i32 {
     }
 }
 
-/// A note in pixels like the menu's: a white rim round a face filled to `look.fill`, with the
-/// surface rocking after a hit and rows thrown sideways with red and cyan edges.
 fn draw_note(c: &mut Canvas, cx: f32, cy: f32, r: f32, look: &Look) {
     let px = pixel_size(1.5);
     let (cx, cy) = (snap_to_grid(cx), snap_to_grid(cy));
@@ -470,13 +432,10 @@ mod tests {
         assert_eq!(drawn.params[1], crate::style::tone::LINE, "a crisp edge");
         let bottom = drawn.center[1] + drawn.half[1];
         assert!(bottom <= floor - GAP + 0.01, "ends above {floor}: {bottom}");
-        // The pointer finds the notes where the lane is drawn, not where it would be.
-        // (Where it was put: coming up, it slides in from the right on top of that.)
         let [px, py] = v.at.expect("drawn");
         assert_eq!(py, drawn.center[1] - drawn.half[1]);
         v.point(px + 8.0 + CELL * 0.5, py + 40.0, 853.3, now);
         assert_eq!(v.selected, MUSIC);
-        // A frame of a screen that keeps nothing clear: back to its own place.
         let mut c = Canvas {
             width: 853.3,
             ..Canvas::default()
@@ -512,7 +471,6 @@ mod tests {
         v.point(over(0.5), py + 40.0, 853.3, now);
         assert_eq!(v.selected, MASTER, "nothing to point at yet");
         assert!(!v.hovering(now));
-        // The lane comes up under a pointer that's just sitting there: still the overall volume.
         v.touch(now);
         assert_eq!(v.selected, MASTER);
         assert!(!v.hovering(now));
@@ -535,7 +493,6 @@ mod tests {
         let later = now + SHOWN - Duration::from_millis(1);
         v.hold(later);
         assert!(v.visible(later + SHOWN - Duration::from_millis(1)));
-        // Gone, then up again: back to the overall volume, whatever it was left on.
         let again = later + SHOWN * 2;
         v.touch(again);
         assert_eq!(v.selected, MASTER);

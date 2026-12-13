@@ -1,7 +1,3 @@
-//! Every screen as it's drawn: the texts on it, where they are and what can be clicked, kept
-//! golden. A moved button, a lost label or a new one shows up as a diff of the screen's file.
-//!
-//! Linux only: other systems name keys, folders and renderers differently.
 #![cfg(target_os = "linux")]
 
 use super::harness::{self, *};
@@ -9,9 +5,6 @@ use super::maps::{self, Player};
 use super::snapshot::assert_snapshot;
 use crate::*;
 
-/// Texts that change by themselves and so aren't kept: the frame rate counter (the frames are
-/// drawn at made-up instants, with animations off, so the rest stays put) and the build the
-/// update setting and the changelog name (a local build has none, CI's is its commit).
 pub(super) const VOLATILE: &[&str] = &[
     " fps",
     "local build (no updates)",
@@ -26,7 +19,6 @@ pub(super) const VOLATILE: &[&str] = &[
     "эта сборка: ",
 ];
 
-/// The screen `s` is on, drawn until fades settle, as text.
 fn shot(s: &mut State, now: &mut Instant) -> String {
     frame(s, *now);
     s.scene_since = *now - Duration::from_secs(5);
@@ -48,16 +40,11 @@ fn client(tag: &str) -> (State, Songs, Instant) {
 fn song_select() {
     let (mut s, _songs, mut now) = client("screen-select");
     assert_snapshot("screen-song-select", &shot(&mut s, &mut now));
-    // The mod select over it.
     s.cfg.mods = Mods::parse("HD,HR");
     s.select.mods_label = s.cfg.mods.label();
     assert_snapshot("screen-song-select-with-mods", &shot(&mut s, &mut now));
 }
 
-/// Song select in the main menu's look (the Legacy setting off): the way back an arrow, sort and
-/// collection bare icons, Mods and Random bare icons and Play the lit end of their lane.
-/// Song select with Settings > System > Legacy menu on: as 1.0 drew it, the list's rows, the
-/// details on their panel beside it, and Mods, Random and Play as buttons under them.
 #[test]
 fn song_select_in_the_legacy_look() {
     let songs = Songs::new("screen-select-legacy-look", &maps::all());
@@ -85,7 +72,6 @@ fn song_select_in_the_menus_look() {
     ready(&mut s, &mut now);
     assert!(!s.select.legacy && s.main_menu.is_none());
     assert_snapshot("screen-song-select-menu-look", &shot(&mut s, &mut now));
-    // Mods on: their letters after the word, the button lit.
     s.cfg.mods = Mods::parse("HD,HR");
     s.select.mods_label = s.cfg.mods.label();
     assert_snapshot(
@@ -97,17 +83,14 @@ fn song_select_in_the_menus_look() {
 #[test]
 fn song_select_sort_and_filter() {
     let (mut s, _songs, mut now) = client("screen-select-lens");
-    // Ctrl+S: the sort and filter panel over the list.
     s.modifiers_ctrl = true;
     press(&mut s, KeyCode::KeyS, now);
     s.modifiers_ctrl = false;
     assert!(s.select.lens_ui.is_some());
     assert_snapshot("screen-song-select-lens", &shot(&mut s, &mut now));
-    // A filter picked: its token in the search box, the button lit with how many are on.
     s.select.lens_pick(ui::LensItem::Unplayed, &s.library);
     s.select.lens_ui = None;
     assert_snapshot("screen-song-select-filtered", &shot(&mut s, &mut now));
-    // Filters that leave nothing: how to get the maps back, not where to find maps.
     s.select.lens_pick(ui::LensItem::Status(0), &s.library);
     assert!(s.select.song_groups().is_empty());
     assert_snapshot("screen-song-select-filtered-out", &shot(&mut s, &mut now));
@@ -118,7 +101,6 @@ fn main_menu_counts_down_to_the_last_man_and_opens_multiplayer() {
     let (mut s, _songs, mut now) = client("screen-menu-last-man");
     s.cfg.main_menu = true;
     s.main_menu = Some(menu::Menu::new());
-    // Saturday 2026-12-12, 2h 14m before 15:00 UTC.
     s.event_clock = Some(1_797_087_600 - 8_040);
     let shown = shot(&mut s, &mut now);
     assert!(shown.contains("The Last Man in 2h 14m"), "{shown}");
@@ -132,7 +114,6 @@ fn main_menu_counts_down_to_the_last_man_and_opens_multiplayer() {
         "{underway}"
     );
     assert!(underway.contains("IN PROGRESS"), "{underway}");
-    // The start time alone doesn't open the lobby: staff open it.
     s.event_clock = Some(1_797_087_600 + 60);
     let soon = shot(&mut s, &mut now);
     assert!(soon.contains("The Last Man is starting soon"), "{soon}");
@@ -156,11 +137,9 @@ fn main_menu_says_the_last_man_lobby_is_open_once_it_has_seen_it() {
     let open = shot(&mut s, &mut now);
     assert!(open.contains("The Last Man is on"), "{open}");
     assert!(open.contains("LOBBY OPEN"), "{open}");
-    // The note goes stale once the lobby has had its time to fill.
     s.event_clock = Some(1_797_087_600 + 30 * 60);
     let later = shot(&mut s, &mut now);
     assert!(later.contains("The Last Man is in progress"), "{later}");
-    // A Last Man room in the lobby list that hasn't started is an open lobby too.
     s.mp_menu.rooms = vec![crate::online::RoomInfo {
         id: 9,
         title: "The Last Man".into(),
@@ -210,7 +189,6 @@ fn multiplayer_menu_download_and_editor_home() {
     let (mut s, _songs, mut now) = client("screen-tabs");
     s.open_multiplayer();
     assert_snapshot("screen-multiplayer-menu", &shot(&mut s, &mut now));
-    // The download tab without asking the mirrors (nothing searched yet).
     s.scene = crate::screens::download::Download::scene();
     assert_snapshot("screen-download", &shot(&mut s, &mut now));
     s.scene =
@@ -224,8 +202,6 @@ fn multiplayer_menu_download_and_editor_home() {
     assert_snapshot("screen-playfield-editor", &shot(&mut s, &mut now));
 }
 
-/// The map editor's screen on a small map, alone and in a mapping session (the participants'
-/// panel, another player's playhead and selection, collab parts on the ruler).
 #[test]
 fn map_editor_alone_and_in_a_mapping_session() {
     use crate::editor::collab::session::tests::session;
@@ -246,7 +222,6 @@ fn map_editor_alone_and_in_a_mapping_session() {
     };
     let mut v = editor::view::View::open(path.clone(), 0).unwrap();
     assert_snapshot("screen-map-editor", &draw(&mut v));
-    // On a server that runs sessions: the menu bar's button, and the window it opens.
     let mut offered = editor::view::View::open(path.clone(), 0).unwrap();
     offered.sessions = true;
     draw(&mut offered);
@@ -293,29 +268,19 @@ fn map_editor_alone_and_in_a_mapping_session() {
     session.by_author = true;
     v.ed = ed;
     v.collab = Some(Box::new(session));
-    // The session's panel is shut: only its menu-bar button, nothing over the preview.
     assert_snapshot("screen-map-editor-session", &draw(&mut v));
-    // Opened from that button: people, the host's buttons and the toggle that lets everyone
-    // map anywhere, hanging under the menu bar.
     v.open_session_window();
     assert_snapshot("screen-map-editor-session-panel", &draw(&mut v));
-    // Who maps what: each guest difficulty with its mapper and state, and the host's list of
-    // mappers open under a difficulty's "Give" button.
     use crate::editor::collab::session::Tab;
     use crate::editor::view::collab::{CollabAct, GivePick};
     v.press_session(CollabAct::Tab(Tab::Work));
     v.press_session(CollabAct::Picker(GivePick::Diff(0)));
     assert_snapshot("screen-map-editor-session-difficulties", &draw(&mut v));
-    // A collab: the open difficulty's parts, the button that gives the next one (with its
-    // list of mappers) and the switches for mapping anywhere and locking.
     v.collab.as_mut().unwrap().state.mode = taiko_proto::mapping::Mode::Collab;
     v.press_session(CollabAct::Picker(GivePick::Part));
     assert_snapshot("screen-map-editor-session-parts", &draw(&mut v));
-    // The same seen by a mapper: what they may do, and no host's buttons.
     v.collab.as_mut().unwrap().me = 2;
     assert_snapshot("screen-map-editor-session-parts-mapper", &draw(&mut v));
-    // A mapper the host gave no part yet, with the panel shut: the card over the timeline
-    // that says so, and its button that asks the host.
     v.collab.as_mut().unwrap().state.documents[0].parts.clear();
     v.press_session(CollabAct::Start);
     assert_snapshot("screen-map-editor-session-no-part", &draw(&mut v));
@@ -325,13 +290,11 @@ fn map_editor_alone_and_in_a_mapping_session() {
 #[test]
 fn guide_pages() {
     let (mut s, _songs, mut now) = client("screen-guide");
-    // A first start's short guide.
     s.cfg.guide_seen = false;
     for (k, page) in guide::ONBOARDING.into_iter().enumerate() {
         s.guide.page = Some(page);
         assert_snapshot(&format!("screen-guide-start-{k}"), &shot(&mut s, &mut now));
     }
-    // The whole guide, from Settings.
     s.cfg.guide_seen = true;
     for page in 0..guide::PAGES {
         s.guide.page = Some(page);
@@ -347,7 +310,6 @@ fn playing_paused_and_the_results() {
     ready(&mut s, &mut now);
     press(&mut s, KeyCode::Enter, now);
     assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
-    // Halfway through, every note so far hit.
     let map = harness::game(&s).unwrap().map().clone();
     let presses = maps::presses(&map, Player::Jitter(30.0));
     let half = map.notes[map.notes.len() / 2].time;
@@ -366,14 +328,12 @@ fn playing_paused_and_the_results() {
         now = horizon;
         frame(&mut s, now);
     }
-    // The pp counter's answer for the notes so far, worked out on its own thread.
     wait_idle(&mut s, now);
     let c = frame(&mut s, now);
     assert_snapshot("screen-play", &screen(&c, VOLATILE));
     press(&mut s, KeyCode::Escape, now);
     let c = frame(&mut s, now);
     assert_snapshot("screen-pause", &screen(&c, VOLATILE));
-    // Results of a finished play.
     let stats = game::Stats {
         great: 60,
         ok: 3,
@@ -398,7 +358,6 @@ fn playing_paused_and_the_results() {
     r.no_pp = Some("failed plays get no pp");
     s.scene = crate::screens::results::ResultsScreen::scene(Box::new(r), 0, None);
     assert_snapshot("screen-results-failed", &shot(&mut s, &mut now));
-    // A play of their own, logged in: they can like the map or say it isn't for them.
     let mut r = ui::Results::new(s.library[0].label(), stats, game::Windows::new(5.0));
     r.shown = now - Duration::from_secs(10);
     r.vote_on = Some(online::PlayedMap {
@@ -413,8 +372,6 @@ fn playing_paused_and_the_results() {
 
 #[test]
 fn every_screen_names_its_parts_in_every_language() {
-    // The same screens in Japanese and Russian: every label is there (no English left over
-    // where a translation is expected, nothing missing).
     for lang in [lang::Lang::Ja, lang::Lang::Ru] {
         let mut cfg = harness::config();
         cfg.language = lang;
@@ -439,9 +396,6 @@ fn every_screen_names_its_parts_in_every_language() {
     lang::set(lang::Lang::En);
 }
 
-/// The map editor copies and pastes map times as osu! does: Ctrl+C with nothing selected puts
-/// the playhead's time on the clipboard (`01:02:345 - `), a mapper's stamp pasted with Ctrl+V
-/// moves the playhead there, and copied notes still paste as notes.
 #[test]
 fn the_map_editor_copies_and_pastes_map_times_like_osu() {
     use crate::clipboard;
@@ -480,8 +434,6 @@ fn the_map_editor_copies_and_pastes_map_times_like_osu() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Song setup of a map that came from osu! (`BeatmapSetID`) has a box for the original mapper,
-/// whose name lets the mapper's edit be sent to taiko.rs; the mapper's own map has none.
 #[test]
 fn song_setup_asks_an_osu_maps_edit_for_its_original_mapper() {
     let dir = std::env::temp_dir().join(format!("taiko-rs-screen-based-on-{}", std::process::id()));
@@ -515,8 +467,6 @@ fn song_setup_asks_an_osu_maps_edit_for_its_original_mapper() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A picture dropped on the editor asks before it becomes the background: set it, only copy it
-/// into the folder (for the effects' picture blocks), or cancel.
 #[test]
 fn a_picture_dropped_on_the_editor_asks_to_be_the_background() {
     let dir = std::env::temp_dir().join(format!("taiko-rs-screen-bg-ask-{}", std::process::id()));
@@ -539,7 +489,6 @@ fn a_picture_dropped_on_the_editor_asks_to_be_the_background() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The preview point shows on the timeline as a green P (and on the whole-song bar).
 #[test]
 fn the_preview_point_shows_on_the_editor_timeline() {
     let dir = std::env::temp_dir().join(format!("taiko-rs-screen-preview-{}", std::process::id()));
@@ -561,9 +510,6 @@ fn the_preview_point_shows_on_the_editor_timeline() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Updating a set whose approved difficulty was changed: the upload window names it, offers to
-/// keep the changes as a new difficulty or to ask an admin, and can't send; a refusal from the
-/// server is shown whole, not cut to one line.
 #[test]
 fn the_upload_window_guards_approved_difficulties() {
     use crate::custom::approved::{Approved, Kept};
@@ -614,13 +560,11 @@ fn fps_overlay_cycles_through_simple_detailed_and_off() {
 
     let has = |c: &Canvas, needle: &str| c.texts.iter().any(|(_, t)| t.contains(needle));
 
-    // Default Simple mode: FPS only, no frame time or worst spike.
     let c = frame(&mut s, now);
     assert!(has(&c, " fps"), "Simple mode must show FPS");
     assert!(!has(&c, " ms"), "Simple mode must not show ms");
     assert!(!has(&c, "worst "), "Simple mode must not show worst ms");
 
-    // F10 -> Detailed: shows FPS, frame time and worst frame.
     press(&mut s, KeyCode::F10, now);
     assert_eq!(s.cfg.show_fps, config::FpsOverlay::Detailed);
     let c = frame(&mut s, now);
@@ -628,14 +572,12 @@ fn fps_overlay_cycles_through_simple_detailed_and_off() {
     assert!(has(&c, " ms"), "Detailed mode must show frame time");
     assert!(has(&c, "worst "), "Detailed mode must show worst ms");
 
-    // F10 -> Off: nothing drawn.
     press(&mut s, KeyCode::F10, now);
     assert_eq!(s.cfg.show_fps, config::FpsOverlay::Off);
     let c = frame(&mut s, now);
     assert!(!has(&c, " fps"), "Off mode must hide FPS");
     assert!(!has(&c, "worst "), "Off mode must hide worst ms");
 
-    // F10 -> back to Simple.
     press(&mut s, KeyCode::F10, now);
     assert_eq!(s.cfg.show_fps, config::FpsOverlay::Simple);
 }

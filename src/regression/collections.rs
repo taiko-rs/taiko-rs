@@ -1,7 +1,3 @@
-//! Collections in `taiko.db` (`collections.rs`): osu!'s brought in from `collection.db` when it
-//! changed and kept when it's gone, the player's own left alone, and each collection's maps
-//! found in the library again after they moved or were updated.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -33,7 +29,6 @@ fn db_map(folder: &str, file: &str, version: &str, ids: (u32, u32)) -> DbMap {
     }
 }
 
-/// osu!'s databases: four maps it knows, collections with one it doesn't ("ffff").
 fn osu_db(stamp: &str, collections: &[(&str, &[&str])]) -> OsuDb {
     let by_md5: HashMap<String, DbMap> = [
         (
@@ -103,7 +98,6 @@ fn osus_collections_come_in_with_what_finds_their_maps_and_read_back_after_reope
                 folder: "1 A - Song".into(),
                 file: "A - Song (m) [Oni].osu".into(),
             },
-            // osu! writes MD5s in lowercase; one that isn't is still found in osu!.db.
             MapRef {
                 md5: "cccc".into(),
                 beatmap_id: None,
@@ -112,7 +106,6 @@ fn osus_collections_come_in_with_what_finds_their_maps_and_read_back_after_reope
                 folder: "2 B - Tune".into(),
                 file: "B - Tune (m) [Inner].osu".into(),
             },
-            // Not in osu!.db: kept by its MD5 alone.
             MapRef {
                 md5: "ffff".into(),
                 ..MapRef::default()
@@ -135,7 +128,6 @@ fn osus_collections_come_in_again_only_when_collection_db_changed_and_stay_when_
     );
     assert!(collections::mirror_osu(&mut store, &first, 1).unwrap());
 
-    // The same file as last time isn't read into the database again.
     let same = osu_db("osu/collection.db 100 1", &[("other", &["cccc"])]);
     assert!(!collections::mirror_osu(&mut store, &same, 2).unwrap());
     assert_eq!(
@@ -143,7 +135,6 @@ fn osus_collections_come_in_again_only_when_collection_db_changed_and_stay_when_
         vec![("a", Source::Osu, 1), ("b", Source::Osu, 1)]
     );
 
-    // Changed in osu!: "a" lost its map and gained two, "b" was deleted, "c" made.
     let changed = osu_db(
         "osu/collection.db 140 2",
         &[("c", &["dddd"]), ("a", &["bbbb", "cccc"])],
@@ -152,7 +143,6 @@ fn osus_collections_come_in_again_only_when_collection_db_changed_and_stay_when_
     let got = store.collections().unwrap();
     assert_eq!(got, collections::from_osu(&changed));
 
-    // No collection.db now (osu! uninstalled, or on a drive that isn't there): kept as it was.
     let gone = OsuDb {
         collections_stamp: None,
         ..osu_db("", &[])
@@ -176,7 +166,6 @@ fn the_players_own_collections_are_listed_first_and_left_alone_by_osus() {
                 ..MapRef::default()
             }],
         },
-        // The same name as one of osu!'s: they're told apart by where they're from.
         Collection {
             name: "practice".into(),
             source: Source::Local,
@@ -241,25 +230,20 @@ fn maps_are_found_where_they_were_else_by_id_else_by_set_and_difficulty() {
     let songs = Path::new("/songs");
     let at = |p: &str| songs.join(p).display().to_string();
     let library = vec![
-        // Where osu! has it (case aside, as on Windows).
         entry(
             &at("1 a - song/A - Song (m) [ONI].osu"),
             "Oni",
             Some(11),
             Some(1),
         ),
-        // Moved to another folder: found by its beatmap ID.
         entry(&at("elsewhere/renamed.osu"), "Muzu", Some(12), Some(1)),
-        // Updated (a new file name) with no beatmap ID: found by its set and difficulty.
         entry(
             &at("2 B - Tune/B - Tune (m) [Inner] v2.osu"),
             " inner ",
             None,
             Some(2),
         ),
-        // No IDs and moved: not found.
         entry(&at("moved/C - Mine (me) [Edit].osu"), "Edit", None, None),
-        // In no collection.
         entry(&at("9 Z/z.osu"), "Z", Some(99), Some(9)),
     ];
     let db = osu_db(
@@ -339,14 +323,12 @@ fn the_players_collections_go_into_osus_collection_db_keeping_osus_and_a_backup(
             source: Source::Local,
             maps: vec![map("dddd"), map("")],
         },
-        // osu!'s mirrored ones aren't written back.
         Collection {
             name: "mirror".into(),
             source: Source::Osu,
             maps: vec![map("eeee")],
         },
     ];
-    // Each map's MD5 now: "cccc" was updated to "c2c2".
     let now = |m: &MapRef| {
         if m.md5 == "cccc" {
             "c2c2".to_string()
@@ -379,7 +361,6 @@ fn the_players_collections_go_into_osus_collection_db_keeping_osus_and_a_backup(
     );
     assert!(!dir.join("collection.db.taiko-rs").exists());
 
-    // Again: nothing new, nothing doubled.
     let done = collections::export_to_osu(&path, &own, now).unwrap();
     assert_eq!(
         done,
@@ -390,12 +371,10 @@ fn the_players_collections_go_into_osus_collection_db_keeping_osus_and_a_backup(
     );
     assert_eq!(std::fs::read(&path).unwrap(), back);
 
-    // A collection.db that can't be read is left alone.
     std::fs::write(&path, b"\x01\x00").unwrap();
     assert!(collections::export_to_osu(&path, &own, now).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"\x01\x00");
 
-    // None yet: made, with nothing to back up.
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(dir.join("collection.db.bak"));
     collections::export_to_osu(&path, &own, now).unwrap();
@@ -409,8 +388,6 @@ fn the_players_collections_go_into_osus_collection_db_keeping_osus_and_a_backup(
 }
 
 mod in_song_select {
-    //! The player's own collections made and changed in the song select, with the keyboard and
-    //! the mouse, as a player does: each step's list, collections and songs shown in a golden.
 
     use std::fmt::Write as _;
 
@@ -460,7 +437,6 @@ mod in_song_select {
         }
     }
 
-    /// The song menu's item `action` on the selected difficulty's row.
     fn menu_item(s: &mut State, action: ui::MenuAction) {
         let row = s.select.cursor();
         s.select.menu = Some(ui::SongMenu {
@@ -499,7 +475,6 @@ mod in_song_select {
         let mut s = state_with(config(), songs.entries());
         let mut now = Instant::now();
         ready(&mut s, &mut now);
-        // Song select starts on a random song.
         s.select.set_cursor(0);
         frame(&mut s, now);
         let first = s.library[s.select.selected().unwrap()].meta.version.clone();
@@ -539,7 +514,6 @@ mod in_song_select {
         press(&mut s, KeyCode::Enter, now);
         step(&mut s, now, &mut log, "put in again: taken out");
 
-        // A second collection, empty, from the list itself; the same name again isn't taken.
         s.open_collections();
         let new = s.select.picker_len() - 1;
         s.click(Hit::PickRow(new), None);
@@ -655,7 +629,6 @@ mod in_song_select {
             shown(&mut s, "collection=nothing-called-so"),
             Vec::<String>::new()
         );
-        // With words, and with the collection picked in the list.
         assert_eq!(shown(&mut s, "stream collection=dans"), ["stream"]);
         s.select.pick_collection(1, &s.library);
         assert_eq!(shown(&mut s, "collection!=dans"), ["basics"]);
@@ -691,15 +664,12 @@ mod in_song_select {
         s.show_collections(None);
         assert_eq!(s.cfg.collection, "", "all songs until one is picked");
 
-        // Picked from the list (row 0 is all songs), it goes into config.txt.
         s.open_collections();
         s.pick_collection_row(2);
         assert_eq!(s.cfg.collection, "osu:dans");
         let text = s.cfg.to_text();
         assert!(text.contains("\ncollection = osu:dans\n"), "{text}");
 
-        // The next run shows it again, once osu!'s collections are read (until then it stays
-        // kept, not forgotten).
         let mut next = state_with(crate::config::Config::parse_text(&text), songs.entries());
         ready(&mut next, &mut now);
         next.collections = vec![warm_up.clone()];
@@ -714,7 +684,6 @@ mod in_song_select {
             .map(|k| next.select.collections[k].name.clone());
         assert_eq!(shown.as_deref(), Some("dans"), "shown again");
 
-        // The player's own, and back to all songs.
         next.open_collections();
         next.pick_collection_row(1);
         assert_eq!(next.cfg.collection, "own:Warm Up");
@@ -736,10 +705,8 @@ mod in_song_select {
             .iter()
             .position(|e| e.meta.version == "basics")
             .unwrap();
-        // Its beatmap ID, as a submitted map has.
         s.library[at].meta.beatmap_id = Some(555);
         let here = collections::MapRef::of(&s.library[at]).unwrap();
-        // The same difficulty as it was before an update: another file, another MD5.
         let before = collections::MapRef {
             md5: "0123456789abcdef0123456789abcdef".into(),
             folder: "Regression - old".into(),
@@ -783,7 +750,6 @@ mod in_song_select {
         step(&mut s, now, &mut log, "missing ones counted");
         press(&mut s, KeyCode::Tab, now);
         step(&mut s, now, &mut log, "its list offers them");
-        // A collection whose maps not here have no set ID: nothing to download them by.
         s.collections[0].maps.retain(|m| m.set_id != Some(77));
         s.list_collections();
         s.open_collection_menu(0);
@@ -830,7 +796,6 @@ mod in_song_select {
         step(&mut s, now, &mut log, "Tab on osu!'s pool");
         press(&mut s, KeyCode::Enter, now);
         step(&mut s, now, &mut log, "copied");
-        // osu!'s own can't be renamed or deleted here.
         press(&mut s, KeyCode::ArrowDown, now);
         press(&mut s, KeyCode::F2, now);
         press(&mut s, KeyCode::Delete, now);

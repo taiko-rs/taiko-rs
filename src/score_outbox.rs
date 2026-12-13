@@ -1,7 +1,3 @@
-//! Plays awaiting an answer, kept on disk and sent again later with the same key. A server
-//! listing `online::SUBMIT_KEY_FEATURE` stores a play once per key, so one it did store before
-//! the answer got lost answers the resend as it did the first send.
-
 use crate::online;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -10,16 +6,13 @@ use std::path::PathBuf;
 pub const KEEP_SECS: u64 = 3 * 24 * 3600;
 const FILE: &str = "unsent-scores.jsonl";
 
-/// A play on its way: where it goes, for whom, since when.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Unsent {
     pub server: String,
-    /// The account it was played on (`Config::online_user`): it only goes again from there.
     pub player: String,
     /// Unix seconds it was first sent.
     pub queued: u64,
     pub play: online::ScoreSubmit,
-    /// The chart still needed to prepare the first request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prepare_from: Option<std::ffi::OsString>,
 }
@@ -41,7 +34,6 @@ pub struct Outbox {
 }
 
 impl Outbox {
-    /// The one in the data folder.
     pub fn load() -> Outbox {
         Outbox::at(crate::config::data_dir().map(|d| d.join(FILE)))
     }
@@ -71,7 +63,6 @@ impl Outbox {
         self.items.len()
     }
 
-    /// Keeps `unsent` to send again (once per key).
     pub fn push(&mut self, unsent: Unsent) {
         if !unsent.fresh(unix_now()) || self.items.iter().any(|u| u.key() == unsent.key()) {
             return;
@@ -87,7 +78,6 @@ impl Outbox {
         }
     }
 
-    /// The server answered the play sent with `key`: it isn't kept any longer.
     pub fn remove(&mut self, key: &str) {
         let before = self.items.len();
         self.items.retain(|u| u.key() != key);
@@ -133,8 +123,6 @@ impl Outbox {
     }
 }
 
-/// A key no other play has: 32 hex digits from the clock, the process and the hasher's own
-/// random seed.
 pub fn new_key() -> String {
     use std::hash::{BuildHasher, Hasher};
     use std::sync::atomic::{AtomicU64, Ordering};

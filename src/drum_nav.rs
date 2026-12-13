@@ -1,26 +1,16 @@
-//! The drum in menus (`Config::drum_menus`): the rims move, either face picks. In song select
-//! Tab takes the selector from the song list to the rows of buttons above and below it.
-
 use winit::keyboard::KeyCode;
 
 use crate::hit::{Canvas, Hit};
 use crate::render::{VIRTUAL_HEIGHT, accent, rgba};
 
-/// Where song select's selector is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Zone {
     List,
-    /// Button `at` of the row above the list, or below it.
-    Row {
-        bottom: bool,
-        at: usize,
-    },
+    Row { bottom: bool, at: usize },
 }
 
-/// Where a drum key was pressed.
 #[derive(Clone, Copy)]
 pub enum Place {
-    /// A list going up and down.
     Menu,
     Select(Zone),
 }
@@ -37,14 +27,12 @@ pub fn key_of(drum: usize, place: Place) -> KeyCode {
     }
 }
 
-/// Song select's buttons as drawn, left to right.
 #[derive(Default, Debug, PartialEq)]
 pub struct Rows {
     top: Vec<(Hit, [f32; 4])>,
     bottom: Vec<(Hit, [f32; 4])>,
 }
 
-/// What the selector can land on: whichever of these song select drew, wherever it put them.
 fn is_button(hit: Hit) -> bool {
     matches!(
         hit,
@@ -118,7 +106,6 @@ impl Zone {
             .unwrap_or(Zone::List)
     }
 
-    /// `by` buttons along the row, round its ends.
     pub fn moved(self, rows: &Rows, by: i32) -> Zone {
         let Zone::Row { bottom, at } = self else {
             return self;
@@ -142,7 +129,6 @@ impl Zone {
     }
 }
 
-/// A ring round the button the selector is on.
 pub fn draw(c: &mut Canvas, zone: Zone, rows: &Rows) {
     let Zone::Row { bottom, at } = zone else {
         return;

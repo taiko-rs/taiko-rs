@@ -1,6 +1,3 @@
-//! Drag and drop on Wayland, which winit 0.30 only does on Windows, X11 and macOS: a
-//! `wl_data_device` of our own on winit's connection, with its own event queue and thread.
-
 use std::io::Read;
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
@@ -47,27 +44,23 @@ struct Dnd {
     conn: Connection,
     manager: Option<WlDataDeviceManager>,
     seat: Option<WlSeat>,
-    /// What is being dragged over a window right now, if it is files.
     offer: Option<WlDataOffer>,
     send: Box<dyn Fn(FileDrag) + Send>,
 }
 
 impl Dnd {
-    /// Once there are both, a data device for the seat (the first one: there's rarely another).
     fn get_device(&self, qh: &QueueHandle<Self>) {
         if let (Some(manager), Some(seat)) = (&self.manager, &self.seat) {
             manager.get_data_device(seat, qh, ());
         }
     }
 
-    /// The dropped files: the offer's `text/uri-list`, read through a pipe.
     fn receive(&self, offer: &WlDataOffer) -> Vec<PathBuf> {
         let Ok((mut read, write)) = std::io::pipe() else {
             return Vec::new();
         };
         offer.receive(URI_LIST.into(), std::os::fd::AsFd::as_fd(&write));
         let _ = self.conn.flush();
-        // The other end goes to whoever dragged the files; they close it when done writing.
         drop(write);
         let mut list = Vec::new();
         let _ = read.read_to_end(&mut list);
@@ -75,13 +68,11 @@ impl Dnd {
     }
 }
 
-/// The local files in a `text/uri-list` (`file:///home/me/My%20Map.osz`, one a line).
 fn paths(list: &[u8]) -> Vec<PathBuf> {
     list.split(|&b| b == b'\n')
         .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
         .filter(|line| !line.is_empty() && !line.starts_with(b"#"))
         .filter_map(|line| line.strip_prefix(b"file://"))
-        // A host part ("localhost") before the path.
         .map(|rest| &rest[rest.iter().position(|&b| b == b'/').unwrap_or(rest.len())..])
         .map(|path| PathBuf::from(std::ffi::OsString::from_vec(percent_decode(path))))
         .collect()
@@ -165,7 +156,6 @@ impl Dispatch<WlDataDeviceManager, ()> for Dnd {
     }
 }
 
-/// Whether an offer comes as a list of files.
 #[derive(Default)]
 struct Files(std::sync::atomic::AtomicBool);
 
@@ -216,7 +206,6 @@ impl Dispatch<WlDataDevice, ()> for Dnd {
                     (dnd.send)(FileDrag::Drop(files));
                 }
             }
-            // The clipboard: not ours to read.
             wl_data_device::Event::Selection { id: Some(offer) } => offer.destroy(),
             _ => {}
         }
@@ -258,7 +247,6 @@ mod tests {
                 PathBuf::from("/tmp/a.osz")
             ]
         );
-        // Not UTF-8 is fine: paths are bytes on Linux.
         assert_eq!(
             paths(b"file:///tmp/%D0%BA%D0%B0%D1%80%D1%82%D0%B0.osz"),
             [PathBuf::from("/tmp/карта.osz")]

@@ -1,4 +1,3 @@
-//! Bind the focused reusable text component to the screen's model.
 use crate::text_input::{Field, Modifiers, Rules, TextInput};
 use crate::*;
 
@@ -229,7 +228,6 @@ impl State {
             self.input_engaged = false;
             return false;
         }
-        // Empty implicit searches still leave navigation and row activation to the settings.
         if field == Field::SettingsSearch
             && value.is_empty()
             && !self.input_engaged
@@ -239,7 +237,6 @@ impl State {
         {
             return false;
         }
-        // With nothing typed, Backspace in one skin part's list goes back to the parts.
         if field == Field::FontSearch
             && value.is_empty()
             && code == KeyCode::Backspace
@@ -251,7 +248,6 @@ impl State {
         {
             return false;
         }
-        // Friend-list actions stay available until a message is actually being edited.
         if field == Field::Social
             && value.is_empty()
             && !self.social.in_conversation(self.mp.is_some())
@@ -369,7 +365,6 @@ impl State {
                 _ => Row::JoinPassword,
             });
         }
-        // Clicking a search field focuses it before placement; other fields are already active.
         if region.field == Field::SongSearch {
             if !self.scene.is_select()
                 || self.on_menu()

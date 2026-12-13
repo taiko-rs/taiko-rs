@@ -2,7 +2,6 @@ use super::*;
 
 impl State {
     pub(super) fn open_settings(&mut self) {
-        // Never over themselves (nothing opens them there).
         if self.in_settings() {
             return;
         }
@@ -16,13 +15,11 @@ impl State {
         self.settings_ui.krokodil = self.is_krokodil();
     }
 
-    /// Puts a drum on `code`; false if that key is taken. In Settings and the guide alike.
     pub(super) fn bind_drum_key(&mut self, slot: usize, code: KeyCode) -> bool {
         if self.cfg.preset_keys.contains(&keys::Chord::plain(code)) {
             self.toast(tr!("{} is a playfield preset key", "{}はプリセットのキーです", "{} — клавиша пресета поля"; [config::key_name(code)] []));
             return false;
         }
-        // Swap if the key was already bound to another drum.
         if let Some(other) = self.cfg.keys.iter().position(|&k| k == code) {
             self.cfg.keys[other] = self.cfg.keys[slot];
         }
@@ -35,7 +32,6 @@ impl State {
             .is_some_and(|at| at.elapsed() < RESET_CONFIRM)
     }
 
-    /// The first press of "Reset map offsets" only asks: it's a lot to lose to a stray click.
     pub(super) fn press_reset_map_offsets(&mut self) {
         if self.map_offsets.is_empty() {
             return;
@@ -52,8 +48,6 @@ impl State {
         self.toast(tr!("offsets of {n} maps reset", "{n}譜面のオフセットをリセットしました", "сброшены оффсеты карт: {n}"; [] [n]));
     }
 
-    /// Ctrl+O: settings over whatever is on (a solo song pauses first), or back out of them.
-    /// Scenes that have to keep running (a match, spectating, loading) say so instead.
     pub(super) fn settings_anywhere(&mut self) {
         if self.in_settings() {
             self.settings_ui.dropdown = None;
@@ -90,12 +84,10 @@ impl State {
         }
     }
 
-    /// The settings are up.
     pub(super) fn in_settings(&self) -> bool {
         self.scene.settings()
     }
 
-    /// The scene the settings up were opened over; None when they aren't up.
     pub(super) fn behind_settings(&self) -> Option<&Scene> {
         self.behind.as_ref().filter(|_| self.in_settings())
     }
@@ -127,7 +119,6 @@ impl State {
         self.apply_volume();
     }
 
-    /// Text typed on the settings screen goes into its search; true if it took the key.
     pub(super) fn settings_type(&mut self, code: KeyCode, text: Option<&str>) -> bool {
         if !self.modifiers_ctrl
             && !self.modifiers_alt
@@ -136,7 +127,6 @@ impl State {
         {
             let mut query = p.search.clone();
             match code {
-                // With nothing typed, Backspace in one part's skins goes back to the parts.
                 KeyCode::Backspace if query.is_empty() && matches!(p.item, Item::SkinPart(_)) => {
                     return false;
                 }
@@ -165,7 +155,6 @@ impl State {
                 search.pop();
             }
             KeyCode::Escape if searching => search.clear(),
-            // Space still works the row until there's something to search for.
             KeyCode::Space if !searching => return false,
             _ if keys::starts_text(code)
                 || keys::is_sign(code)
@@ -183,8 +172,6 @@ impl State {
         true
     }
 
-    /// Whether the settings take typed text now (the search box): not while a value is being
-    /// bound, picked from a list or held down with Ctrl or Alt.
     fn settings_types_keys(&self) -> bool {
         let ui = &self.settings_ui;
         !(ui.choices.is_some()
@@ -195,9 +182,6 @@ impl State {
             || self.modifiers_super)
     }
 
-    /// Whether - and + are letters of the settings search, not the offset keys: always on the
-    /// settings screen (setting names have them: "Song select: speed -"), even as the first
-    /// letter. The offset has its own row there; Ctrl still gives them to the hotkeys.
     pub(super) fn settings_search_takes_text(&self) -> bool {
         self.in_settings()
             && (self.settings_types_keys()
@@ -220,7 +204,6 @@ impl State {
         });
     }
 
-    /// Every key setting with the key it's on.
     fn settings_key_names(&self) -> Vec<(Item, String)> {
         settings::ITEMS
             .iter()
@@ -229,8 +212,6 @@ impl State {
             .collect()
     }
 
-    /// Every key setting whose key does two jobs, with the other one (`keys::clashes`): the
-    /// settings show them in red.
     pub(crate) fn key_clashes(&self) -> Vec<(Item, keys::Clash<Item>)> {
         use keys::{Bound, Place};
         let c = &self.cfg;
@@ -273,8 +254,6 @@ impl State {
         keys::clashes(&bound)
     }
 
-    /// `settings_ui.clashes` for the keys as they are now; worked out again only after a key
-    /// setting changed (each settings frame doing it made them half as fast again).
     pub(crate) fn refresh_key_clashes(&mut self) {
         let c = &self.cfg;
         let now = (c.keys, c.preset_keys, c.interface_key, c.hotkeys.clone());
@@ -872,7 +851,6 @@ impl State {
         }
     }
 
-    /// Reopens the audio device with a buffer of `frames` (not during a song).
     fn set_audio_buffer(&mut self, frames: u32) {
         if self.behind_settings().is_some_and(|prev| prev.is_play()) {
             self.toast(
@@ -886,7 +864,6 @@ impl State {
             return;
         }
         self.cfg.audio_buffer = frames;
-        // The old stream must close before the new one opens.
         self.audio = None;
         self.audio = match Engine::new(self.cfg.audio_buffer) {
             Ok(a) => Some(a),
@@ -901,7 +878,6 @@ impl State {
         self.refresh_status();
     }
 
-    /// Opens the list of a list setting's choices.
     pub(super) fn open_choices(&mut self, item: Item) {
         if matches!(item, Item::Skin | Item::SkinPart(_)) {
             self.request_skin_names();
@@ -1293,7 +1269,6 @@ impl State {
             Item::Accent => self.cfg.accent = render::ACCENTS[i].1,
             Item::NoteColours => self.cfg.note_colours.palette = i,
             Item::InterfaceHides => {
-                // A tick on or off; the list stays open there.
                 if let Some(&p) = hud::Part::ALL.get(i) {
                     self.cfg.interface_hides.toggle(p);
                 }
@@ -1371,7 +1346,6 @@ impl State {
                 return;
             }
             Item::SongsFolder => {
-                // Without the "Browse..." row (Android) the others move up one.
                 let i = if cfg!(target_os = "android") {
                     i + 1
                 } else {
@@ -1495,7 +1469,6 @@ impl State {
         }
     }
 
-    /// Sets `item` to a typed value.
     pub(super) fn apply_typed(&mut self, item: Item, text: &str) -> Result<(), String> {
         if item == Item::ScrollSpeed && self.mid_song() {
             return Err(scroll_in_select().into());
@@ -1625,7 +1598,6 @@ impl State {
         Ok(())
     }
 
-    /// How the settings name where a skin part comes from.
     fn skin_source_name(&self, source: &skin::Source) -> String {
         match source {
             skin::Source::Main if self.cfg.skin.is_empty() => {
@@ -1641,7 +1613,6 @@ impl State {
         }
     }
 
-    /// The list of skin parts, open at part `i`.
     fn reopen_skin_parts(&mut self, i: usize) {
         self.open_choices(Item::SkinParts);
         if let Some(ch) = &mut self.settings_ui.choices {
@@ -1649,7 +1620,6 @@ impl State {
         }
     }
 
-    /// One control chord has one owner; drum keys keep their separate single-key bindings.
     fn free_control_chord(&mut self, item: Item, chord: keys::Chord) {
         let mut bumped = Vec::new();
         for (i, h) in keys::Hotkey::ALL.iter().copied().enumerate() {
@@ -1696,7 +1666,6 @@ impl State {
                         self.pick_choice(i);
                     }
                 }
-                // From one part's skins, back to the parts.
                 KeyCode::Escape | KeyCode::Backspace if let Item::SkinPart(i) = p.item => {
                     self.reopen_skin_parts(i)
                 }
@@ -1720,7 +1689,6 @@ impl State {
                     | KeyCode::SuperRight
             );
             if !matches!(item, Item::Key(_)) && modifier {
-                // Held for the key to come.
                 self.settings_ui.binding = Some(item);
                 return;
             }

@@ -1,15 +1,3 @@
-//! Android glue. The rest of the game finds its folders through `HOME` / `XDG_*` like on Linux,
-//! so those are pointed at the app's storage before anything else runs:
-//!
-//! - settings, scores, skins and songs: the app's external files folder
-//!   (`Android/data/<package>/files/taiko-rs`, reachable over USB), else its internal one;
-//! - caches (extracted .osz files) and temporary files: internal storage.
-//!
-//! stderr, where the game logs, is forwarded to logcat (tag `taiko-rs`).
-//!
-//! The on-screen keyboard is the Java activity's (`android/TaikoActivity.java`): [`keyboard`]
-//! shows or hides it, and what is typed on it comes back as [`Typed`] events.
-
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
@@ -24,13 +12,11 @@ use winit::platform::android::activity::AndroidApp;
 use crate::UserEvent;
 use crate::library::FileKind;
 
-/// The running activity (for calling into its Java side) and where its keyboard's typing goes.
 static APP: Mutex<Option<AndroidApp>> = Mutex::new(None);
 static PROXY: Mutex<Option<EventLoopProxy<UserEvent>>> = Mutex::new(None);
 type PickResult = Result<Option<PickedFile>, String>;
 static FILE_PICK: OnceLock<Mutex<Option<Sender<PickResult>>>> = OnceLock::new();
 
-/// The local copy of a file selected through Android's document picker.
 pub struct PickedFile(pub PathBuf);
 
 impl Drop for PickedFile {
@@ -42,25 +28,17 @@ impl Drop for PickedFile {
     }
 }
 
-/// The on-screen keyboard, as the game sees it.
 #[derive(Default)]
 pub struct Keyboard {
-    /// A text field was tapped (and is still there to type in).
     pub asked: bool,
-    /// Whether it was last asked to show.
     pub wanted: bool,
-    /// It's up (as asked, or as it said: the player can put it away).
     pub up: bool,
 }
 
-/// From the on-screen keyboard.
 #[derive(Debug)]
 pub enum Typed {
-    /// Text typed on it, as presses of the keys a (US) keyboard would type it with.
     Keys(Vec<(KeyCode, String)>),
-    /// A key without text: Backspace, Enter (its action button), arrows.
     Key(KeyCode),
-    /// It came up or went away (the player can close it themselves).
     Shown(bool),
 }
 
@@ -97,12 +75,10 @@ pub fn setup(app: &AndroidApp) {
     requeue_unfinished_imports();
 }
 
-/// Where the keyboard's typing goes (the game's event loop).
 pub fn set_proxy(proxy: EventLoopProxy<UserEvent>) {
     *PROXY.lock().unwrap_or_else(|e| e.into_inner()) = Some(proxy);
 }
 
-/// Shows or hides the on-screen keyboard.
 pub fn keyboard(show: bool) {
     let Some(app) = APP.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
         return;
@@ -142,7 +118,6 @@ pub fn safe_insets() -> Option<[u32; 2]> {
     (packed >= 0).then_some([packed as u32 >> 16, packed as u32 & 0xffff])
 }
 
-/// Lets the screen turn upright with the phone, or keeps it on its side.
 pub fn allow_portrait(on: bool) {
     let Some(app) = APP.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
         return;
@@ -165,11 +140,9 @@ pub fn allow_portrait(on: bool) {
     }
 }
 
-/// What's playing, for the system's media controls.
 pub struct NowPlaying<'a> {
     pub title: &'a str,
     pub artist: &'a str,
-    /// The difficulty.
     pub detail: &'a str,
     /// The map's background image ("": none).
     pub art: &'a str,
@@ -180,7 +153,6 @@ pub struct NowPlaying<'a> {
     pub paused: bool,
 }
 
-/// Tells the system's media controls what's playing.
 pub fn now_playing(song: &NowPlaying) {
     let Some(app) = APP.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
         return;
@@ -218,7 +190,6 @@ pub fn now_playing(song: &NowPlaying) {
     }
 }
 
-/// Whether leaving the app should keep the music alive (the activity's `MusicService`).
 pub fn keep_music(on: bool) {
     let Some(app) = APP.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
         return;
@@ -286,14 +257,12 @@ fn finish_pick(result: PickResult) {
     }
 }
 
-/// Binds the activity's `native` methods to their Rust side here.
 fn register_natives(app: &AndroidApp) -> jni::errors::Result<()> {
     JavaVM::singleton()?.attach_current_thread(|env| -> jni::errors::Result<()> {
         // SAFETY: as in `keyboard`.
         let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
         let class = env.get_object_class(&activity)?;
         // SAFETY: the functions take what the Java declarations say (an instance method's
-        // `this`, then the arguments).
         let methods = unsafe {
             [
                 NativeMethod::from_raw_parts(
@@ -346,7 +315,6 @@ extern "system" fn file_picked<'local>(
     .resolve::<jni::errors::LogErrorAndDefault>()
 }
 
-/// `TaikoActivity.typed(text, keyCode)`: text typed on the keyboard, or (text null) a key.
 extern "system" fn typed<'local>(
     mut env: EnvUnowned<'local>,
     _this: JObject<'local>,
@@ -373,7 +341,6 @@ extern "system" fn typed<'local>(
     .resolve::<jni::errors::LogErrorAndDefault>()
 }
 
-/// `TaikoActivity.keyboardShown(shown)`.
 extern "system" fn keyboard_shown<'local>(
     mut env: EnvUnowned<'local>,
     _this: JObject<'local>,
@@ -386,7 +353,6 @@ extern "system" fn keyboard_shown<'local>(
     .resolve::<jni::errors::LogErrorAndDefault>()
 }
 
-/// `TaikoActivity.media(what, ms)`.
 extern "system" fn media_press<'local>(
     mut env: EnvUnowned<'local>,
     _this: JObject<'local>,
@@ -405,7 +371,6 @@ extern "system" fn media_press<'local>(
     .resolve::<jni::errors::LogErrorAndDefault>()
 }
 
-/// Presses of the media controls not yet taken.
 static MEDIA: Mutex<Vec<(i32, i64)>> = Mutex::new(Vec::new());
 
 /// The media controls' presses since the last call: what (`MusicService`) and where to.
@@ -419,7 +384,6 @@ fn send(typed: Typed) {
     }
 }
 
-/// The keys without text the keyboard sends (Android's `KeyEvent.KEYCODE_*`).
 fn android_key(code: jint) -> Option<KeyCode> {
     Some(match code {
         19 => KeyCode::ArrowUp,
@@ -440,8 +404,6 @@ fn android_key(code: jint) -> Option<KeyCode> {
     })
 }
 
-/// The key a US keyboard types `ch` with, so what reads key codes (the digits of a size) works
-/// as with a real keyboard. Characters it has no key for go on a key nothing uses.
 pub fn key_for(ch: char) -> KeyCode {
     use KeyCode::*;
     const LETTERS: [KeyCode; 26] = [
@@ -483,13 +445,10 @@ pub fn key_for(ch: char) -> KeyCode {
     }
 }
 
-/// The game's own Songs folder (where downloads go and you can copy maps or .osz files).
 pub fn songs_dir() -> Option<PathBuf> {
     Some(crate::config::user_dir(false)?.join("Songs"))
 }
 
-/// Where the Java activity (`android/TaikoActivity.java`) copies `.osz` files opened with the
-/// game: `<name>.osz.part` while copying, renamed to `<name>.osz` when complete.
 fn import_dir() -> Option<PathBuf> {
     Some(crate::config::user_dir(false)?.join("import"))
 }
@@ -515,7 +474,6 @@ pub fn take_imports() -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-/// Puts back imports a previous run took but didn't finish (the game was closed meanwhile).
 fn requeue_unfinished_imports() {
     let Some(entries) = import_dir().and_then(|d| std::fs::read_dir(d).ok()) else {
         return;
@@ -527,7 +485,6 @@ fn requeue_unfinished_imports() {
     }
 }
 
-/// Points stderr (and stdout) at a pipe whose lines a thread writes to logcat.
 fn forward_stderr_to_logcat() {
     use std::io::{BufRead, BufReader};
     use std::os::fd::FromRawFd;
@@ -543,7 +500,6 @@ fn forward_stderr_to_logcat() {
 
     let mut fds = [0; 2];
     // SAFETY: plain libc calls on descriptors this function owns; the read end moves into the
-    // logging thread, which is its only user.
     unsafe {
         if libc::pipe(fds.as_mut_ptr()) != 0 {
             return;

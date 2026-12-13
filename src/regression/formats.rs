@@ -1,6 +1,3 @@
-//! What the game reads and writes: `.osu` charts, `config.txt`, replays and mod lists. A change
-//! here can make old files unreadable or read differently, so each is kept golden.
-
 use super::maps;
 use super::snapshot::{assert_snapshot, num};
 use crate::beatmap::{self, Beatmap};
@@ -9,7 +6,6 @@ use crate::mods::{self, Mod, Mods};
 use crate::scores::{self, Replay};
 use std::fmt::Write as _;
 
-/// Everything judging and drawing take from a parsed chart, one line per object.
 pub fn describe(map: &Beatmap) -> String {
     let m = &map.meta;
     let mut out = format!(
@@ -102,7 +98,6 @@ fn every_test_chart_parses_the_same() {
     assert_snapshot("formats-charts", &out);
 }
 
-/// Charts people really have: odd versions, converts, gimmicks, broken lines.
 fn odd_charts() -> Vec<(&'static str, String)> {
     let head = |mode: u8, extra: &str| {
         format!(
@@ -263,9 +258,7 @@ fn mod_lists_round_trip() {
         assert_eq!(Mods::parse(&set.to_config()), set);
         assert_eq!(Mods::from_list(&set.list()), set);
     }
-    // Unknown acronyms are dropped, not an error.
     assert_eq!(Mods::parse("HD,??,,"), Mods::parse("HD"));
-    // Turning a mod on takes its incompatible ones off.
     let mut m = Mods::parse("HR");
     m.toggle(Mod::Easy);
     assert!(m.has(Mod::Easy) && !m.has(Mod::HardRock));
@@ -286,7 +279,6 @@ fn mod_lists_round_trip() {
         "config HD,HR,DT,FL = {}",
         Mods::parse("HD,HR,DT,FL").to_config()
     );
-    // Mods taken out of the game: old plays still read them, a player's settings drop them.
     let gone = "HD,AB,BO,SH,CK,DR,AC";
     let _ = writeln!(out, "replay {gone} = {}", Mods::parse(gone).label());
     let cfg = crate::config::Config::parse_text(&format!(
@@ -351,7 +343,6 @@ fn replays_keep_their_file_format() {
     let dir =
         std::env::temp_dir().join(format!("taiko-rs-regression-replay-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    // Version 1, from before mods, scroll speed and seeds: still loads, with their defaults.
     let old = dir.join("v1.json");
     std::fs::write(
         &old,
@@ -362,13 +353,11 @@ fn replays_keep_their_file_format() {
     assert!(r.mods.is_empty() && r.seed == 0 && !r.keep_pitch);
     assert!((r.scroll_speed - 1.0).abs() < 1e-9);
     assert_eq!(r.mash(), crate::game::Mash::legacy(false));
-    // From a newer build: refused instead of misread.
     let newer = dir.join("newer.json");
     let mut future = sample_replay();
     future.version = scores::new_version() + 1;
     std::fs::write(&newer, serde_json::to_vec(&future).unwrap()).unwrap();
     assert!(scores::load_replay(&newer).is_err());
-    // Not a replay at all.
     let junk = dir.join("junk.json");
     std::fs::write(&junk, b"{ nope").unwrap();
     assert!(scores::load_replay(&junk).is_err());
@@ -388,7 +377,6 @@ fn replays_keep_their_file_format() {
     assert_snapshot("formats-replay-rules", &rules);
 }
 
-/// A config with every kind of value away from its default.
 fn changed_config() -> Config {
     Config {
         mods: Mods::parse("HD,HR"),
@@ -413,7 +401,6 @@ fn the_config_file_reads_back_what_was_saved() {
         let back = Config::parse_text(&text);
         assert_eq!(back.to_text(), text, "config.txt round trip");
     }
-    // Unknown lines and bad values don't lose the rest.
     let text = changed_config().to_text();
     let noisy = format!("some_future_setting = 42\n{text}\nmaster_volume = loud\n= nothing\n");
     let back = Config::parse_text(&noisy);
@@ -424,8 +411,6 @@ fn the_config_file_reads_back_what_was_saved() {
 
 #[test]
 fn a_config_on_the_old_forwarder_moves_to_the_server_itself() {
-    // Every config saved before the move names the forwarder box: it reads back as the server
-    // it forwarded to, logged in as before, and is saved that way.
     for old in [
         "jashincraft.space:7800",
         "jashincraft.space:7801",
@@ -442,7 +427,6 @@ fn a_config_on_the_old_forwarder_moves_to_the_server_itself() {
             "{old} is saved moved"
         );
     }
-    // A server of your own stays where it is.
     for own in [
         "192.168.1.5:7800",
         "example.org:7800",
@@ -456,8 +440,6 @@ fn a_config_on_the_old_forwarder_moves_to_the_server_itself() {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_default_config_file_stays_the_same() {
-    // The Random seed is drawn from the clock for every new config, and the multiplayer name is
-    // the system's user name.
     let text: String = Config::default()
         .to_text()
         .lines()
@@ -468,7 +450,6 @@ fn the_default_config_file_stays_the_same() {
     assert_snapshot("formats-changed-config", &changed_config().to_text());
 }
 
-/// Every key of `config.txt` away from its default, the way a player's file could have it.
 const EVERY_KEY_CHANGED: &str = "\
 keys = A, S, K, L
 pad_keys = #305, none, Left, South
@@ -635,7 +616,6 @@ songs = /games/more-songs
 songs = /games/one.osz
 ";
 
-/// The keys of a config file's settings lines, in order.
 fn config_keys(text: &str) -> Vec<&str> {
     text.lines()
         .filter(|l| !l.starts_with('#'))
@@ -652,8 +632,6 @@ fn every_key_of_the_config_file_reads_back_what_was_saved() {
         text,
         "config.txt round trip"
     );
-    // Each key the game writes is in the file above, and away from its default there, so a key
-    // that stopped being read or written shows up here.
     let line = |text: &str, key: &str| {
         text.lines()
             .filter(|l| !l.starts_with('#'))
@@ -673,7 +651,6 @@ fn every_key_of_the_config_file_reads_back_what_was_saved() {
             wrong.push(format!("{key} is at its default"));
         }
     }
-    // And what the file says is what is saved again, key for key.
     for key in config_keys(EVERY_KEY_CHANGED) {
         let (given, saved) = (line(EVERY_KEY_CHANGED, key), line(&text, key));
         if given != saved {
@@ -683,14 +660,11 @@ fn every_key_of_the_config_file_reads_back_what_was_saved() {
         }
     }
     assert!(wrong.is_empty(), "{}\n\n{text}", wrong.join("\n"));
-    // Like the default file's golden, kept on Linux only.
     if cfg!(target_os = "linux") {
         assert_snapshot("formats-every-key-config", &text);
     }
 }
 
-/// Players send their config.txt with bug reports: the login's token is kept in a file of its own
-/// beside it, and a config.txt from before gives its token up on the first save.
 #[test]
 fn the_login_token_is_kept_out_of_config_txt() {
     use crate::config::ONLINE_TOKEN_FILE;
@@ -717,7 +691,6 @@ fn the_login_token_is_kept_out_of_config_txt() {
     }
     assert_eq!(Config::load_from(&path).online_token, "abc");
 
-    // A login an older build saved into config.txt again is the newer one.
     std::fs::write(&path, format!("{text}online_token = newer\n")).unwrap();
     assert_eq!(Config::load_from(&path).online_token, "newer");
 
@@ -731,7 +704,6 @@ fn the_login_token_is_kept_out_of_config_txt() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// The server links accounts played on one install by this ID, so it is made once and then kept.
 #[test]
 fn an_install_gets_its_id_once_and_keeps_it() {
     let mut cfg = Config::default();
@@ -748,8 +720,6 @@ fn an_install_gets_its_id_once_and_keeps_it() {
     assert_ne!(broken.install_id, id);
 }
 
-/// "Legacy menu" took the main menu away before 1.2 (`main_menu = false`). It now means 1.0's
-/// song select, which has the main menu: a config from before comes up in it.
 #[test]
 fn a_config_from_before_with_the_legacy_menu_gets_1_0s_song_select() {
     let old = Config::parse_text("main_menu = false\n");
@@ -762,8 +732,6 @@ fn a_config_from_before_with_the_legacy_menu_gets_1_0s_song_select() {
     assert!(!Config::parse_text("").legacy_menu);
 }
 
-/// osu!lazer exports a set as `.olz`: the same zip as an `.osz`, files untouched. The game
-/// reads its maps as it does an `.osz`'s.
 #[test]
 fn an_olz_export_from_osu_lazer_holds_the_same_maps_as_an_osz() {
     use std::io::Write as _;

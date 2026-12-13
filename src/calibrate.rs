@@ -1,7 +1,3 @@
-//! Offset calibration: hit along to a click track by ear, then turn the hit errors into a
-//! suggested offset. The vsync compensation's is the same notes by sight, with the sound off.
-
-// The math: the count-in, the tempo range, and what the hits say the offset should be.
 pub use taiko_logic::calibrate::*;
 
 use crate::game::Game;
@@ -9,7 +5,6 @@ use crate::hit::{Canvas, Hit};
 use crate::render::{accent, rgba};
 use winit::keyboard::KeyCode;
 
-/// A line across the screen, smaller if it has to be to fit.
 fn line(c: &mut Canvas, y: f32, size: f32, color: [f32; 4], text: &str) {
     let room = c.width - 48.0;
     let size = Canvas::fit_size(size, 6.0, room, text);
@@ -183,7 +178,6 @@ pub fn draw_verify(
     );
 }
 
-/// Over the playfield in the vsync calibration (`current_offset` is the fine tune).
 pub fn draw_by_sight(c: &mut Canvas, game: &Game, current_offset: f64) {
     let w = c.width;
     let line = tr!(
@@ -213,7 +207,6 @@ pub fn draw_by_sight(c: &mut Canvas, game: &Game, current_offset: f64) {
             tr!("current {what} {current_offset:+.0} ms   waiting for hits...", "現在の{what} {current_offset:+.0} ms   入力待ち…", "Текущая {what} {current_offset:+.0} мс   ожидание ударов…"; [] [what, current_offset])
         }
     };
-    // Wide enough for its lines (wider when text comes out bigger), within the screen.
     let widest = Canvas::text_width(8.0, line).max(Canvas::text_width(9.0, &status)) + 40.0;
     let bw = widest.max(500.0).min(w - 32.0);
     c.round_rect(
@@ -252,7 +245,6 @@ pub fn draw_by_sight(c: &mut Canvas, game: &Game, current_offset: f64) {
         rgba(0xFFD34D, 1.0),
         &Canvas::fit(size, room, &status),
     );
-    // Above the playfield size readout in the bottom-right corner.
     c.text_centered(
         w / 2.0,
         448.0,
