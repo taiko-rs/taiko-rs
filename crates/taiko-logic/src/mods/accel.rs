@@ -1,4 +1,4 @@
-use super::{Mod::Brake, ModDef};
+use super::{Mod::Brake, ModDef, ScrollCurve};
 
 pub(super) const DEF: ModDef = ModDef {
     acronym: "AC",
@@ -7,5 +7,6 @@ pub(super) const DEF: ModDef = ModDef {
     multiplier: 1.04,
     shuffle_cost: Some(1),
     conflicts: &[Brake],
+    scroll_curve: Some(ScrollCurve::Accel),
     ..ModDef::DEFAULT
 };

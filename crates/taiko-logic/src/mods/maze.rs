@@ -1,3 +1,5 @@
+use crate::sim::RailShape;
+
 use super::{
     Mod::{
         Crossfire, Echo, Elbow, Loop, Mania, Maze, Multiverse, Shapeshift, Spin, Spiral, UTurn,
@@ -16,5 +18,6 @@ pub(super) const DEF: ModDef = ModDef {
         Zigzag, UTurn, Spiral, Loop, Elbow, Maze, Shapeshift, Mania, Spin, Multiverse, Crossfire,
         Echo,
     ],
+    rail_shape: Some(RailShape::Maze),
     ..ModDef::DEFAULT
 };

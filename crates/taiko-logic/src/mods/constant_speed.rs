@@ -1,6 +1,6 @@
 use super::{
     Mod::{AntiSv, HyperSv},
-    ModDef,
+    ModDef, SpeedBake,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -12,5 +12,6 @@ pub(super) const DEF: ModDef = ModDef {
     // The map's own speeds are what these bend, so they don't mix with each other or with one
     // speed for everything.
     conflicts: &[AntiSv, HyperSv],
+    speed_bake: SpeedBake::CONSTANT_SPEED,
     ..ModDef::DEFAULT
 };

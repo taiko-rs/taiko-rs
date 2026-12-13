@@ -102,84 +102,110 @@ pub(crate) fn main_velocity(map: &Beatmap) -> f64 {
         .unwrap_or(1.0)
         .max(0.01)
 }
-pub(crate) fn bake_speeds(map: &mut Beatmap, mods: Mods) {
-    let main = main_velocity(map);
-    let first = map.notes.first().map(|n| n.time).unwrap_or(0.0);
-    let end = map.notes.iter().map(|n| n.end_time).fold(0.0, f64::max);
-    let sections = roulette_sections(map);
-    let bars = map.barlines.clone();
-    let cps = map.control_points.clone();
-    let at = |v: f64, t: f64| -> f64 {
-        let side = if v < 0.0 { -1.0 } else { 1.0 };
-        let mut v = if mods.has(Mod::ConstantSpeed) {
-            main
-        } else {
-            v.abs()
-        };
-        if mods.has(Mod::AntiSv) {
-            v = (main * main / v).clamp(main / 10.0, main * 10.0);
-        }
-        if mods.has(Mod::HyperSv) {
-            v = (v * v / main).clamp(main / 10.0, main * 10.0);
-        }
-        let cp = beatmap::control_point_at(&cps, t);
-        if mods.has(Mod::Crescendo) {
-            v *= 0.8 + 0.8 * ((t - first) / (end - first).max(1.0)).clamp(0.0, 1.0);
-        }
-        if mods.has(Mod::Drop) && cp.kiai {
-            v *= 1.4;
-        }
-        if mods.has(Mod::Gearbox)
-            && let Some((_, start, _)) = bar_at(&bars, t, 1.0)
-        {
-            v *= 1.0
-                + 0.15
-                    * ((t - start) / cp.beat_length + 0.01)
-                        .floor()
-                        .clamp(0.0, 7.0);
-        }
-        if mods.has(Mod::Roulette) {
-            let i = sections.partition_point(|s| s.0 <= t + 1.0);
-            v *= i.checked_sub(1).map_or(1.0, |i| sections[i].1);
-        }
-        if mods.has(Mod::Swing) {
-            v *= 1.0 + 0.15 * (std::f64::consts::TAU * cp.beat_phase(t)).cos();
-        }
-        side * v
-    };
-    for b in &mut map.barlines {
-        b.velocity = at(b.velocity, b.time);
+pub(crate) fn bake_speeds(map: &mut Beatmap, pipeline: &ModPipeline) {
+    let bake = pipeline.speed_bake();
+    if bake == 0 {
+        return;
     }
-    for n in map.notes.iter_mut().chain(&mut map.fakes) {
-        n.velocity = at(n.velocity, n.time);
+    if bake & crate::mods::SpeedBake::POINT_MASK != 0 {
+        let main = main_velocity(map);
+        let first = map.notes.first().map(|n| n.time).unwrap_or(0.0);
+        let end = map.notes.iter().map(|n| n.end_time).fold(0.0, f64::max);
+        let sections = if bake & crate::mods::SpeedBake::ROULETTE != 0 {
+            roulette_sections(map)
+        } else {
+            Vec::new()
+        };
+        let bars = if bake & crate::mods::SpeedBake::GEARBOX != 0 {
+            map.barlines.clone()
+        } else {
+            Vec::new()
+        };
+        let cps = map.control_points.clone();
+        let at = |v: f64, t: f64| -> f64 {
+            let side = if v < 0.0 { -1.0 } else { 1.0 };
+            let mut v = if bake & crate::mods::SpeedBake::CONSTANT_SPEED != 0 {
+                main
+            } else {
+                v.abs()
+            };
+            if bake & crate::mods::SpeedBake::ANTI_SV != 0 {
+                v = (main * main / v).clamp(main / 10.0, main * 10.0);
+            }
+            if bake & crate::mods::SpeedBake::HYPER_SV != 0 {
+                v = (v * v / main).clamp(main / 10.0, main * 10.0);
+            }
+            let cp = beatmap::control_point_at(&cps, t);
+            if bake & crate::mods::SpeedBake::CRESCENDO != 0 {
+                v *= 0.8 + 0.8 * ((t - first) / (end - first).max(1.0)).clamp(0.0, 1.0);
+            }
+            if bake & crate::mods::SpeedBake::DROP != 0 && cp.kiai {
+                v *= 1.4;
+            }
+            if bake & crate::mods::SpeedBake::GEARBOX != 0
+                && let Some((_, start, _)) = bar_at(&bars, t, 1.0)
+            {
+                v *= 1.0
+                    + 0.15
+                        * ((t - start) / cp.beat_length + 0.01)
+                            .floor()
+                            .clamp(0.0, 7.0);
+            }
+            if bake & crate::mods::SpeedBake::ROULETTE != 0 {
+                let i = sections.partition_point(|s| s.0 <= t + 1.0);
+                v *= i.checked_sub(1).map_or(1.0, |i| sections[i].1);
+            }
+            if bake & crate::mods::SpeedBake::SWING != 0 {
+                v *= 1.0 + 0.15 * (std::f64::consts::TAU * cp.beat_phase(t)).cos();
+            }
+            side * v
+        };
+        for b in &mut map.barlines {
+            b.velocity = at(b.velocity, b.time);
+        }
+        for n in map.notes.iter_mut().chain(&mut map.fakes) {
+            n.velocity = at(n.velocity, n.time);
+        }
+    }
+    if bake & crate::mods::SpeedBake::HIT_MASK == 0 {
+        return;
     }
     let hits: Vec<usize> = (0..map.notes.len())
         .filter(|&i| matches!(map.notes[i].kind, Kind::Don | Kind::Kat))
         .collect();
-    let gaps: Vec<f64> = (0..hits.len())
-        .map(|k| {
-            let prev = k
-                .checked_sub(1)
-                .map(|j| map.notes[hits[k]].time - map.notes[hits[j]].time);
-            let next = hits
-                .get(k + 1)
-                .map(|&j| map.notes[j].time - map.notes[hits[k]].time);
-            match (prev, next) {
-                (Some(a), Some(b)) => a.min(b),
-                (a, b) => a.or(b).unwrap_or(250.0),
-            }
-            .clamp(15.0, 4000.0)
-        })
-        .collect();
-    let typical = {
-        let mut g = gaps.clone();
-        g.sort_by(f64::total_cmp);
-        g.get(g.len() / 2).copied().unwrap_or(250.0)
+    let (gaps, typical) = if bake & crate::mods::SpeedBake::EVEN != 0 {
+        let gaps: Vec<f64> = (0..hits.len())
+            .map(|k| {
+                let prev = k
+                    .checked_sub(1)
+                    .map(|j| map.notes[hits[k]].time - map.notes[hits[j]].time);
+                let next = hits
+                    .get(k + 1)
+                    .map(|&j| map.notes[j].time - map.notes[hits[k]].time);
+                match (prev, next) {
+                    (Some(a), Some(b)) => a.min(b),
+                    (a, b) => a.or(b).unwrap_or(250.0),
+                }
+                .clamp(15.0, 4000.0)
+            })
+            .collect();
+        let typical = {
+            let mut g = gaps.clone();
+            g.sort_by(f64::total_cmp);
+            g.get(g.len() / 2).copied().unwrap_or(250.0)
+        };
+        (gaps, typical)
+    } else {
+        (Vec::new(), 250.0)
     };
-    let flow = flows(map);
+    let flow = if bake & crate::mods::SpeedBake::SNAP_SPEED != 0 {
+        flows(map)
+    } else {
+        Vec::new()
+    };
     for (k, &i) in hits.iter().enumerate() {
         let n = &mut map.notes[i];
-        if mods.has(Mod::SnapSpeed) {
+        if bake & crate::mods::SpeedBake::SNAP_SPEED != 0 {
             n.velocity *= match flow[i] {
                 3 => 0.8,
                 6 | 12 => 1.25,
@@ -187,13 +213,13 @@ pub(crate) fn bake_speeds(map: &mut Beatmap, mods: Mods) {
                 _ => 1.0,
             };
         }
-        if mods.has(Mod::Split) {
+        if bake & crate::mods::SpeedBake::SPLIT != 0 {
             n.velocity *= if n.kind == Kind::Don { 1.2 } else { 0.85 };
         }
-        if mods.has(Mod::Leapfrog) {
+        if bake & crate::mods::SpeedBake::LEAPFROG != 0 {
             n.velocity *= if k % 2 == 0 { 1.25 } else { 0.8 };
         }
-        if mods.has(Mod::Even) {
+        if bake & crate::mods::SpeedBake::EVEN != 0 {
             n.velocity *= (typical / gaps[k]).clamp(0.4, 2.5);
         }
     }
@@ -305,8 +331,12 @@ pub fn hash01(t: f64) -> f64 {
     x ^= x >> 31;
     (x >> 11) as f64 / (1u64 << 53) as f64
 }
-pub(crate) fn shape_order(map: &Beatmap, mods: Mods, setup: shapeshift::Config) -> Vec<u8> {
-    if !mods.has(Mod::Shapeshift) {
+pub(crate) fn shape_order(
+    map: &Beatmap,
+    pipeline: &ModPipeline,
+    setup: shapeshift::Config,
+) -> Vec<u8> {
+    if !pipeline.has_shapeshift() {
         return Vec::new();
     }
     let m = &map.meta;
@@ -317,18 +347,24 @@ pub(crate) fn shape_order(map: &Beatmap, mods: Mods, setup: shapeshift::Config) 
 }
 /// Effective speed profile for `map` with `mods` and `rate` (clamped to `0.25..=4.0`).
 pub fn speed_for(map: &Beatmap, mods: Mods, rate: f64) -> Speed {
-    if mods.wind().is_none() {
+    let pipeline = ModPipeline::build(mods);
+    if pipeline.wind_factor().is_none() {
         return Speed::constant(rate);
     }
     let mut map = map.clone();
-    apply_to_map(&mut map, mods, 0, Default::default());
+    apply_to_map(&mut map, &pipeline, 0, Default::default());
     let first = map.notes.first().map(|n| n.time).unwrap_or(0.0);
     let end = map.notes.iter().map(|n| n.end_time).fold(0.0, f64::max);
     Speed::for_play(mods, rate.clamp(0.25, 4.0), first, end)
 }
-pub(crate) fn apply_to_map(map: &mut Beatmap, mods: Mods, seed: u64, half: crate::mods::HalfRule) {
+pub(crate) fn apply_to_map(
+    map: &mut Beatmap,
+    pipeline: &ModPipeline,
+    seed: u64,
+    half: crate::mods::HalfRule,
+) {
     let hit = |n: &beatmap::Note| matches!(n.kind, Kind::Don | Kind::Kat);
-    if mods.has(Mod::Half) {
+    if pipeline.has_half() {
         let points = &map.control_points;
         let beat_at = |t: f64| {
             let k = points.partition_point(|p| p.time <= t).saturating_sub(1);
@@ -362,28 +398,10 @@ pub(crate) fn apply_to_map(map: &mut Beatmap, mods: Mods, seed: u64, half: crate
             b.notes.retain(|_| *kept_iter.next().unwrap_or(&true));
         }
     }
-    for n in map.notes.iter_mut().filter(|n| hit(n)) {
-        if mods.has(Mod::Swap) {
-            n.kind = if n.kind == Kind::Don {
-                Kind::Kat
-            } else {
-                Kind::Don
-            };
-        }
-        if mods.has(Mod::Random) {
-            // Seed 0 reproduces legacy unseeded Random coloring for old replays.
-            n.kind = if random_don(n.time, seed) {
-                Kind::Don
-            } else {
-                Kind::Kat
-            };
-        }
-        if mods.has(Mod::NoFinishers) {
-            n.big = false;
-        }
-        if mods.has(Mod::AllBig) {
-            n.big = true;
+    if pipeline.has_note_transforms() {
+        for n in map.notes.iter_mut().filter(|n| hit(n)) {
+            pipeline.transform_hit_note(&mut n.kind, &mut n.big, n.time, seed);
         }
     }
-    bake_speeds(map, mods);
+    bake_speeds(map, pipeline);
 }

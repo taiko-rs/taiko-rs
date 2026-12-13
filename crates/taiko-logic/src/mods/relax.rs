@@ -1,6 +1,6 @@
 use super::{
     Mod::{ActiveHealth, Alternate, Autoplay, NoFail, Perfect, SuddenDeath},
-    ModDef,
+    ModDef, ModRule,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -18,5 +18,6 @@ pub(super) const DEF: ModDef = ModDef {
         Alternate,
     ],
     in_defense: false,
+    rules: ModRule::RELAX,
     ..ModDef::DEFAULT
 };

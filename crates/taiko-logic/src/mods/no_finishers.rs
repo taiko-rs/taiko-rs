@@ -1,4 +1,4 @@
-use super::{Mod::AllBig, ModDef};
+use super::{MapHook, Mod::AllBig, ModDef};
 
 pub(super) const DEF: ModDef = ModDef {
     acronym: "NB",
@@ -7,5 +7,6 @@ pub(super) const DEF: ModDef = ModDef {
     multiplier: 0.9,
     shuffle_cost: Some(0),
     conflicts: &[AllBig],
+    map_hooks: MapHook::NO_FINISHERS,
     ..ModDef::DEFAULT
 };

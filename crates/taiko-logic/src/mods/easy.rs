@@ -7,5 +7,8 @@ pub(super) const DEF: ModDef = ModDef {
     multiplier: 0.5,
     shuffle_cost: Some(-2),
     conflicts: &[HardRock],
+    od_hook: Some(|od| od * 0.5),
+    hp_hook: Some(|hp| hp * 0.5),
+    scroll_mult: Some(0.8),
     ..ModDef::DEFAULT
 };
