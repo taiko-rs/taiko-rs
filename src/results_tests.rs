@@ -1136,7 +1136,7 @@ fn fresh_results() -> ui::Results {
 }
 
 fn draw_step(r: &ui::Results, width: f32, dt_ms: f32) -> Canvas {
-    render::set_animations(true);
+    render::set_frame_theme(Some(render::Theme::DEFAULT));
     let mut c = Canvas {
         width,
         dt_ms,
@@ -1332,7 +1332,7 @@ fn results_hotkeys_work_immediately_at_t0_during_entrance() {
 fn vote_button_hover_interpolates_smoothly_over_dt() {
     use crate::hit::Hit;
     use crate::style::tone;
-    render::set_animations(true);
+    render::set_frame_theme(Some(render::Theme::DEFAULT));
     let r = full_results();
     let mut r = r;
     r.vote_on = Some(crate::online::PlayedMap {
