@@ -1,10 +1,3 @@
-//! The mapping session's panel, opened from its menu-bar button: what we may edit here, then
-//! tabs for who is in the session, who maps what (each difficulty, or the parts of a collab
-//! one), the chat and the review comments. It sits beside the preview, under the mode bar and
-//! above the timeline, and nothing under it reacts to the mouse while it is open. The host's
-//! buttons say what they do in words; the ones that can't be undone (kicking, ending) ask for
-//! a second click. The others' places and parts also show along the whole-song bar.
-
 use std::time::{Duration, Instant};
 
 use super::{Btn, Field, View, inside};
@@ -17,20 +10,14 @@ use super::collab::{
     AMBER, Armed, CollabAct, FREE_TO, GivePick, Say, VIOLET, mode_name, rights_text, short_time,
 };
 
-/// The panel's width.
 pub(super) const PANEL_W: f32 = 236.0;
-/// Its inner margin.
 const PAD: f32 = 6.0;
 const TITLE: f32 = 7.0;
 const TEXT: f32 = 6.0;
 const SMALL: f32 = 5.0;
-/// A player's or a difficulty's row.
 const ROW: f32 = 18.0;
-/// A small button's height.
 const BTN_H: f32 = 10.0;
-/// A line of a chat message or a comment.
 const TALK_LINE: f32 = 7.0;
-/// A second click on a button that asks for one counts this long.
 pub(super) const ARMED_FOR: Duration = Duration::from_secs(4);
 
 const GREEN: u32 = 0x8fe3a0;
@@ -38,23 +25,16 @@ const GREY: u32 = 0x9a9ab0;
 const DIM: u32 = 0x6e6e84;
 const RED: u32 = 0xe2575f;
 
-/// How a panel button looks.
 #[derive(Clone, Copy, PartialEq)]
 enum Look {
     Plain,
-    /// The thing to press (violet).
     Main,
-    /// Kicking, ending: red once a click armed it.
-    Danger {
-        armed: bool,
-    },
+    Danger { armed: bool },
 }
 
-/// What the panel draws into: the buttons and tips it adds, the rows' clip.
 struct Ui {
     buttons: Vec<([f32; 4], Btn)>,
     tips: Vec<([f32; 4], String)>,
-    /// The scrolling body: buttons outside it aren't clickable.
     body: [f32; 4],
 }
 
@@ -74,8 +54,6 @@ impl Ui {
         self.tips.push((r, text));
     }
 
-    /// A button with a word on it, sized to `w` (or to the word when `w` is 0); returns its
-    /// rect.
     #[allow(clippy::too_many_arguments)]
     fn button(
         &mut self,
@@ -121,8 +99,6 @@ impl Ui {
         r
     }
 
-    /// A box ticked or not, with what it does beside it, and a line under it saying more;
-    /// the whole of it is the button. Returns its height.
     #[allow(clippy::too_many_arguments)]
     fn toggle(
         &mut self,
@@ -150,7 +126,6 @@ impl Ui {
             1.0,
         );
         if on {
-            // A tick.
             c.rect(x + 2.5, y + 5.0, 1.5, 2.0, rgba(0x0e0e16, 1.0));
             c.rect(x + 3.5, y + 6.0, 1.5, 1.5, rgba(0x0e0e16, 1.0));
             c.rect(x + 4.5, y + 3.0, 1.5, 4.0, rgba(0x0e0e16, 1.0));
@@ -176,7 +151,6 @@ impl Ui {
     }
 }
 
-/// A role in words.
 fn role_name(r: Role) -> &'static str {
     match r {
         Role::Host => tr!("Host", "ホスト", "Хост"),
@@ -186,7 +160,6 @@ fn role_name(r: Role) -> &'static str {
     }
 }
 
-/// A part's end in words (`end`: the song's length).
 fn part_end(to: f64, end: f64) -> String {
     if to >= end {
         tr!("end", "最後", "конец").to_string()
@@ -195,7 +168,6 @@ fn part_end(to: f64, end: f64) -> String {
     }
 }
 
-/// What a player does in the session, for their row: their work, where they are.
 fn activity(s: &Session, who: u32, end: f64, now: f64) -> (String, bool) {
     let Some(p) = s.participant(who) else {
         return (String::new(), false);
@@ -289,26 +261,20 @@ fn activity(s: &Session, who: u32, end: f64, now: f64) -> (String, bool) {
     (text, short)
 }
 
-/// A line of the chat or notes: its colour, its text, the map time it links to, and for a
-/// note its id and whether it's resolved.
 type TalkLine = (u32, String, Option<f64>, Option<(u64, bool)>);
 
 impl View {
-    /// Whether the mouse is over the open session panel: nothing under it hovers or tips.
     pub(super) fn over_session_panel(&self) -> bool {
         self.picking_mode && inside(self.session_win, self.mouse.0, self.mouse.1)
     }
 
-    /// The wheel over the panel scrolls its list.
-    /// The chat counts back from its newest line, so the wheel turns the other way there.
     pub(super) fn scroll_session_panel(&mut self, notches: i32) {
         let chat = self.collab.as_ref().is_some_and(|s| s.tab == Tab::Chat);
+        // Chat counts back from the newest line at the bottom, so wheel direction is inverted.
         let step = notches as f32 * ROW * if chat { -1.0 } else { 1.0 };
         self.panel_scroll = (self.panel_scroll - step).max(0.0);
     }
 
-    /// The session's panel, under the mode bar on the right, its button `chip` up in the
-    /// menu bar.
     pub(super) fn draw_session_panel(&mut self, c: &mut Canvas, chip: [f32; 4]) {
         let end = self.end_ms();
         let Some(s) = self.collab.as_ref() else {
@@ -320,7 +286,6 @@ impl View {
         let h = (self.layout.timeline[1] - 3.0 - y).max(120.0);
         self.session_win = [x, y, w, h];
         self.panel_tips_from = self.tips.len();
-        // A shadow, then the panel, solid: what is under it doesn't show through.
         c.round_rect(
             [x + 2.0, y + 3.0],
             [w, h],
@@ -343,7 +308,6 @@ impl View {
             tips: Vec::new(),
             body: [x, y, w, h],
         };
-        // What kind of session, which set, who is on.
         c.circle(
             x + PAD + 2.5,
             y + 9.0,
@@ -421,7 +385,6 @@ impl View {
                 .to_string(),
             );
         }
-        // What we may do here, in a coloured box.
         let (said, col) = match rights_text(s, end) {
             Some((t, true)) => (t, GREEN),
             Some((t, false)) => (t, AMBER),
@@ -450,7 +413,6 @@ impl View {
                 l,
             );
         }
-        // The tabs.
         let tabs_y = box_y + box_h + 4.0;
         let open_notes = s
             .state
@@ -484,7 +446,6 @@ impl View {
                 format!("{} {open_notes}", tr!("Notes", "メモ", "Замеч.")),
             ),
         ];
-        // Each tab as wide as its word, the room left shared out.
         let words: Vec<f32> = tabs
             .iter()
             .map(|(_, l)| Canvas::text_width(5.5, l) + 6.0)
@@ -548,13 +509,11 @@ impl View {
             Tab::Notes => self.draw_talk_tab(c, &mut ui, body, Say::Note),
         };
         c.clip_since(shapes, body[0], body[1], body[2], body[3]);
-        // Scrolled no further than the list goes.
         let most = (used - body[3]).max(0.0);
         self.panel_scroll = self.panel_scroll.min(most);
         if most > 0.0 {
             let track = body[3];
             let bar = (track * body[3] / used).max(8.0);
-            // The chat is scrolled back from its newest line, at the bottom.
             let back = self.panel_scroll / most;
             let frac = if tab == Tab::Chat { 1.0 - back } else { back };
             let at = body[1] + (track - bar) * frac;
@@ -564,9 +523,6 @@ impl View {
         self.tips.extend(ui.tips);
     }
 
-    /// Who is in the session: their colour, name, what they do and where; a click follows
-    /// them. The host changes a player's role and kicks from their row, and ends the session
-    /// below. Returns the height the list takes.
     fn draw_people_tab(&mut self, c: &mut Canvas, ui: &mut Ui, body: [f32; 4], end: f64) -> f32 {
         let Some(s) = self.collab.as_ref() else {
             return 0.0;
@@ -624,7 +580,6 @@ impl View {
                 rgba(if short { AMBER } else { GREY }, alpha),
                 &Canvas::fit(SMALL, name_w, &what),
             );
-            // A click on the row follows them (the host's buttons on it stay theirs).
             if !me && p.online {
                 ui.push(row, CollabAct::Follow(p.id));
                 ui.tip(
@@ -715,10 +670,6 @@ impl View {
         ry - top
     }
 
-    /// Who maps what. Guest difficulties and reviews: each difficulty, who has it and in what
-    /// state, a button to open it, and the host's buttons to give it out, lock it and mark it
-    /// final. A collab: the open difficulty's parts, the host's button that gives the next
-    /// one, and the switches for mapping anywhere and locking; then the other difficulties.
     fn draw_work_tab(&mut self, c: &mut Canvas, ui: &mut Ui, body: [f32; 4], end: f64) -> f32 {
         let Some(s) = self.collab.as_ref() else {
             return 0.0;
@@ -739,7 +690,6 @@ impl View {
             .map(|p| (p.id, p.name.clone(), p.colour))
             .collect();
         let pick = self.give_pick;
-        // The names to give something to, under the button that asked.
         let picker = |c: &mut Canvas,
                       ui: &mut Ui,
                       ry: &mut f32,
@@ -1121,8 +1071,6 @@ impl View {
         ry - top
     }
 
-    /// The chat, or the open difficulty's review comments, newest at the bottom, over the box
-    /// to type in. A time written in a line is a link to it; a comment's button resolves it.
     fn draw_talk_tab(&mut self, c: &mut Canvas, ui: &mut Ui, body: [f32; 4], to: Say) -> f32 {
         let Some(s) = self.collab.as_ref() else {
             return 0.0;
@@ -1181,8 +1129,6 @@ impl View {
             };
             c.text(x, by + 2.0, SMALL, rgba(GREY, 1.0), empty);
         }
-        // Every message whole, wrapped to the panel. The chat keeps to its newest line (the
-        // wheel goes back in it), the comments read from the first (open ones lead).
         let list_bottom = by + bh - 15.0;
         let list_h = list_bottom - by;
         let me_host = s.state.host == s.me;
@@ -1203,7 +1149,6 @@ impl View {
         let most = (content - list_h).max(0.0);
         let scroll = self.panel_scroll.min(most);
         let mut iy = match to {
-            // Scrolled back by `scroll` from the newest line; a short chat starts at the top.
             Say::Chat if content > list_h => list_bottom - content + scroll,
             Say::Chat => by,
             Say::Note => by - scroll,
@@ -1302,7 +1247,6 @@ impl View {
         content + (bh - list_h)
     }
 
-    /// A small square that is ticked when `on`: a review comment's done mark.
     fn draw_tick(&self, c: &mut Canvas, ui: &mut Ui, r: [f32; 4], on: bool, act: CollabAct) {
         let hot = c.hovered(r[0], r[1], r[2], r[3]);
         c.round_rect(
@@ -1328,7 +1272,6 @@ impl View {
         ui.push(r, act);
     }
 
-    /// The box to type a chat line or a comment in: what is typed, or a hint to click.
     fn draw_say(&self, c: &mut Canvas, ui: &mut Ui, r: [f32; 4], to: Say) {
         let typed = self.typed_line(Field::Say(to));
         c.round_rect(
@@ -1358,7 +1301,6 @@ impl View {
                 0x8a8aa0,
             ),
         };
-        // The end of a long line stays in sight while typing.
         let mut shown = text.as_str();
         while Canvas::text_width(SMALL, shown) > r[2] - 6.0 && !shown.is_empty() {
             let cut = shown.char_indices().nth(1).map_or(shown.len(), |(i, _)| i);
@@ -1368,9 +1310,6 @@ impl View {
         ui.push(r, CollabAct::Say(to));
     }
 
-    /// Along the whole-song bar in a session: the open difficulty's parts in their mappers'
-    /// colours on its top edge, and where each of the others is (a line in their colour, dim
-    /// when they are on another difficulty); hovering one says who.
     pub(super) fn draw_collab_overview(&mut self, c: &mut Canvas, end: f64) {
         let Some(s) = self.collab.as_ref() else {
             return;
@@ -1399,7 +1338,6 @@ impl View {
                 h + 3.0,
                 rgba(col, if here { 1.0 } else { 0.45 }),
             );
-            // A notch on top to grab the eye.
             c.rect(
                 rx - 2.0,
                 y - 3.0,
@@ -1420,7 +1358,6 @@ impl View {
         self.tips.extend(tips);
     }
 
-    /// The parts button's stretch (ms, `from..to`) and whether it comes from selected notes.
     fn part_range_and_source(&self) -> (f64, f64, bool) {
         let selected = self
             .ed
@@ -1432,8 +1369,6 @@ impl View {
         (from, to, selected)
     }
 
-    /// Whether a click on a button that asks twice (kicking, ending) is the second one; the
-    /// first only arms it.
     pub(super) fn confirmed(&mut self, what: Armed) -> bool {
         let now = Instant::now();
         match self.armed {

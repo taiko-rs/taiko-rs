@@ -1,11 +1,3 @@
-//! A mapping session on the editor's screen: who is in it (a panel under the menu bar's session
-//! button, never over the preview),
-//! where the others are on the timeline (their playheads, pointers and selections in their
-//! colours), the collab parts of the open difficulty along the ruler, and following someone.
-//! None of it is drawn, and nothing here runs, while editing alone. It also keeps the session's
-//! connection: what the server sends goes to the session, our edits and place go out, and a
-//! dropped connection is resumed.
-
 use std::time::{Duration, Instant};
 
 use super::strip::STRIP;
@@ -18,8 +10,6 @@ use crate::render::rgba;
 use taiko_proto::mapping::{Document, HostCmd, Link, LinkEvent, MapUp, Mode, Part, Role};
 use taiko_proto::online::Request;
 
-/// How to connect to the session again: the server, our token, the session and our epoch, and
-/// when to try next.
 pub struct Relink {
     pub server: String,
     pub token: String,
@@ -28,118 +18,77 @@ pub struct Relink {
     pub retry_at: Option<Instant>,
 }
 
-/// A session the editor was left in on purpose (not kicked, not ended): the game shows it in
-/// the menus and joins it again on a click, into the same folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LeftSession {
     pub session: u64,
     pub title: String,
-    /// The set's folder here.
     pub dir: std::path::PathBuf,
-    /// The difficulty that was open: going back opens it again.
     pub diff: u32,
 }
 
-/// A chat line out of sight shows under the session's button this long.
 pub(super) const CHAT_POPUP_FOR: Duration = Duration::from_secs(6);
 
-/// A refused edit keeps its reason over the timeline this long.
 pub(super) const REFUSED_FOR: Duration = Duration::from_secs(5);
-/// The card over the timeline shakes this long after a refused edit, to catch the eye.
 const SHAKE_FOR: f32 = 0.6;
-/// Asking the host again waits this long, so a few clicks don't flood the chat.
 const ASK_AGAIN_AFTER: Duration = Duration::from_secs(30);
 
-/// A dropped connection is tried again after this long.
 const RETRY: Duration = Duration::from_secs(2);
 
-/// The longest chat line or review comment the server takes (characters).
+/// Maximum character length accepted by the server per chat message or comment.
 pub const SAY_MAX: usize = 500;
 
-/// Where a typed line goes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Say {
     Chat,
-    /// A review comment on the open difficulty at the playhead.
     Note,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CollabAct {
-    /// Keep to this player's playhead, or stop (pressed again).
     Follow(u32),
-    /// Colour the notes by who made them.
     ByAuthor,
-    /// The menu bar's "Mapping session" button (only on a server that runs them): opens the
-    /// session window, or closes it.
     Start,
-    /// Picks this kind of session in the window.
     Pick(Mode),
-    /// Start this kind of session.
     StartAs(Mode),
-    /// What the panel shows.
     Tab(Tab),
-    /// Opens the panel on its chat (the popup of a new line).
     ShowChat,
-    /// Opens the panel on who maps what (a click on the card that says we can't map here).
     ShowWork,
-    /// Asks the host in the chat for something to map: a part, a difficulty, or the mapper's
-    /// role.
     AskHost,
-    /// Type a chat line or a comment.
     Say(Say),
-    /// Go to this map time (ms), from a time written in chat or a comment.
+    /// Map time in ms.
     Seek(i64),
-    /// Resolve a review comment, or open it again.
     Resolve(u64),
-    /// Take a review comment down (its author, or the host).
     DeleteNote(u64),
-    /// Host: the next role for this player (mapper, modder, viewer).
     Role(u32),
-    /// Host: takes this player out of the session (on a second click).
     Kick(u32),
-    /// Host: opens (or shuts) the list of mappers to give something to.
     Picker(GivePick),
-    /// Host: a difficulty to this mapper as their guest difficulty, or to nobody.
-    GiveDiff { diff: u32, to: Option<u32> },
-    /// Host: the selected notes' stretch of the open difficulty to this player as a part (with
-    /// none selected, from the playhead to the end).
+    GiveDiff {
+        diff: u32,
+        to: Option<u32>,
+    },
     GivePart(u32),
-    /// Host: takes back the open difficulty's part at this place in its list.
     RemovePart(u32),
-    /// Host: every mapper maps anywhere in the open difficulty (outside the parts given to
-    /// people), or only in their own parts again.
     Free,
-    /// Host: only the host edits this difficulty, or everyone with rights again.
     Lock(u32),
-    /// Host: this guest difficulty is taken as final (and locked), or not any more.
     Final(u32),
-    /// Opens another difficulty of the session here.
     OpenDiff(u32),
-    /// Host: ends the session for everyone (on a second click).
     Close,
 }
 
-/// What the host's list of mappers gives out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GivePick {
     Diff(u32),
     Part,
 }
 
-/// A button that asks for a second click before it acts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Armed {
     Kick(u32),
     Close,
 }
 
-/// Where an open part spanning the whole song ends (ms): far past any song, and finite, as the
-/// server wants part bounds.
 pub(super) const FREE_TO: f64 = 86_400_000.0;
 
-/// The parts of a difficulty once `from..to` goes to `who` (`None`: open, every mapper's):
-/// what overlapped it is cut away.
 fn with_part(parts: &[Part], from: f64, to: f64, who: Option<u32>) -> Vec<Part> {
     let mut out = Vec::new();
     for p in parts {
@@ -171,8 +120,6 @@ fn with_part(parts: &[Part], from: f64, to: f64, who: Option<u32>) -> Vec<Part> 
     out
 }
 
-/// The parts with every mapper free to map: the parts given to people stay theirs, and the rest
-/// of the song becomes open parts; or (`free` false) only the parts given to people are left.
 fn freed(parts: &[Part], free: bool) -> Vec<Part> {
     let mut given: Vec<Part> = parts
         .iter()
@@ -222,7 +169,6 @@ pub(super) fn mode_name(m: Mode) -> &'static str {
     }
 }
 
-/// What a kind of session is for, in a line or two.
 fn mode_about(m: Mode) -> &'static str {
     match m {
         Mode::Collab => tr!(
@@ -243,7 +189,6 @@ fn mode_about(m: Mode) -> &'static str {
     }
 }
 
-/// A small triangle pointing down (up when `open`), centred on `x`, `y`.
 fn caret(c: &mut Canvas, x: f32, y: f32, open: bool) {
     for i in 0..3 {
         let row = (if open { 2 - i } else { i }) as f32;
@@ -252,19 +197,14 @@ fn caret(c: &mut Canvas, x: f32, y: f32, open: bool) {
     }
 }
 
-/// The colour of mapping sessions.
 pub(super) const VIOLET: u32 = 0x8c7cf0;
-/// What can't be done yet, in the session panel.
 pub(super) const AMBER: u32 = 0xffc66b;
 
-/// A song time as minutes and seconds (`1:05`).
 pub(super) fn short_time(ms: f64) -> String {
     let s = (ms.max(0.0) / 1000.0).round() as u64;
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// What we may edit in the open difficulty, in a line for the session panel (`end`: the song's
-/// length, ms), and whether we may edit anything there; `None` for the host, who edits all.
 pub(super) fn rights_text(s: &Session, end: f64) -> Option<(String, bool)> {
     let diff = s.diff_name(s.sync.open()).to_string();
     let rights = s.rights();
@@ -280,7 +220,6 @@ pub(super) fn rights_text(s: &Session, end: f64) -> Option<(String, bool)> {
             tr!("You map {diff}", "{diff} はあなたの担当です", "{diff} — твоя сложность"; [] [diff])
         }
         Rights::Parts(parts) => {
-            // The parts given to us by name; the open ones (everyone's) in a word.
             let open = s.sync.open();
             let given: Vec<(f64, f64)> = s
                 .state
@@ -343,24 +282,19 @@ pub(super) fn rights_text(s: &Session, end: f64) -> Option<(String, bool)> {
     Some((text, rights.edits()))
 }
 
-/// What the timeline says about our rights in the open difficulty.
 pub(super) struct RightsCard {
     pub title: String,
     pub body: String,
-    /// Its button: the label and what it does.
     pub button: Option<(String, CollabAct)>,
-    /// Over the middle of the lane, where the notes go; otherwise a chip in its corner.
     pub card: bool,
 }
 
-/// `s` with its first letter a capital (the server's reasons start small).
 fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next()
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
-/// A padlock centred on (`x`, `y`), `k` times its usual size.
 fn padlock(c: &mut Canvas, x: f32, y: f32, k: f32, col: u32) {
     c.ring(x, y - 1.6 * k, 2.1 * k, rgba(col, 1.0), 0.9 * k);
     c.round_rect(
@@ -374,7 +308,6 @@ fn padlock(c: &mut Canvas, x: f32, y: f32, k: f32, col: u32) {
 }
 
 impl View {
-    /// Following someone: the playhead goes where theirs is, and the view with it.
     pub(super) fn keep_to_followed(&mut self) {
         let Some(t) = self.collab.as_ref().and_then(|s| s.followed_time()) else {
             return;
@@ -515,7 +448,6 @@ impl View {
                     });
                 }
             }
-            // The server takes it down and tells everyone; it says no to others' comments.
             CollabAct::DeleteNote(id) => {
                 if s.may_delete(id)
                     && let Some(l) = &self.link
@@ -527,21 +459,16 @@ impl View {
         }
     }
 
-    /// The open difficulty of the session, as the session lists it.
     fn open_doc(&self) -> Option<&Document> {
         let s = self.collab.as_ref()?;
         self.doc(s.sync.open())
     }
 
-    /// A difficulty of the session, as the session lists it.
     fn doc(&self, diff: u32) -> Option<&Document> {
         let s = self.collab.as_ref()?;
         s.state.documents.iter().find(|d| d.diff == diff)
     }
 
-    /// Opens another difficulty of the session here: the editor on its chart (as the session
-    /// has it, our edits not yet back on top), saving to its file in the set's folder. Our
-    /// edits on the one we leave still go out; its undo steps don't come along.
     pub(super) fn open_session_diff(&mut self, diff: u32) {
         let Some(s) = self.collab.as_mut() else {
             return;
@@ -572,8 +499,6 @@ impl View {
         self.status = tr!("{name} is open", "{name} を開きました", "Открыта {name}"; [] [name]);
     }
 
-    /// What a host's button asks of the server; `None` for the other buttons, and for
-    /// players who aren't the host.
     pub(super) fn host_cmd(&self, a: CollabAct) -> Option<HostCmd> {
         let s = self.collab.as_ref()?;
         if s.state.host != s.me {
@@ -597,10 +522,8 @@ impl View {
             }
             CollabAct::RemovePart(i) => {
                 let mut parts = doc?.parts.clone();
-                // Only a part given to someone is taken back; an open one isn't.
                 parts.get(i as usize)?.assignee?;
                 parts.remove(i as usize);
-                // Letting everyone map anywhere, the stretch becomes open with the rest.
                 HostCmd::Parts {
                     diff,
                     parts: if s.free() { freed(&parts, true) } else { parts },
@@ -610,7 +533,7 @@ impl View {
                 diff,
                 parts: freed(&doc?.parts, !s.free()),
             },
-            // Unlocking takes "final" off too: a final difficulty is a locked one.
+            // Unlocking clears final status because a final difficulty must stay locked.
             CollabAct::Lock(diff) => {
                 let d = self.doc(diff)?;
                 HostCmd::Lock {
@@ -633,10 +556,6 @@ impl View {
         Some(cmd)
     }
 
-    /// The stretch of the song the host's "part" button gives (ms, `from..to`): from the first
-    /// to the last selected note; with none selected (an empty song has none to select), from
-    /// the playhead to the end of the song, so pressing it for each mapper in turn at the
-    /// playhead splits the song between them.
     pub(super) fn part_range(&self) -> Option<(f64, f64)> {
         let selected = self
             .ed
@@ -649,7 +568,7 @@ impl View {
                 Some(r.map_or((t, t), |(a, b)| (a.min(t), b.max(t))))
             });
         Some(match selected {
-            // The last selected note belongs to the part too.
+            // +1 ms so the exclusive upper bound includes the last selected note / song end.
             Some((from, to)) => (from, to + 1.0),
             None => {
                 let from = self.ed.time.max(0.0);
@@ -658,7 +577,6 @@ impl View {
         })
     }
 
-    /// What a typed line becomes: chat, or a comment at the playhead of the open difficulty.
     pub(super) fn said(&self, to: Say, text: &str) -> Option<MapUp> {
         let text = text.trim();
         let s = self.collab.as_ref()?;
@@ -693,13 +611,10 @@ impl View {
         }
     }
 
-    /// Starting a session was asked for: the screen opens one of this kind for the set.
     pub fn take_session_request(&mut self) -> Option<Mode> {
         self.session_wanted.take()
     }
 
-    /// Into a session the game just got into (`connect::Connecting`): the editor's chart is the
-    /// session's, and the connection is the session's from here on.
     pub fn attach_session(&mut self, r: Ready, link: Link, relink: Relink) -> Result<(), String> {
         let (mut sync, mut ed) = Sync::join(&r.data, r.seq, r.me, r.epoch, r.open, r.path)?;
         for s in &r.tail {
@@ -716,22 +631,17 @@ impl View {
         self.collab = Some(Box::new(session));
         self.link = Some(link);
         self.relink = Some(relink);
-        // The panel opens on joining: who is here, and what we may edit.
         self.picking_mode = true;
         self.chat_seen = 0;
         Ok(())
     }
 
-    /// The host's say in the session (an invite, a part given to someone...).
     pub fn send_host(&self, cmd: HostCmd) {
         if let Some(l) = &self.link {
             l.send(MapUp::Host(cmd));
         }
     }
 
-    /// What friends and the website see we're editing: the map, and in a session who we're
-    /// mapping it with. It travels in the activity's map text, so every server and older game
-    /// shows it as it is.
     pub fn presence_label(&self) -> String {
         let map = self.label();
         let Some(s) = &self.collab else {
@@ -751,19 +661,17 @@ impl View {
         }
     }
 
-    /// Hosting the session open here.
     pub fn hosting(&self) -> bool {
         self.collab
             .as_ref()
             .is_some_and(|s| s.state.host == s.me && self.link.is_some())
     }
 
-    /// Whether we may invite `name` to the session now (see `Session::may_invite`).
     pub fn can_invite(&self, name: &str) -> bool {
         self.link.is_some() && self.collab.as_ref().is_some_and(|s| s.may_invite(name))
     }
 
-    /// Who left the session, to be invited back by anyone still in it (empty out of a session).
+    /// User keys of participants who left and can be re-invited; empty outside a session.
     pub fn invite_back(&self) -> Vec<String> {
         match (&self.collab, &self.link) {
             (Some(s), Some(_)) => s
@@ -774,8 +682,6 @@ impl View {
         }
     }
 
-    /// Every frame in a session: what the connection reported, our edits and place sent, and a
-    /// dropped connection resumed.
     pub(super) fn pump_session(&mut self, now: Instant) {
         if self.collab.is_none() {
             return;
@@ -806,15 +712,10 @@ impl View {
         }
     }
 
-    /// What the connection reported, taken in: the lines to send back (our edits and place
-    /// among them while connected). A lost connection is tried again a little later; being
-    /// out of step with the server, at once; the end of the session leaves the chart to edit
-    /// alone.
     pub(super) fn take_link_events(&mut self, events: Vec<LinkEvent>, now: Instant) -> Vec<MapUp> {
         let rev = self.ed.history.rev();
         let work = self.collab.as_ref().map(|s| s.work_of(s.me));
         let out = self.link_events(events, now);
-        // The others' edits are in the chart: the preview shows them now, not on our next edit.
         if self.ed.history.rev() != rev {
             self.mark_stale_remote();
         }
@@ -824,9 +725,6 @@ impl View {
         out
     }
 
-    /// The host just gave us a difficulty or a part (`before`: the difficulties we had work
-    /// in): where we can't edit, the editor goes to it, so a guest never hunts for their
-    /// difficulty; where we can, the status says what came.
     fn open_given_work(&mut self, before: &[u32]) {
         let Some(s) = self.collab.as_ref() else {
             return;
@@ -863,8 +761,6 @@ impl View {
             match ev {
                 LinkEvent::Joined { done, .. } => s.resumed(&mut self.ed, done),
                 LinkEvent::Down(d) => match s.handle(&mut self.ed, *d, t) {
-                    // A line from someone else while the chat is out of sight: it shows under
-                    // the session's button, with the message chime.
                     None if s.heard > heard => {
                         heard = s.heard;
                         let chat_in_sight = self.picking_mode && s.tab == Tab::Chat;
@@ -877,8 +773,6 @@ impl View {
                         }
                     }
                     Some(Notice::Resume) => retry = Some(now),
-                    // Why, and what we may edit after all: a refused note is taken back, so
-                    // the reason has to be plain.
                     Some(Notice::Refused(why)) => {
                         self.status = match rights_text(s, end) {
                             Some((rights, false)) => format!("{why}. {rights}"),
@@ -893,8 +787,6 @@ impl View {
                     Some(Notice::Send(lines)) => out.extend(lines),
                     None => {}
                 },
-                // Sessions live in the server's memory: after a restart the session is gone.
-                // The chart stays here, ours to save or to open a new session with.
                 LinkEvent::Refused(why) => {
                     closed = Some(why);
                     break;
@@ -906,8 +798,6 @@ impl View {
             }
         }
         if let Some(why) = closed {
-            // Everyone's work is saved here before the session goes: the map stays ours to go
-            // on with alone.
             let saved = self.save_file();
             self.picking_mode = false;
             self.collab = None;
@@ -947,8 +837,6 @@ impl View {
         out
     }
 
-    /// The last chat line that came out of sight, for a few seconds under the session's button
-    /// (`chip`): who said what. A click on it opens the chat.
     fn draw_chat_popup(&mut self, c: &mut Canvas, chip: [f32; 4]) {
         let Some(s) = self.collab.as_ref() else {
             return;
@@ -999,7 +887,6 @@ impl View {
             .push(([x, y, W, h], Btn::Collab(CollabAct::ShowChat)));
     }
 
-    /// The session to offer going back to after leaving the editor in it.
     pub(super) fn session_to_return(&self) -> Option<LeftSession> {
         let s = self.collab.as_ref()?;
         let relink = self.relink.as_ref()?;
@@ -1011,8 +898,6 @@ impl View {
         })
     }
 
-    /// The session's name on its menu-bar button: who is online, or, between connections, how
-    /// many of our edits wait to go out.
     fn session_title(&self) -> String {
         let Some(s) = self.collab.as_ref() else {
             return tr!(
@@ -1037,32 +922,25 @@ impl View {
         )
     }
 
-    /// Whether the session window (in a session: its panel) is open.
     #[cfg(test)]
     pub fn session_panel_open(&self) -> bool {
         self.picking_mode
     }
 
-    /// Presses a button of the session's panel, as a click on it does (for the screens'
-    /// snapshots, which are taken on Linux only).
     #[cfg(all(test, target_os = "linux"))]
     pub fn press_session(&mut self, a: CollabAct) {
         self.press_collab(a);
     }
 
-    /// Opens the session window, as its button does.
     #[cfg(test)]
     pub fn open_session_window(&mut self) {
         self.picking_mode = self.offers_session() || self.collab.is_some();
     }
 
-    /// Whether the editor offers to start a session: alone, on a server that runs them.
     fn offers_session(&self) -> bool {
         self.sessions && self.link.is_none() && self.collab.is_none()
     }
 
-    /// The menu bar's "Mapping session" button, its right edge at `right`: where it starts
-    /// (`None` when it isn't offered).
     pub(super) fn draw_session_button(
         &mut self,
         c: &mut Canvas,
@@ -1076,7 +954,6 @@ impl View {
         }
         let title = self.session_title();
         let label = title.as_str();
-        // Chat not read yet: a mark on the button while the panel is shut.
         let unread = self
             .collab
             .as_ref()
@@ -1099,7 +976,6 @@ impl View {
             rgba(VIOLET, if open { 1.0 } else { 0.7 }),
             1.0,
         );
-        // A pulse of the accent, as of someone live.
         c.circle(x + 7.0, h / 2.0, 2.2, rgba(VIOLET, 1.0), rgba(0, 0.0), 0.0);
         c.text(x + 12.0, 3.5, 7.0, rgba(0xffffff, 1.0), label);
         if unread {
@@ -1118,8 +994,6 @@ impl View {
         Some(x)
     }
 
-    /// The session window under its button: the kinds of session, each with what it is for,
-    /// and the button that starts the one picked.
     pub(super) fn draw_session_window(&mut self, c: &mut Canvas) {
         let Some(&(chip, _)) = self
             .buttons
@@ -1208,7 +1082,6 @@ impl View {
                 rgba(if on { VIOLET } else { 0x2c2c3c }, 1.0),
                 1.0,
             );
-            // The radio mark.
             let (rx, ry) = (r[0] + 9.0, r[1] + 9.0);
             c.circle(rx, ry, 3.5, rgba(0x0e0e16, 1.0), rgba(VIOLET, 1.0), 1.0);
             if on {
@@ -1278,17 +1151,12 @@ impl View {
         self.buttons.extend(buttons);
     }
 
-    /// The others on the timeline, in their colours: the collab parts of the open difficulty on
-    /// the ruler, notes by who made them, the notes they have selected, their pointers and
-    /// their playheads with their names.
     pub(super) fn draw_collab_timeline(&self, c: &mut Canvas, [x, y, w, h]: [f32; 4], cy: f32) {
         let Some(s) = self.collab.as_ref() else {
             return;
         };
         let (from, to) = (self.view_start, self.view_end());
         let inside = |px: f32| px >= x && px <= x + w;
-        // Where we may place no notes, dimmed: all of it while we have nothing to map here,
-        // what's outside our parts otherwise.
         let mut veil = |a: f64, b: f64| {
             let (a, b) = (self.x_of(a).max(x), self.x_of(b).min(x + w));
             if b > a {
@@ -1322,7 +1190,6 @@ impl View {
                 c.rect(a, y + RULER - 3.0, b - a, 3.0, rgba(col, 0.85));
             }
         }
-        // Review comments on the ruler: open ones bright, resolved ones dim.
         for k in s.state.comments.iter().filter(|k| k.diff == s.sync.open()) {
             let kx = self.x_of(k.time);
             if k.time >= from && k.time <= to && inside(kx) {
@@ -1366,7 +1233,6 @@ impl View {
         }
     }
 
-    /// The host's name, for what we tell or ask them.
     fn host_name(&self) -> String {
         self.collab
             .as_ref()
@@ -1377,9 +1243,6 @@ impl View {
             )
     }
 
-    /// What the timeline says about our rights, if anything: a card while we may place no
-    /// notes in the open difficulty (or one of our edits was just refused), a chip while we
-    /// only look on.
     pub(super) fn rights_card(&self) -> Option<RightsCard> {
         let s = self.collab.as_ref()?;
         let refused = self
@@ -1488,7 +1351,6 @@ impl View {
             Rights::Locked => {
                 chip(tr!("{diff} is locked", "{diff} はロック中", "{diff} закрыта"; [] [diff]))
             }
-            // We map here, but that edit wasn't ours to make: why, and where we may.
             rights => card(
                 refused?,
                 match rights {
@@ -1501,7 +1363,6 @@ impl View {
         })
     }
 
-    /// Asks the host in the chat for something to map, once a while.
     fn ask_host(&mut self) {
         if self
             .asked_host_at
@@ -1512,7 +1373,6 @@ impl View {
         let Some(text) = self.ask_line() else {
             return;
         };
-        // Not connected: `say` tells so, and we may ask again once we are.
         let connected = self.link.is_some();
         self.say(Say::Chat, &text);
         if connected {
@@ -1522,7 +1382,6 @@ impl View {
         }
     }
 
-    /// The chat line that asks the host for what we lack to map here (`None`: nothing to ask).
     pub(super) fn ask_line(&self) -> Option<String> {
         let s = self.collab.as_ref()?;
         let host = self.host_name();
@@ -1540,9 +1399,6 @@ impl View {
         })
     }
 
-    /// The card over the timeline that says why we can't place notes here and what to do about
-    /// it (it shakes when an edit is refused), or the chip in the lane's corner while we only
-    /// look on. A click on it opens who maps what; its button does what it says.
     pub(super) fn draw_rights_card(&mut self, c: &mut Canvas, [x, y, w, h]: [f32; 4]) {
         let Some(card) = self.rights_card() else {
             return;
@@ -1690,7 +1546,6 @@ mod tests {
         c.texts.iter().any(|(_, t)| t.contains(s))
     }
 
-    /// `s` in the drawn text, lines wrapped or not.
     fn has_words(c: &Canvas, s: &str) -> bool {
         let all: Vec<&str> = c.texts.iter().map(|(_, t)| t.as_str()).collect();
         all.join(" ").contains(s)
@@ -1731,7 +1586,6 @@ mod tests {
             },
             now,
         );
-        // The panel is shut: only the menu bar's button, nothing over the preview.
         let c = draw(&mut v);
         assert!(has_text(&c, "Mapping session · 3"), "on the button");
         assert!(!has_text(&c, "host (you)"));
@@ -1743,8 +1597,6 @@ mod tests {
         assert!(has_text(&c, "host (you)"));
         assert!(has_text(&c, "anna"), "in the panel and on their playhead");
         assert!(has_text(&c, "Guest difficulties"), "the kind of session");
-        // The tabs; everyone but us can be followed, and the host has a say over each of them;
-        // the colour switch, and ending the session.
         let rows = collab_buttons(&v);
         let acts: Vec<CollabAct> = rows.iter().map(|r| r.1).collect();
         for a in [
@@ -1763,8 +1615,6 @@ mod tests {
             assert!(acts.contains(&a), "{a:?} in {acts:?}");
         }
         assert!(!acts.contains(&CollabAct::Follow(1)), "not ourselves");
-        // The panel hangs under the mode bar, clear of its buttons (undo, redo, save) and of
-        // the preview, above the timeline, on the screen.
         let [wx, wy, ww, wh] = v.session_win;
         let [_, my, _, mh] = v.layout.modes;
         let [px, py, pw, ph] = v.layout.preview;
@@ -1819,8 +1669,6 @@ mod tests {
         v.take_link_events(vec![down(1)], Instant::now());
         assert!(v.ed.chart.objects.iter().any(|o| o.time == 3000.0));
         assert!(v.stale.is_some(), "the preview is behind the chart");
-        // Their drags come many times a second: the preview catches up a moment later, as
-        // during a drag of ours.
         draw(&mut v);
         assert_eq!(
             notes(&v),
@@ -1831,7 +1679,6 @@ mod tests {
         draw(&mut v);
         assert_eq!(notes(&v), before + 1, "their note is in the preview");
         assert!(v.stale.is_none());
-        // An edit of ours right after theirs shows at once.
         v.take_link_events(vec![down(2)], Instant::now());
         v.mark_stale();
         draw(&mut v);
@@ -1852,7 +1699,6 @@ mod tests {
             buttons[0].0[1] < 14.0,
             "up in the menu bar, not over the preview"
         );
-        // Pressed: the session window, with the kinds of session to pick from.
         v.press(Btn::Collab(CollabAct::Start), Keys::default(), None);
         let c = draw(&mut v);
         assert!(has_text(&c, "Map together"));
@@ -2108,7 +1954,6 @@ mod tests {
         draw(&mut v);
         let [x, y, w, h] = v.session_win;
         assert!(w > 0.0 && h > 0.0);
-        // A click on the window's empty space keeps it open and does nothing under it.
         v.mouse_down(x + 3.0, y + h - 3.0, Keys::default(), None);
         assert!(v.picking_mode);
         v.key(KeyCode::Escape, false, Keys::default(), None);
@@ -2138,7 +1983,6 @@ mod tests {
         assert_eq!(v.relink.as_ref().unwrap().retry_at, Some(now + RETRY));
         let c = draw(&mut v);
         assert!(has_text(&c, "Offline · 0 unsent"));
-        // Asked for our snapshot at our seq: it goes back.
         let seq = v.collab.as_ref().unwrap().sync.last_seq();
         let wanted = LinkEvent::Down(Box::new(MapDown::SnapshotWanted { seq }));
         let out = v.take_link_events(vec![wanted], now);
@@ -2146,7 +1990,6 @@ mod tests {
         let objects = v.ed.chart.objects.len();
         let closed = LinkEvent::Down(Box::new(MapDown::Closed("bye".into())));
         v.take_link_events(vec![closed], now);
-        // A resume the server refuses (the session went with a restart) ends it the same way.
         let mut w = view(true);
         w.take_link_events(vec![LinkEvent::Refused("no such session".into())], now);
         assert!(w.collab.is_none() && w.status.contains("no such session"));
@@ -2176,7 +2019,6 @@ mod tests {
             })
         );
         assert_eq!(cmd(&v, CollabAct::Kick(3)), Some(HostCmd::Kick(3)));
-        // Any difficulty to any mapper, or to nobody.
         assert_eq!(
             cmd(
                 &v,
@@ -2213,7 +2055,6 @@ mod tests {
                 accepted: true
             })
         );
-        // A final difficulty is reopened, or unlocked, back to plain.
         let d = &mut v.collab.as_mut().unwrap().state.documents[1];
         (d.locked, d.accepted) = (true, true);
         for a in [CollabAct::Final(1), CollabAct::Lock(1)] {
@@ -2227,8 +2068,6 @@ mod tests {
             );
         }
         assert_eq!(cmd(&v, CollabAct::Close), Some(HostCmd::Close));
-        // With no notes selected, a part runs from the playhead to the end of the song: an
-        // empty song splits by moving the playhead and giving each mapper theirs in turn.
         v.ed.time = 1000.0;
         let end = v.end_ms();
         assert_eq!(
@@ -2253,7 +2092,6 @@ mod tests {
             v.give_pick, None,
             "the list of names shuts once one is picked"
         );
-        // With notes selected: from the first to the last of them.
         let (a, b) = (&v.ed.chart.objects[0], &v.ed.chart.objects[2]);
         let (ta, tb) = (a.time, b.time);
         v.ed.selection = [a.id, b.id].into_iter().collect();
@@ -2269,7 +2107,6 @@ mod tests {
                 parts: parts.clone()
             })
         );
-        // A part taken back: gone, or open to everyone while everyone maps anywhere.
         v.collab.as_mut().unwrap().state.documents[0].parts = parts.clone();
         assert_eq!(
             cmd(&v, CollabAct::RemovePart(0)),
@@ -2295,7 +2132,6 @@ mod tests {
             None,
             "an open part isn't taken back"
         );
-        // Not the host: none of it, and the buttons aren't drawn.
         v.collab.as_mut().unwrap().me = 2;
         assert_eq!(cmd(&v, CollabAct::Kick(3)), None);
         v.picking_mode = true;
@@ -2334,7 +2170,6 @@ mod tests {
             "saved to its own file: {:?}",
             v.ed.path
         );
-        // An edit there goes out as an edit of that difficulty.
         v.ed.place_hit(8000.0, false).unwrap();
         let s = v.collab.as_mut().unwrap();
         s.sync.collect(&mut v.ed);
@@ -2343,7 +2178,6 @@ mod tests {
             matches!(out[..], [MapUp::Op { diff: Some(1), .. }]),
             "{out:?}"
         );
-        // And back: the first one as the session has it.
         v.press(Btn::Collab(CollabAct::OpenDiff(0)), Keys::default(), None);
         assert_eq!(v.collab.as_ref().unwrap().sync.open(), 0);
         assert!(!v.ed.chart.objects.iter().any(|o| o.time == 8000.0));
@@ -2370,14 +2204,12 @@ mod tests {
             "{}",
             v.status
         );
-        // Given again (the same state): nothing new, nothing moves.
         v.press(Btn::Collab(CollabAct::OpenDiff(0)), Keys::default(), None);
         v.take_link_events(
             vec![LinkEvent::Down(Box::new(MapDown::State(given)))],
             Instant::now(),
         );
         assert_eq!(v.collab.as_ref().unwrap().sync.open(), 0);
-        // Where we already map, a new difficulty only says so.
         let mut v = view(true);
         let s = v.collab.as_mut().unwrap();
         s.me = 2;
@@ -2405,12 +2237,10 @@ mod tests {
         );
         let c = draw(&mut v);
         assert!(has_text(&c, "Sure?"));
-        // Another button in between: that one arms instead.
         v.press(Btn::Collab(CollabAct::Kick(2)), Keys::default(), None);
         assert!(matches!(v.armed, Some((Armed::Kick(2), _))));
         v.press(Btn::Collab(CollabAct::Kick(2)), Keys::default(), None);
         assert_eq!(v.armed, None, "the second click goes through");
-        // Too late: it asks again.
         v.press(Btn::Collab(CollabAct::Close), Keys::default(), None);
         v.armed = Some((
             Armed::Close,
@@ -2420,7 +2250,6 @@ mod tests {
         assert!(matches!(v.armed, Some((Armed::Close, _))), "armed again");
         v.press(Btn::Collab(CollabAct::Close), Keys::default(), None);
         assert_eq!(v.armed, None);
-        // Shutting the panel forgets it.
         v.press(Btn::Collab(CollabAct::Kick(3)), Keys::default(), None);
         v.press(Btn::Collab(CollabAct::Start), Keys::default(), None);
         assert_eq!(v.armed, None);
@@ -2432,7 +2261,6 @@ mod tests {
         v.picking_mode = true;
         draw(&mut v);
         let [x, y, w, h] = v.session_win;
-        // Something under the panel with a tip of its own, over all of the screen.
         let under = "UNDER the panel".to_string();
         v.tips.insert(0, ([0.0, 0.0, 853.0, 480.0], under.clone()));
         v.panel_tips_from += 1;
@@ -2464,7 +2292,6 @@ mod tests {
             tipped(&mut v, (x - 20.0, y + 20.0)).contains("UNDER"),
             "beside it, yes"
         );
-        // The panel's own tips still show.
         let (r, own) = v.tips[from..]
             .iter()
             .find(|(r, _)| {
@@ -2480,8 +2307,6 @@ mod tests {
         );
         assert!(!shown.contains("UNDER"));
         draw(&mut v);
-        // The wheel scrolls a long chat, not the timeline under it, and stops at its end. The
-        // chat sits at its newest line: the wheel up goes back in it.
         let s = v.collab.as_mut().unwrap();
         let now = s.now();
         for i in 0..40 {
@@ -2556,7 +2381,6 @@ mod tests {
             );
         }
         assert!(anna[0] < bob[0], "in song order");
-        // Their colours, on the bar.
         let on_bar = |col: u32| {
             let want = rgba(col, 1.0);
             c.shapes.iter().any(|sh| {
@@ -2661,7 +2485,6 @@ mod tests {
         v.picking_mode = true;
         let c = draw(&mut v);
         assert!(has_words(&c, "The host hasn't given you a part yet"));
-        // A refused note says why, and what we may do instead.
         let refused = LinkEvent::Down(Box::new(MapDown::Refused {
             client_seq: 0,
             why: "Oni isn't yours".into(),
@@ -2673,7 +2496,6 @@ mod tests {
             "{}",
             v.status
         );
-        // Given a part, then the whole difficulty free.
         let s = v.collab.as_mut().unwrap();
         s.state.documents[0].parts = vec![Part {
             from: 1_000.0,
@@ -2683,14 +2505,12 @@ mod tests {
         assert!(v.end_ms() > 2_000.0);
         let c = draw(&mut v);
         assert!(has_words(&c, "Your part: 0:01–0:02"));
-        // A part to the end of the song says so.
         v.collab.as_mut().unwrap().state.documents[0].parts[0].to = FREE_TO;
         let c = draw(&mut v);
         assert!(has_words(&c, "Your part: 0:01–end"));
         v.collab.as_mut().unwrap().state.documents[0].parts = freed(&[], true);
         let c = draw(&mut v);
         assert!(has_words(&c, "Everyone maps anywhere here"));
-        // In guest difficulties: the difficulty that is ours is named.
         let s = v.collab.as_mut().unwrap();
         s.state.mode = Mode::Guest;
         s.state.documents[0].parts.clear();
@@ -2699,8 +2519,6 @@ mod tests {
         assert!(has_words(&c, "open Anna's Muzukashii"));
     }
 
-    /// The dark veils over the timeline where we may place no notes: their left and right
-    /// edges.
     fn veils(c: &Canvas) -> Vec<(f32, f32)> {
         let veil = rgba(0x000000, 0.5);
         c.shapes
@@ -2717,7 +2535,6 @@ mod tests {
         s.state.mode = Mode::Collab;
         s.state.documents[1].owner = None;
         s.me = 2;
-        // With the session's panel shut: a card over the notes' lane, not only a status line.
         let c = draw(&mut v);
         assert!(has_text(&c, "You can't place notes yet"));
         assert!(has_words(&c, "host hasn't given you one"));
@@ -2733,19 +2550,15 @@ mod tests {
             .expect("the card opens who maps what")
             .0;
         assert!(inside(v.layout.timeline, card[0], card[1]));
-        // The whole lane is dimmed: nothing of it is ours.
         let [tx, _, tw, _] = v.layout.timeline;
         assert_eq!(veils(&c), vec![(tx, tx + tw)]);
-        // The button asks the host in the chat for a part, or for everyone to map anywhere.
         assert_eq!(
             v.ask_line().as_deref(),
             Some("host, can you give me a part to map? Or let everyone map anywhere")
         );
-        // Not connected: nothing is sent, and the button stays to ask again.
         v.press_collab(CollabAct::AskHost);
         assert!(v.status.contains("not sent"), "{}", v.status);
         assert!(v.asked_host_at.is_none());
-        // Once asked, the button opens the chat instead of asking again.
         v.asked_host_at = Some(Instant::now());
         let c = draw(&mut v);
         assert!(has_text(&c, "Asked: see chat"));
@@ -2758,7 +2571,6 @@ mod tests {
         assert!(v.picking_mode);
         assert_eq!(v.collab.as_ref().unwrap().tab, Tab::Work);
         v.picking_mode = false;
-        // Given a part: no card, and only what's outside the part dimmed.
         v.collab.as_mut().unwrap().state.documents[0].parts = vec![Part {
             from: 1_000.0,
             to: 2_000.0,
@@ -2771,8 +2583,6 @@ mod tests {
         assert_eq!(edges.len(), 2, "{edges:?}");
         assert_eq!(edges[0], (tx, v.x_of(1_000.0)));
         assert_eq!(edges[1], (v.x_of(2_000.0), tx + tw));
-        // A note placed outside it is refused: why, in plain sight for a while, and where we
-        // may map instead.
         let refused = LinkEvent::Down(Box::new(MapDown::Refused {
             client_seq: 0,
             why: "that note is in host's part".into(),
@@ -2793,13 +2603,11 @@ mod tests {
     #[test]
     fn modders_guests_and_locked_difficulties_say_why_no_notes_go_here() {
         let mut v = view(true);
-        // bob, a modder: a chip in the corner while he looks on, not a card over the notes.
         v.collab.as_mut().unwrap().me = 3;
         let c = draw(&mut v);
         assert!(has_text(&c, "View only: no notes"));
         assert!(!has_text(&c, "You can't place notes here"));
         assert!(veils(&c).is_empty(), "nothing dimmed for those who look on");
-        // A note he tries anyway: the card, and the host is asked to make him a mapper.
         let refused = LinkEvent::Down(Box::new(MapDown::Refused {
             client_seq: 0,
             why: "you can't edit in this session".into(),
@@ -2813,7 +2621,6 @@ mod tests {
             v.ask_line().as_deref(),
             Some("host, can you make me a mapper? I'd like to place notes")
         );
-        // anna in guest difficulties, on the host's Oni: hers is a click away.
         v.refused = None;
         v.collab.as_mut().unwrap().me = 2;
         let c = draw(&mut v);
@@ -2826,7 +2633,6 @@ mod tests {
         );
         assert!(has_text(&c, "Open Anna's Muzukashii"));
         assert_eq!(v.ask_line(), None, "nothing to ask for");
-        // Without a difficulty of her own: she asks for one.
         v.collab.as_mut().unwrap().state.documents[1].owner = None;
         let c = draw(&mut v);
         assert!(has_text(&c, "You can't place notes yet"));
@@ -2834,7 +2640,6 @@ mod tests {
             v.ask_line().as_deref(),
             Some("host, can you give me a difficulty to map?")
         );
-        // A locked difficulty: a chip, the card once an edit is refused.
         let s = v.collab.as_mut().unwrap();
         s.state.documents[0].locked = true;
         let c = draw(&mut v);
@@ -2843,7 +2648,6 @@ mod tests {
         v.refused = Some(("Oni is locked".into(), Instant::now()));
         let c = draw(&mut v);
         assert!(has_words(&c, "only host edits it now"));
-        // The host edits everything: nothing of this.
         v.refused = None;
         v.collab.as_mut().unwrap().me = 1;
         let c = draw(&mut v);
@@ -2951,7 +2755,6 @@ mod tests {
         assert!(acts.contains(&CollabAct::Say(Say::Chat)));
         v.press(Btn::Collab(CollabAct::Seek(62_345)), Keys::default(), None);
         assert_eq!(v.ed.time, 62_345.0);
-        // Typing a line: what goes to the server, the playhead's time written with Ctrl+T.
         v.press(
             Btn::Collab(CollabAct::Say(Say::Chat)),
             Keys::default(),
@@ -2986,7 +2789,6 @@ mod tests {
             "no connection here: {}",
             v.status
         );
-        // The review comments of the open difficulty: open ones first.
         v.press(
             Btn::Collab(CollabAct::Tab(Tab::Notes)),
             Keys::default(),
@@ -3007,7 +2809,6 @@ mod tests {
             .unwrap();
         assert!(first < second);
         assert!(acts.contains(&CollabAct::Seek(4000)) && acts.contains(&CollabAct::Say(Say::Note)));
-        // Every tab fits its panel under the menu bar's button.
         for tab in [Tab::People, Tab::Chat, Tab::Notes] {
             v.collab.as_mut().unwrap().tab = tab;
             draw(&mut v);
@@ -3059,7 +2860,6 @@ mod tests {
         v.collab.as_mut().unwrap().tab = Tab::Chat;
         let c = draw(&mut v);
         assert!(has_words(&c, &format!("anna: {long}")), "every word shows");
-        // On lines that each fit the panel's text column.
         let lines: Vec<&String> = c
             .texts
             .iter()
@@ -3070,13 +2870,11 @@ mod tests {
         for t in &lines {
             assert!(Canvas::text_width(5.0, t) <= v.session_win[2] - 12.0, "{t}");
         }
-        // Many lines: the newest is in sight, the oldest scrolled away.
         for i in 0..40 {
             chat(&mut v, 3, &format!("line {i}"));
         }
         let c = draw(&mut v);
         assert!(has_text(&c, "bob: line 39") && !has_text(&c, "bob: line 0"));
-        // The wheel goes back in it.
         v.mouse = (v.session_win[0] + 20.0, v.session_win[1] + 60.0);
         for _ in 0..40 {
             v.scroll_session_panel(1);
@@ -3098,13 +2896,11 @@ mod tests {
         v.press(Btn::Collab(CollabAct::ShowChat), Keys::default(), None);
         assert!(v.picking_mode && v.collab.as_ref().unwrap().tab == Tab::Chat);
         assert!(v.chat_popup.is_none());
-        // In sight, or our own: no popup, no chime.
         chat(&mut v, 3, "ok");
         assert!(!v.take_chat_ping() && v.chat_popup.is_none());
         v.picking_mode = false;
         chat(&mut v, 1, "mine");
         assert!(!v.take_chat_ping() && v.chat_popup.is_none());
-        // On another tab it pops up still.
         v.picking_mode = true;
         v.collab.as_mut().unwrap().tab = Tab::People;
         chat(&mut v, 3, "hey");
@@ -3133,7 +2929,6 @@ mod tests {
                 now,
             );
         }
-        // As anna (a mapper): only her own comment has a delete button.
         v.collab.as_mut().unwrap().me = 2;
         v.picking_mode = true;
         v.collab.as_mut().unwrap().tab = Tab::Notes;
@@ -3148,12 +2943,10 @@ mod tests {
                 assert!(r[2] <= 10.0 && r[3] <= 10.0, "small: {r:?}");
             }
         }
-        // As the host: every comment.
         v.collab.as_mut().unwrap().me = 1;
         draw(&mut v);
         let acts: Vec<CollabAct> = collab_buttons(&v).iter().map(|r| r.1).collect();
         assert!(acts.contains(&CollabAct::DeleteNote(2)));
-        // The server takes it down for everyone.
         let gone = LinkEvent::Down(Box::new(MapDown::CommentDeleted { comment: 2 }));
         v.take_link_events(vec![gone], Instant::now());
         let c = draw(&mut v);
@@ -3180,7 +2973,6 @@ mod tests {
         assert_eq!(Some(left.dir.as_path()), v.ed.path.parent());
         let saved = crate::editor::chart::Chart::read(&v.ed.path).unwrap();
         assert!(saved.objects.iter().any(|o| o.time == 8000.0), "saved");
-        // Alone, leaving asks as ever and offers nothing.
         let mut w = view(false);
         w.ed.place_hit(8000.0, false).unwrap();
         w.run(super::super::cmd::Cmd::Leave, None);
@@ -3190,7 +2982,6 @@ mod tests {
     #[test]
     fn a_session_that_ends_leaves_everyones_work_saved_here() {
         let mut v = view(true);
-        // Someone else's note, only in the editor so far.
         let mut note = v.ed.chart.objects[0].clone();
         note.id = v.ed.chart.next_id() + 1000;
         note.time = 9000.0;

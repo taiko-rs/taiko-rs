@@ -17,18 +17,12 @@ use super::types::{
     Details, Image, LoadedStats, PpSim, Preview, Song, left_out_text, strain_curve,
 };
 
-/// While scrolling, wait this long after the selection settles before loading, so scrolling
-/// stays cheap. A single change after a quiet moment loads at once.
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(60);
 pub(super) const RATE_DEBOUNCE: Duration = Duration::from_millis(150);
 const QUIET: Duration = Duration::from_millis(300);
 
-/// The preview music starts from a quick decode of this much audio at the preview point; the
-/// full song replaces it a moment later without a gap.
 const SNIPPET_MS: f64 = 15_000.0;
 
-/// How far map time `t` is past the red line the beats count from, and the beat's length. Green
-/// lines are control points too, but they don't move the beat.
 pub(super) fn beat_at(points: &[crate::beatmap::ControlPoint], t: f64) -> Option<(f64, f64)> {
     let line = points
         .iter()
@@ -38,19 +32,13 @@ pub(super) fn beat_at(points: &[crate::beatmap::ControlPoint], t: f64) -> Option
     Some((t - line.beat_origin, line.beat_length))
 }
 
-/// How long the player waits at a song's end for the next to load before playing it again.
 const NEXT_SONG_WAIT: Duration = Duration::from_millis(1500);
 
-/// Whether a song put on at `since` has played long enough (a few seconds, or half of a short
-/// one) for its position to be taken as reaching its end: just after another song was on, the
-/// position still reported can be that one's.
 pub(super) fn played_long_enough(since: Option<Instant>, now: Instant, end_ms: f64) -> bool {
     let wait = Duration::from_millis((end_ms / 2.0).clamp(0.0, 3000.0) as u64);
     since.is_none_or(|t| now.saturating_duration_since(t) >= wait)
 }
 
-/// How long a song is, in map ms: as decoded whole (`whole`), else as last known, else about what
-/// its notes span.
 pub(super) fn song_length(
     whole: Option<f64>,
     known: Option<&(PathBuf, f64)>,
@@ -76,9 +64,6 @@ pub(crate) fn background_path(e: &Entry) -> Option<PathBuf> {
         .map(|b| e.path.parent().unwrap_or(Path::new(".")).join(b))
 }
 
-/// Decodes a background, shrunk to at most 1920x1200 (GPU texture limits, memory); given up
-/// (None) as soon as it isn't `wanted` any more: before the file is read, and between decoding
-/// it and making the GPU's copy of it.
 fn load_image_while(path: &Path, wanted: impl Fn() -> bool) -> Option<Image> {
     if !wanted() {
         return None;
@@ -97,7 +82,6 @@ fn load_image_while(path: &Path, wanted: impl Fn() -> bool) -> Option<Image> {
 }
 
 impl Preview {
-    /// The entry list changes meaning (song select <-> download previews): forget what was shown.
     pub fn forget(&mut self) {
         self.seen = None;
         self.requested = None;
@@ -116,20 +100,16 @@ impl Preview {
         self.end_marker = None;
     }
 
-    /// The entry asked to be shown (tests).
     #[cfg(test)]
     pub fn requested(&self) -> Option<usize> {
         self.requested
     }
 
-    /// The title of the map shown (tests).
     #[cfg(test)]
     pub fn shown_title(&self) -> Option<String> {
         self.map.as_ref().map(|m| m.1.meta.title.clone())
     }
 
-    /// Whether no thread works for it: the map, background and music asked for are in (or
-    /// failed).
     #[cfg(test)]
     pub fn is_idle(&self) -> bool {
         self.map_rx.is_idle()
@@ -146,27 +126,22 @@ impl Preview {
         }
     }
 
-    /// Whether frames still need to advance before a selection or rate change can start.
     #[cfg(test)]
     pub fn is_due(&self) -> bool {
         self.seen != self.requested
             || (self.seen.is_some() && self.seen_rate != self.requested_rate)
     }
 
-    /// Something else (gameplay, calibration) took over the audio engine.
     pub fn invalidate_audio(&mut self) {
         self.audio_active = false;
     }
 
-    /// Stops preparing the music of a song that isn't wanted any more.
     fn call_off_music(&mut self) {
         if let Some(job) = self.music_job.take() {
             job.store(true, Ordering::Relaxed);
         }
     }
 
-    /// Lets go of the preview's music if it's long, for a play that needs its own copy of the song:
-    /// that's gigabytes each. It's prepared again when the preview next comes up. True if it did.
     pub fn release_long_music(&mut self) -> bool {
         const LONG_FRAMES: usize = 48_000 * 60 * 10;
         let long = self
@@ -182,7 +157,6 @@ impl Preview {
         long
     }
 
-    /// The decoded song, for reuse when that map is played at the same speed.
     pub fn cached_track(&self, e: &Entry, rate: f64, keep_pitch: bool) -> Option<Arc<Track>> {
         let same = |s: &&Song| {
             s.full
@@ -193,24 +167,18 @@ impl Preview {
         self.audio.as_ref().filter(same).map(|s| s.track.clone())
     }
 
-    /// Whether the selection is still settling on library entry `i` (`DEBOUNCE`): the preview
-    /// waits to read it, and other work for the map can wait with it.
     pub fn settling_on(&self, i: usize) -> bool {
         self.seen == Some(i) && self.requested != Some(i)
     }
 
-    /// Puts `image` up in place of the background, until `forget_background`.
     pub fn show_image(&mut self, image: Image) {
         self.bg_upload = Some(Some(image));
     }
 
-    /// The next background asked for is read again, whatever was up.
     pub fn forget_background(&mut self) {
         self.bg_path = None;
     }
 
-    /// Makes sure the background shown is `e`'s (e.g. a multiplayer map picked by the host). A TJA
-    /// chart without a picture, or whose picture can't be read, gets one drawn (`backdrop`).
     pub fn show_background_for(&mut self, e: &Entry) {
         let file = background_path(e);
         let drawn = crate::tja_maps::is_course(&e.path).then(|| e.meta.clone());
@@ -246,9 +214,7 @@ impl Preview {
         }
     }
 
-    /// Call every frame. `in_menu`: menus where preview music keeps playing; `in_select`: the
-    /// autoplay preview is visible and runs. `rate`: speed the music and the autoplay play at
-    /// (and whether it keeps the pitch).
+    /// Advances preview state; `in_menu` keeps music active and `in_select` ticks the autoplay.
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
@@ -270,7 +236,6 @@ impl Preview {
             self.seen_rate = rate;
             self.rate_changed_at = Some(now);
         }
-        // Back from a screen with its own background: the selection's again.
         if self.owned_background
             && !self.own_background
             && let Some(e) = self.requested.and_then(|i| library.get(i))
@@ -279,16 +244,11 @@ impl Preview {
         }
         self.owned_background = self.own_background;
         if selected != self.seen {
-            // The start/end points picked ("Play from") are that map's: another one starts afresh,
-            // even on the same song (another difficulty of the set), and so does going back to it.
             self.marker = None;
             self.end_marker = None;
-            // The first song shown (song select opening) comes with the screen, not on its own.
             let was = self.seen;
             self.seen = selected;
             let quiet = self.last_change.is_none_or(|t| now - t >= QUIET);
-            // A song picked on its own comes in; one in a quick run of them (a key held, Random
-            // spammed) swaps in at once, so nothing queues up or flickers.
             self.entered = selected
                 .filter(|_| quiet && was.is_some())
                 .map(|i| (i, now));
@@ -398,9 +358,6 @@ impl Preview {
                 if !loaded && let Some(sr) = engine.map(|a| a.rate) {
                     let (tx, rx) = mpsc::channel();
                     let clip_at = e.meta.preview_time.max(0.0);
-                    // A full track can keep playing until its replacement is ready; a quick part
-                    // already playing at the target rate goes straight to decoding the full track
-                    // so it can swap in seamlessly without re-decoding another snippet.
                     let skip_part = self.audio.as_ref().is_some_and(|s| {
                         s.path == song
                             && ((rate_due && in_menu && self.audio_active && s.full)
@@ -417,7 +374,6 @@ impl Preview {
                     std::thread::spawn(move || {
                         audio::while_wanted(called_off);
                         if is_clip {
-                            // A download preview: ~10 s of music from the preview point, placed there.
                             let clip = audio::decode(&song, sr).ok().map(|t| {
                                 let base = (clip_at / 1000.0 * sr as f64 / speed).round() as i64;
                                 (
@@ -433,27 +389,23 @@ impl Preview {
                             }
                             return;
                         }
-                        if !skip_part && part_from >= 0.0 {
-                            // SNIPPET_MS of playback covers that much more map time when sped up.
-                            if let Ok((part, base)) =
+                        if !skip_part
+                            && part_from >= 0.0
+                            && let Ok((part, base)) =
                                 audio::decode_part(&song, sr, Some((part_from, SNIPPET_MS * speed)))
+                        {
+                            let part = audio::change_rate(part, sr, speed, keep_pitch);
+                            let base = (base as f64 / speed).round() as i64;
+                            if tx
+                                .send((song.clone(), Some((Arc::new(part), base, false))))
+                                .is_err()
                             {
-                                let part = audio::change_rate(part, sr, speed, keep_pitch);
-                                let base = (base as f64 / speed).round() as i64;
-                                if tx
-                                    .send((song.clone(), Some((Arc::new(part), base, false))))
-                                    .is_err()
-                                {
-                                    return; // the selection moved on
-                                }
+                                return;
                             }
                         }
-                        // The whole song can take gigabytes: one at a time, and not for a song
-                        // the selection has moved on from.
                         let Some(_alone) = audio::prepare_alone() else {
                             return;
                         };
-                        // A long song plays as it's decoded.
                         let constant = crate::mods::Speed::constant(speed);
                         if let Ok(Some(track)) =
                             crate::stream::open(&song, sr, constant, keep_pitch)
@@ -482,7 +434,6 @@ impl Preview {
             && let Ok(map) = result
         {
             self.left_out = (!left_out.is_empty()).then(|| (i, left_out_text(&left_out)));
-            // Held, the notes stay where they stood (the same map read again at a new speed).
             let held = self
                 .held_time()
                 .filter(|_| self.map.as_ref().is_some_and(|(mi, ..)| *mi == i));
@@ -491,7 +442,6 @@ impl Preview {
             if let Some(curve) = curve {
                 graph.use_curve(curve);
             }
-            // The details and the music, but no playfield for a map gone wild.
             self.game =
                 (!map.too_wild_to_preview()).then(|| new_preview_game(&map, self.requested_rate.0));
             self.last_time = f64::NEG_INFINITY;
@@ -523,7 +473,7 @@ impl Preview {
         let mut resume_at = None;
         for (path, result) in decoded {
             if !matches!(result, Some((_, _, false))) {
-                self.audio_rx.cancel(); // the full song (or a failure) is the last message
+                self.audio_rx.cancel();
             }
             let wanted = self.requested.and_then(|i| library.get(i));
             let (Some((track, base, full)), Some(engine), Some(e)) =
@@ -549,13 +499,12 @@ impl Preview {
                     if is_clip {
                         resume_at = None;
                     } else {
-                        continue; // The old track has moved outside this part.
+                        continue;
                     }
                 } else {
                     resume_at = Some(at);
                 }
             }
-            // In map ms (the track plays `speed` map ms per ms).
             let len_ms = track.frames() as f64 / engine.rate as f64 * 1000.0 * speed;
             let preview_time = e.meta.preview_time;
             let start = if self.player || self.from_top {
@@ -567,7 +516,6 @@ impl Preview {
                     len_ms * 0.4
                 }) / speed
             };
-            // The full song takes over from the part that's already playing without a gap.
             let playing_part = self.audio.as_ref().is_some_and(|s| {
                 s.path == path && !s.full && (s.rate, s.keep_pitch) == (speed, keep_pitch)
             });
@@ -581,7 +529,6 @@ impl Preview {
                 self.known_length = Some((path.clone(), len_ms));
             }
             self.ended_at = None;
-            // The quick part comes first; the whole song is the last of it.
             self.from_top &= !full;
             self.audio = Some(Song {
                 path,
@@ -594,13 +541,11 @@ impl Preview {
             });
         }
 
-        // Music: start at the preview point, loop back to it at the end.
         let (Some(engine), true) = (engine, in_menu) else {
             return;
         };
         if let Some(song) = &self.audio {
             let end_ms = song.end_ms(engine.rate);
-            // A seek past the quick part waits, silent, for the full song; it's not the end.
             let replacing_rate = self.audio_rate_change
                 && self.requested == self.seen
                 && song.full
@@ -608,7 +553,6 @@ impl Preview {
             let ended = (replacing_rate || self.audio_rx.is_idle())
                 && played_long_enough(self.song_since, now, end_ms)
                 && engine.position_ms(now).is_some_and(|p| p > end_ms - 30.0);
-            // There the next song takes over; if none does, this one goes round again.
             let next_coming = ended && (self.player || self.menu) && {
                 let at = *self.ended_at.get_or_insert_with(|| {
                     self.finished = true;
@@ -655,9 +599,7 @@ impl Preview {
         }
         let speed = self.audio.as_ref().unwrap().rate;
         if let Some(target) = self.pending_seek {
-            // The engine applies seeks on its next callback; rebuild once the music is there so
-            // the notes in between aren't lost.
-            // Held, the music has no position to arrive at.
+            // Audio engine applies seeks on its next callback; defer rebuilding autoplay until playback reaches target.
             let arrived = self.held
                 || engine
                     .position_ms(now)
@@ -668,7 +610,6 @@ impl Preview {
                 {
                     let mut fresh = new_preview_game(map, speed);
                     fresh.skip_to(target - 50.0);
-                    // Held, there's no music to go by: it's put there by hand.
                     if self.held {
                         fresh.seek(target, None, offset);
                     } else {
@@ -687,31 +628,20 @@ impl Preview {
         let Some(game) = &mut self.game else { return };
         let music = engine.position_ms(now).map(|p| (p - offset) * speed);
         if self.autoplay_hidden {
-            // Nobody sees the autoplay (song select's Local and Online tabs): it isn't played,
-            // only its clock is kept for the beat and kiai the rest of the screen goes by.
             if let Some(t) = music {
                 self.last_time = t;
                 self.autoplay_behind = true;
             }
             return;
         }
-        // Where the music is, in map time, before the game expires anything: notes skipped over
-        // are marked played first, so jumping in never shows misses.
+        // Advance autoplay past skipped notes before ticking so seeking forward doesn't emit misses.
         if let Some(t) = music {
-            if std::mem::take(&mut self.autoplay_behind) {
-                // Shown again: it starts over where the music is, as on a jump.
-                if let Some((_, map, _, _)) = &self.map {
-                    *game = new_preview_game(map, speed);
-                    game.skip_to(t - 50.0);
-                }
-            } else if t < self.last_time - 1000.0 {
-                // The music looped: start the preview over from the preview point.
+            if std::mem::take(&mut self.autoplay_behind) || t < self.last_time - 1000.0 {
                 if let Some((_, map, _, _)) = &self.map {
                     *game = new_preview_game(map, speed);
                     game.skip_to(t - 50.0);
                 }
             } else if t > self.last_time + 2000.0 {
-                // Jumped in (first frame, or the song changed): don't replay the skipped part.
                 game.skip_to(t - 50.0);
             }
         }
@@ -737,7 +667,6 @@ impl Preview {
             .or_else(|| engine?.position_ms(now).map(|p| p * song.rate))
     }
 
-    /// Held (the fullscreen preview paused), the map time it stands at.
     pub(super) fn held_time(&self) -> Option<f64> {
         let shown = self.game.as_ref().map(|g| g.time());
         self.held
@@ -746,8 +675,7 @@ impl Preview {
             .filter(|t| t.is_finite())
     }
 
-    /// Jumps the preview music (and the autoplay) to map time `t`, and remembers it as the
-    /// start point (the blue flag): wherever you last scrolled to is where "Play from" starts.
+    /// Seeks preview music to map time `t` (ms) and records it as the practice start marker.
     pub fn seek(&mut self, t: f64, engine: Option<&Engine>) {
         if let Some(t) = self.seek_music(t, engine) {
             self.marker = self.audio.as_ref().map(|s| (s.path.clone(), t));
@@ -757,7 +685,7 @@ impl Preview {
         }
     }
 
-    /// Jumps the preview music (and the autoplay) to map time `t`; returns where it landed.
+    /// Seeks preview music to map time `t` (ms) and returns the clamped target.
     pub fn seek_music(&mut self, t: f64, engine: Option<&Engine>) -> Option<f64> {
         let (Some(engine), Some(song)) = (engine, &self.audio) else {
             return None;
@@ -765,8 +693,6 @@ impl Preview {
         if !self.audio_active {
             return None;
         }
-        // Until the full decode replaces the quick part, the song's length isn't known; seeking
-        // outside the part is silent for that moment instead of being refused.
         let last = if song.full {
             ((song.end_ms(engine.rate) - 1000.0) * song.rate).max(0.0)
         } else {
@@ -784,13 +710,12 @@ impl Preview {
         self.finished = true;
     }
 
-    /// The song played to its end in the player or the main menu (once per end).
+    /// Returns `true` once when a song finishes in player or menu mode.
     pub fn take_finished(&mut self) -> bool {
         std::mem::take(&mut self.finished)
     }
 
-    /// Where the music is and how long it is, in map ms. While only a part of the song is
-    /// decoded its length is the map's.
+    /// Returns `(position_ms, length_ms)` in map time (uses map length until full decode completes).
     pub fn music_times(&self, engine: Option<&Engine>, now: Instant) -> Option<(f64, f64)> {
         let (engine, song) = (engine?, self.audio.as_ref().filter(|_| self.audio_active)?);
         let at = engine.position_ms(now)? * song.rate;
@@ -802,7 +727,7 @@ impl Preview {
         ))
     }
 
-    /// Fills `out` with the last mono samples played; false if nothing is.
+    /// Fills `out` with the most recent mono samples; returns `false` if silent.
     pub fn sounding(&self, engine: Option<&Engine>, now: Instant, out: &mut [f32]) -> bool {
         let (Some(engine), Some(song)) =
             (engine, self.audio.as_ref().filter(|_| self.audio_active))
@@ -824,23 +749,19 @@ impl Preview {
         true
     }
 
-    /// How far (ms) the song is into the current beat and how long that beat is, for things
-    /// that pulse with the music.
+    /// Returns `(elapsed_ms, beat_length_ms)` for the active beat.
     pub fn beat(&self) -> Option<(f64, f64)> {
         let (_, map, _, _) = self.map.as_ref().filter(|_| self.audio_active)?;
-        // Only a beat that is one: NaN timing points (osu!team's FM Synthesis Experiment), or
-        // no preview clock yet, made every selector and the menu's notes draw as black boxes.
+        // Filter out NaN timing points (e.g. FM Synthesis Experiment) to avoid broken pulse rendering.
         beat_at(&map.control_points, self.last_time)
             .filter(|&(into, len)| into.is_finite() && len.is_finite() && len > 0.0)
     }
 
-    /// Whether the music playing is `e`'s (a new song's starts a moment after it's picked).
     #[cfg(target_os = "android")]
     pub fn plays(&self, e: &Entry) -> bool {
         self.audio_active && self.audio.as_ref().is_some_and(|s| s.path == audio_path(e))
     }
 
-    /// The shown map's notes, once it's read.
     pub fn notes(&self) -> Option<u32> {
         self.map
             .as_ref()
@@ -848,7 +769,6 @@ impl Preview {
             .map(|(_, _, d, _)| (d.dons + d.kats) as u32)
     }
 
-    /// Opens the pp simulator (at 98%, no misses) or closes it.
     pub fn toggle_sim(&mut self) {
         self.sim = match self.sim {
             Some(_) => None,
@@ -859,13 +779,12 @@ impl Preview {
         };
     }
 
-    /// The map whose music plays, and where it is (map ms).
+    /// Returns `(library_index, map_time_ms)` while audio is active.
     pub fn playing_time(&self) -> Option<(usize, f64)> {
         let (i, ..) = self.map.as_ref().filter(|_| self.audio_active)?;
         self.last_time.is_finite().then_some((*i, self.last_time))
     }
 
-    /// Whether the music is in a kiai now.
     pub fn kiai(&self) -> bool {
         let Some((_, map, _, _)) = self.map.as_ref().filter(|_| self.audio_active) else {
             return false;
@@ -886,7 +805,6 @@ impl Preview {
         }
     }
 
-    /// The start point picked for `e`'s song, if any.
     pub fn marker(&self, e: &Entry) -> Option<f64> {
         self.marker
             .as_ref()
@@ -894,7 +812,7 @@ impl Preview {
             .map(|(_, t)| *t)
     }
 
-    /// The practice end point picked for `e`'s song, if any (always strictly after `marker`).
+    /// Returns the practice end marker (ms), guaranteed strictly after `marker`.
     pub fn end_marker(&self, e: &Entry) -> Option<f64> {
         let end = self
             .end_marker
@@ -907,9 +825,7 @@ impl Preview {
         Some(end)
     }
 
-    /// Sets the practice end marker for `e` at map time `t` (clamped to the timeline).
-    /// Clears it instead if `t` is at or before the start marker (or `<= 0` when no start marker
-    /// is set).
+    /// Sets the practice end marker (ms), clamped to timeline; clears and returns `None` if `<= start`.
     pub fn set_end_marker(&mut self, e: &Entry, t: f64) -> Option<f64> {
         let clamped = if self.timeline.1 > self.timeline.0 {
             t.clamp(self.timeline.0.max(0.0), self.timeline.1)
@@ -925,7 +841,6 @@ impl Preview {
         Some(clamped)
     }
 
-    /// Sets the practice end marker for `e` to the current preview playhead time (if past start).
     pub fn set_end_marker_at_playhead(&mut self, e: &Entry) -> Option<f64> {
         let now = self
             .pending_seek
@@ -933,13 +848,10 @@ impl Preview {
         self.set_end_marker(e, now)
     }
 
-    /// Clears any active practice end marker.
     pub fn clear_end_marker(&mut self) {
         self.end_marker = None;
     }
 
-    /// Whether entry `i`'s preview can be shown: its map is loaded and its own music is playing
-    /// (until then the autoplay would run on the previous song's clock).
     pub(super) fn ready(&self, library: &[Entry], i: usize) -> bool {
         let Some(e) = library.get(i) else {
             return false;
@@ -954,13 +866,11 @@ impl Preview {
                 .is_some_and(|(song, game)| song.path == audio_path(e) && song.rate == game.rate())
     }
 
-    /// The autoplay preview of library entry `i`, once it is ready.
     pub fn game_for(&mut self, library: &[Entry], i: usize) -> Option<&mut Play> {
         let ready = self.ready(library, i);
         self.game.as_mut().filter(|_| ready)
     }
 
-    /// Summary stats for the currently loaded map.
     pub(crate) fn loaded_stats(&self) -> Option<LoadedStats> {
         let (_, _, d, _) = self.map.as_ref()?;
         Some(LoadedStats {
@@ -978,14 +888,11 @@ impl Preview {
         self.loaded_stats()
     }
 
-    /// Loads `library[i]` synchronously with a start marker at `at` ms so headless tests
-    /// without an audio device can draw and click the preview's Play button.
     #[cfg(test)]
     pub fn prime_with_marker(&mut self, library: &[Entry], i: usize, at: f64) {
         self.prime_with_markers(library, i, Some(at), None);
     }
 
-    /// Loads `library[i]` synchronously with optional start and end markers for headless tests.
     #[cfg(test)]
     pub fn prime_with_markers(
         &mut self,
@@ -1014,7 +921,6 @@ impl Preview {
 }
 
 pub(super) fn new_preview_game(map: &Beatmap, rate: f64) -> Play {
-    // No samples: the preview only borrows the music's clock; `rate` maps it to map time.
     let mut g = Game::new(
         map.clone(),
         Arc::new(Track {

@@ -1,11 +1,3 @@
-//! Notes that follow their timing: stable's "Move already placed notes when changing the
-//! offset/BPM" (the timing setup panel's checkbox). With it on, a change to a red line's time or
-//! BPM carries everything in its section along, so each note keeps its place in the beat.
-//!
-//! What moves: the hit objects (a denden's end too) and the green lines of every red line that
-//! changed, from that red line up to the next one (before the first red line, the first one's).
-//! A drumroll keeps its length in beats by itself: its written length is in beats already.
-
 use std::collections::HashMap;
 
 use super::chart::{HitObject, TimingPoint};
@@ -13,7 +5,6 @@ use super::history::Command;
 use super::state::Editor;
 use super::timing;
 
-/// How the red lines moved: each one's time and beat length before and after, by id.
 pub struct Follow<'a> {
     old: &'a [TimingPoint],
     new: &'a [TimingPoint],
@@ -21,8 +12,7 @@ pub struct Follow<'a> {
 }
 
 impl<'a> Follow<'a> {
-    /// `old` and `new` are the whole timing, sorted, before and after the change. `None` when no
-    /// red line changed its time or beat length (nothing to follow).
+    /// Returns `None` when no red line changed time or beat length.
     pub fn new(old: &'a [TimingPoint], new: &'a [TimingPoint]) -> Option<Follow<'a>> {
         let before: HashMap<u64, &TimingPoint> = old
             .iter()
@@ -42,9 +32,6 @@ impl<'a> Follow<'a> {
         (!moved.is_empty()).then_some(Follow { old, new, moved })
     }
 
-    /// Where what sat at `t` goes. On a beat division (the ones the editor snaps to) it lands on
-    /// the same division of the changed line, as the whole millisecond stable would write it;
-    /// off the grid it keeps its fraction of a beat, rounded.
     pub fn at(&self, t: f64) -> f64 {
         let Some(red) = timing::active_red(self.old, t) else {
             return t;
@@ -56,8 +43,7 @@ impl<'a> Follow<'a> {
             let old_step = red.beat_length / d as f64;
             let k = ((t - red.time) / old_step).round();
             let exact = time + k * (beat / d as f64);
-            // The tiny nudge keeps a position that is a whole millisecond from flooring to the one
-            // below over the last bit of a division.
+            // Tiny nudge prevents whole-ms grid positions from flooring down by 1 ms.
             if timing::active_red(self.new, exact).is_some_and(|p| p.id == red.id) {
                 return timing::osu_snap_ms(exact + 1e-6) as f64;
             }
@@ -66,7 +52,6 @@ impl<'a> Follow<'a> {
         (time + (t - red.time) / red.beat_length * beat).round()
     }
 
-    /// The object as it is after following.
     pub fn object(&self, o: &HitObject) -> HitObject {
         let mut n = o.clone();
         n.time = self.at(o.time);
@@ -77,14 +62,9 @@ impl<'a> Follow<'a> {
     }
 }
 
-/// Edits of objects or lines: (before, after) of the ones that changed.
 type Changes<T> = (Vec<T>, Vec<T>);
 
 impl Editor {
-    /// The command that changes the timing lines `before` into `after`: just that, or, with
-    /// `follow_timing` on and a red line's time or BPM changed, that and everything in the
-    /// changed sections following it (a composite of the lines, then the notes, always both so a
-    /// drag's steps fold into one). Refuses to push a note before 0:00.
     pub(super) fn timing_command(
         &self,
         before: Vec<TimingPoint>,
@@ -137,7 +117,6 @@ impl Editor {
     }
 }
 
-/// The green lines (other than those being edited) that follow the changed red lines.
 fn followed_greens(
     f: &Follow,
     old: &[TimingPoint],
@@ -165,8 +144,6 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    /// 120 BPM from 1000; a 1/4 note, a beat note, an off-grid note, a green line on a note and a
-    /// second red line (150 BPM) at 5000 with a note on its beat 1.
     const MAP: &str = "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\n\n[TimingPoints]\n1000,500,4,1,0,100,1,0\n2000,-50,4,1,0,100,0,0\n5000,400,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1125,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n256,192,2320,1,0,0:0:0:0:\n256,192,3000,12,0,4000,0:0:0:0:\n256,192,5400,1,0,0:0:0:0:\n";
 
     fn editor(follow: bool) -> Editor {
@@ -197,7 +174,6 @@ mod tests {
         let id = first_red(&e);
         e.edit_timing(id, |p| p.time += 10.0, false).unwrap();
         assert_eq!(times(&e), vec![1135.0, 2010.0, 2330.0, 3010.0, 5400.0]);
-        // The denden's end went along, and so did the green line on the note at 2000.
         let swell = e
             .chart
             .objects
@@ -211,7 +187,6 @@ mod tests {
                 .iter()
                 .any(|p| !p.is_red() && p.time == 2010.0)
         );
-        // One undo takes the line and the notes back.
         assert!(e.undo());
         assert_eq!(times(&e), vec![1125.0, 2000.0, 2320.0, 3000.0, 5400.0]);
         assert!(
@@ -226,22 +201,17 @@ mod tests {
     fn with_follow_on_a_new_bpm_keeps_every_note_on_its_beat() {
         let mut e = editor(true);
         let id = first_red(&e);
-        // 120 -> 150 BPM: a beat is 400 ms.
         e.edit_timing(id, |p| p.beat_length = 400.0, false).unwrap();
         let t = times(&e);
-        // 1/4 after the line: 1100. Two beats: 1800. The swell's 4 beats: 2600.
         assert_eq!(t[0], 1100.0);
         assert_eq!(t[1], 1800.0);
-        // Off the grid (2.64 beats): kept as a fraction of the beat.
         assert_eq!(t[2], 2056.0);
         assert_eq!(t[3], 2600.0);
-        // The next section is not this line's.
         assert_eq!(t[4], 5400.0);
     }
 
     #[test]
     fn a_division_lands_on_the_millisecond_a_fresh_placement_would() {
-        // 190 BPM: a 1/4 is 78.947... ms; stable writes positions floored.
         let mut e = editor(true);
         let id = first_red(&e);
         e.edit_timing(id, |p| p.beat_length = 60_000.0 / 190.0, false)

@@ -1,29 +1,22 @@
-//! Snap presets: the mapper's own short lists of beat divisions. The wheel and the snap keys
-//! step only through the active preset's divisions; "All" is the editor's full list.
-
 use super::timing::SNAP_DIVISORS;
 
-/// The built-in preset: every division the editor offers. It cannot be edited or deleted.
 pub const ALL: &str = "All";
-/// How many presets are kept; more in the config are ignored.
 pub const MAX_PRESETS: usize = 24;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct SnapPreset {
     pub name: String,
-    /// Ascending, without repeats, each one of `SNAP_DIVISORS`.
+    /// Ascending, deduplicated divisors from `SNAP_DIVISORS`.
     pub divisors: Vec<u32>,
 }
 
-/// `[1, 4, 8]` as "1/1 1/4 1/8".
 pub fn auto_name(divisors: &[u32]) -> String {
     let parts: Vec<String> = divisors.iter().map(|d| format!("1/{d}")).collect();
     parts.join(" ")
 }
 
 impl SnapPreset {
-    /// A preset of `divisors` (the ones on offer, sorted); `None` when none are left. An empty
-    /// `name` becomes the divisions' own.
+    /// Returns `None` if no valid divisors remain; empty `name` defaults to `auto_name`.
     pub fn new(name: &str, divisors: &[u32]) -> Option<Self> {
         let mut d: Vec<u32> = divisors
             .iter()
@@ -48,13 +41,11 @@ impl SnapPreset {
         Some(Self { name, divisors: d })
     }
 
-    /// One config value: "3,6,12|Triplets".
     pub fn to_line(&self) -> String {
         let d: Vec<String> = self.divisors.iter().map(u32::to_string).collect();
         format!("{}|{}", d.join(","), self.name)
     }
 
-    /// Reads a config value; anything malformed gives `None`.
     pub fn parse(line: &str) -> Option<Self> {
         let (divs, name) = line.split_once('|').unwrap_or((line, ""));
         let mut d = Vec::new();
@@ -69,7 +60,6 @@ impl SnapPreset {
     }
 }
 
-/// The presets in config lines: bad ones, repeated names and the reserved "All" are skipped.
 pub fn parse_all(lines: &[String]) -> Vec<SnapPreset> {
     let mut out: Vec<SnapPreset> = Vec::new();
     for l in lines {
@@ -86,8 +76,7 @@ pub fn parse_all(lines: &[String]) -> Vec<SnapPreset> {
     out
 }
 
-/// The division of `list` nearest to `cur` (the finer one on a tie); `cur` itself if `list` is
-/// empty.
+/// Returns the division in `list` nearest to `cur` (finer on tie), or `cur` if empty.
 pub fn nearest(list: &[u32], cur: u32) -> u32 {
     list.iter()
         .copied()
@@ -95,8 +84,7 @@ pub fn nearest(list: &[u32], cur: u32) -> u32 {
         .unwrap_or(cur)
 }
 
-/// One step along `list` (ascending) from `cur`, `dir` > 0 finer. From a division not in it, the
-/// next one on that side; at an end it stays.
+/// Steps one element along ascending `list` from `cur` (`dir > 0` finer).
 pub fn step(list: &[u32], cur: u32, dir: i32) -> u32 {
     if list.is_empty() || dir == 0 {
         return cur;
@@ -130,7 +118,6 @@ mod tests {
         assert_eq!(step(&l, 4, -1), 2);
         assert_eq!(step(&l, 8, 1), 8, "stays at the end");
         assert_eq!(step(&l, 1, -1), 1);
-        // From a division outside it, the next one on that side.
         assert_eq!(step(&l, 6, 1), 8);
         assert_eq!(step(&l, 6, -1), 4);
         assert_eq!(step(&l, 16, 1), 8);

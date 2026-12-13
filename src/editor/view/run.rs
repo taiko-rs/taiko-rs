@@ -1,5 +1,3 @@
-//! Running a command by name: what the keys, the menus and the buttons all end up calling.
-
 use super::cmd::{Cmd, Mode};
 use super::keys::KAct;
 use super::lines::TAct;
@@ -10,7 +8,7 @@ use crate::editor::state::{Editor, Tool};
 use crate::editor::timing;
 
 impl View {
-    /// Set when the editor should close; the screen asks.
+    /// Returns `true` once when the editor requests exit.
     pub fn take_exit(&mut self) -> bool {
         std::mem::take(&mut self.exit)
     }
@@ -49,9 +47,6 @@ impl View {
         }
     }
 
-    /// The File menu's new difficulty: this one is saved first (the new one is made from the
-    /// file), then the screen makes it and opens it. Not in a mapping session: its difficulties
-    /// are the session's, and leaving here would leave it.
     fn new_difficulty(&mut self, keep_notes: bool, audio: Option<&Engine>) {
         if self.collab.is_some() {
             self.status = tr!(
@@ -70,10 +65,9 @@ impl View {
 
     fn leave(&mut self, audio: Option<&Engine>) {
         self.stop(audio);
-        // A value still being typed is a change to ask about (and to save), not one to lose.
+        // Commit pending typed input so changes are accounted for before prompting or saving.
         self.commit_typing();
-        // In a session our edits went out already, and the others' are only here: the whole
-        // set is saved as the session has it, and the game offers to go back in.
+        // Save all session difficulties locally before leaving so peers' changes persist.
         if self.collab.is_some() {
             match self.save_file() {
                 Ok(_) => {
@@ -137,10 +131,8 @@ impl View {
         }
     }
 
-    /// Kat (`None`) or big (the finish bit), on the selection or on the note in hand.
     fn sound(&mut self, bit: Option<i32>) {
-        // With the Note tool the keys are for the note about to be placed, even with a note
-        // selected (the one just placed is): recolouring a placed note is a click on it.
+        // With the Note tool, keys set the next note to place even when a note is selected.
         let had = !self.ed.selection.is_empty() && self.ed.tool != Tool::Note;
         let on = match (bit, had) {
             (Some(bit), true) => self.ed.toggle_sound(bit),
@@ -195,8 +187,7 @@ impl View {
             }
             Cmd::Stay => self.modal = None,
             Cmd::Undo => {
-                // A key is picked by its place in the track, which undo may change; a drag
-                // going on would go on editing what was undone.
+                // Undo can invalidate track indices and active drags.
                 self.drag = Drag::None;
                 self.k_sel = None;
                 self.m_key = None;
@@ -228,13 +219,10 @@ impl View {
                 self.press_line_action(TAct::Copy);
             }
             Cmd::CopyNotes if self.clip_mode() && self.picked().is_some() => self.copy_clips(false),
-            // On the key graph: the key picked, or every key of the track when no notes are
-            // picked either.
             Cmd::CopyNotes
                 if self.keyframe_mode()
                     && (self.k_sel.is_some() || self.ed.selection.is_empty())
                     && self.copy_keys() => {}
-            // As in osu!: with nothing selected, the time is copied.
             Cmd::CopyNotes if self.ed.selection.is_empty() => self.copy_time(t),
             Cmd::CopyNotes => {
                 let first = self.first_selected_time();
@@ -245,7 +233,6 @@ impl View {
             Cmd::Paste if self.clip_mode() && View::has_copied_clips() => self.paste_copied_clips(),
             Cmd::Paste if self.keyframe_mode() && self.k_copied.is_some() => self.paste_keys(),
             Cmd::Paste => {
-                // A time stamp copied elsewhere (a mapper's note, the chat): jump to it.
                 if let Some(to) = self.pasted_stamp() {
                     self.stop(audio);
                     self.set_time(to);
@@ -263,7 +250,6 @@ impl View {
                 self.sel_extra = all.into_iter().collect();
             }
             Cmd::SelectAll if self.clip_mode() => self.pick_all_clips(),
-            // With a key picked on the graph: every key of its track.
             Cmd::SelectAll if self.keyframe_mode() && self.k_sel.is_some() => {
                 let n = self.ed.track_of(self.subject()).map_or(0, |t| t.keys.len());
                 let main = self.k_sel;
@@ -325,8 +311,7 @@ impl View {
             Cmd::Tool(tool) => {
                 self.ed.tool = tool;
                 self.roll_start = None;
-                // Picking notes is wanted on every page (Motion, groups, clips over the notes);
-                // only the tools that place notes take the editor to Compose.
+                // Keep the current Effects/Motion page active when switching to the Select tool.
                 if tool != Tool::Select && self.mode != Mode::Compose {
                     self.set_mode(Mode::Compose);
                 }
@@ -383,7 +368,6 @@ impl View {
             Cmd::Metronome => {
                 self.metronome = !self.metronome;
                 if self.playing.is_some() {
-                    // The clicks are in the music: cut it out again from here.
                     self.reseek = true;
                 }
                 self.status = if !self.metronome {

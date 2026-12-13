@@ -1,6 +1,3 @@
-//! Editing a `.tko` chart's gimmick: keys on the playfield's and on groups of notes' tracks, and
-//! turning a plain `.osu` chart into a `.tko`. Every change is one undo step.
-
 use std::path::{Path, PathBuf};
 
 use super::history::Command;
@@ -9,12 +6,10 @@ use crate::tko::gimmick::{FieldProp, Gimmick, NoteProp};
 use crate::tko::scroll::MAX_SPEED;
 use crate::tko::track::{Ease, Key};
 
-/// What a keyframe track belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Subject {
     Field(FieldProp),
     Group(usize, NoteProp),
-    /// The shared scroll's speed (mania-style SV, see `tko::scroll`).
     Scroll,
 }
 
@@ -43,7 +38,6 @@ impl Subject {
         }
     }
 
-    /// How far a value is worth showing apart on the graph at the least.
     pub fn min_span(self) -> f64 {
         match self {
             Subject::Field(FieldProp::X | FieldProp::Y)
@@ -64,8 +58,7 @@ impl Editor {
         self.chart.gimmick.as_ref()
     }
 
-    /// Changes the gimmick as one undo step (`drag`: folded into the drag in progress). Returns
-    /// whether anything changed. A plain `.osu` chart has none to change.
+    /// Edits the gimmick (`drag` folds consecutive steps into one undo entry); returns `false` if unchanged or not `.tko`.
     pub fn edit_gimmick(&mut self, drag: bool, f: impl FnOnce(&mut Gimmick)) -> bool {
         let Some(before) = self.chart.gimmick.clone() else {
             return false;
@@ -88,9 +81,6 @@ impl Editor {
         true
     }
 
-    /// Changes the gimmick and gives fakes groups by place, as one undo step: `group` says,
-    /// for each fake, its new group (`FakeNote::group`), or `None` to leave it. Returns whether
-    /// anything changed.
     pub(crate) fn edit_gimmick_and_fakes(
         &mut self,
         f: impl FnOnce(&mut Gimmick),
@@ -133,7 +123,6 @@ impl Editor {
         true
     }
 
-    /// The track of `s`, as it is now.
     pub fn track_of(&self, s: Subject) -> Option<&crate::tko::track::Track> {
         let g = self.gimmick()?;
         match s {
@@ -143,13 +132,11 @@ impl Editor {
         }
     }
 
-    /// The value `s` has at `t` (its default with no keys).
     pub fn value_of(&self, s: Subject, t: f64) -> f64 {
         self.track_of(s)
             .map_or(s.default_value(), |tr| tr.value(t, s.default_value()))
     }
 
-    /// Sets a key, replacing the one at its time.
     pub fn key(&mut self, s: Subject, key: Key, drag: bool) -> bool {
         self.edit_gimmick(drag, |g| match s {
             Subject::Field(p) => g.key_field(p, key),
@@ -163,7 +150,6 @@ impl Editor {
         })
     }
 
-    /// Moves key `index` of `s` to `key` (its time, value and easing as given).
     pub fn move_key(&mut self, s: Subject, index: usize, key: Key, drag: bool) -> bool {
         self.edit_gimmick(drag, |g| {
             let track = match s {
@@ -183,8 +169,6 @@ impl Editor {
         })
     }
 
-    /// Lays copies of `keys` on `s`'s track, the first at `at` and the rest as far from it as
-    /// they were, replacing keys at those times; one undo step.
     pub fn paste_keys(&mut self, s: Subject, keys: &[Key], at: f64) -> bool {
         let Some(first) = keys.first().map(|k| k.t) else {
             return false;
@@ -212,10 +196,7 @@ impl Editor {
         })
     }
 
-    /// Lays `s`'s track out as `base` with its keys `picked` moved by `dt` ms and `dv` (with
-    /// `keep`, copies of them move and the originals stay), as one undo step or part of the drag
-    /// going on. Starting from `base` every time lets a drag pass over other keys and give them
-    /// back. Returns where the moved keys are now, as indices into the track.
+    /// Shifts `picked` keys in `base` by `dt` ms / `dv` (`keep` duplicates instead of moving); returns new track indices.
     #[allow(clippy::too_many_arguments)]
     pub fn shift_keys(
         &mut self,
@@ -228,7 +209,6 @@ impl Editor {
         drag: bool,
     ) -> Vec<usize> {
         let (lo, hi) = s.range();
-        // Nothing goes before the map starts: the earliest moved key stops at 0.
         let first = picked
             .iter()
             .filter_map(|&i| base.get(i).map(|k| k.t))
@@ -256,7 +236,6 @@ impl Editor {
                     track.set(*k);
                 }
             }
-            // Set last, so a moved key wins over one it lands on.
             for k in &moved {
                 track.set(*k);
             }
@@ -264,7 +243,6 @@ impl Editor {
         self.key_indices(s, &moved)
     }
 
-    /// Where keys like `keys` (by time) are on `s`'s track now.
     pub fn key_indices(&self, s: Subject, keys: &[Key]) -> Vec<usize> {
         let Some(tr) = self.track_of(s) else {
             return Vec::new();
@@ -275,7 +253,6 @@ impl Editor {
         at
     }
 
-    /// Changes keys `picked` of `s` with `f` (a new time moves the key), as one undo step.
     pub fn edit_keys(&mut self, s: Subject, picked: &[usize], f: impl Fn(Key) -> Key) -> bool {
         let (lo, hi) = s.range();
         self.edit_gimmick(false, |g| {
@@ -303,7 +280,6 @@ impl Editor {
         })
     }
 
-    /// Removes keys `picked` of `s`, as one undo step.
     pub fn remove_keys(&mut self, s: Subject, picked: &[usize]) -> bool {
         let mut gone: Vec<usize> = picked.to_vec();
         gone.sort_unstable();
@@ -329,17 +305,12 @@ impl Editor {
         })
     }
 
-    /// A new group of the selected notes, which leave any other group: a note goes with the
-    /// first group that holds it, so a later one would do nothing to it. Returns its index.
     pub fn add_group_from_selection(&mut self) -> Result<usize, String> {
         self.group_selection("Group", false, |_, _| {})
     }
 
-    /// Deletes group `i`, with the clips and nodes that move it; those on later groups keep
-    /// their own (groups are referred to by place).
     pub fn delete_group(&mut self, i: usize) -> bool {
         use crate::tko::graph::{Kind, Target};
-        // Fakes in it by place are in none now; those in later groups follow theirs down.
         let k = i as u16 + 1;
         let refit = move |o: &super::chart::HitObject| match o.group {
             Some(n) if n == k => Some(Some(0)),
@@ -352,7 +323,6 @@ impl Editor {
                     return;
                 }
                 g.groups.remove(i);
-                // A notes clip names its group as `group - 1` (0 is all notes).
                 let k = i as u16 + 1;
                 g.clips
                     .retain(|c| !(c.what.starts_with("notes.") && c.group == k));
@@ -362,8 +332,7 @@ impl Editor {
                     }
                 }
                 for n in &mut g.graph.nodes {
-                    // Events name a group as their first number the same way; one on the group
-                    // gone names none there is, so it no longer fires (0 would be every note).
+                    // 256.0 sentinel prevents deleted-group triggers from firing (0 matches all notes).
                     if matches!(n.kind, Kind::OnNoteReach | Kind::OnHit | Kind::OnMiss)
                         && let Some(p) = n.p.first_mut()
                     {
@@ -387,7 +356,6 @@ impl Editor {
         )
     }
 
-    /// Selects the notes of group `i`.
     pub fn select_group(&mut self, i: usize) {
         if self.gimmick().and_then(|g| g.groups.get(i)).is_none() {
             return;
@@ -401,8 +369,7 @@ impl Editor {
             .collect();
     }
 
-    /// Makes this chart a `.tko`: written next to the `.osu` (which stays as it is on disk) as
-    /// `<name>.tko`, with the difficulty named "<version> (tko)". Editing goes on in the new file.
+    /// Writes a `.tko` copy beside the `.osu` and switches the editor to it.
     pub fn make_tko(&mut self) -> Result<PathBuf, String> {
         if self.is_tko() {
             return Err(tr!("already a .tko").into());
@@ -425,16 +392,12 @@ impl Editor {
             return Err(e);
         }
         self.path = path.clone();
-        // Its name is the `.osu`'s with "(tko)" only inside: a save doesn't move it for that.
         self.named = super::state::named_by(&self.chart);
         self.history.mark_saved();
         Ok(path)
     }
 
-    /// In a mapping session: the shared difficulty becomes a `.tko` for everyone, by an edit
-    /// that gives it an empty gimmick, instead of a copy only this game would know (the session
-    /// would take it back at its next edit). It is saved as a `.tko` beside the `.osu`, which
-    /// stays as it was.
+    /// Converts a shared collab chart to `.tko` via a history command so peers stay in sync.
     pub fn make_tko_shared(&mut self) -> Result<PathBuf, String> {
         if self.is_tko() {
             return Err(tr!("already a .tko").into());
@@ -451,14 +414,12 @@ impl Editor {
         Ok(self.path.clone())
     }
 
-    /// A key at `t` for `s` holding the value there now, with `ease`.
     pub fn key_here(&mut self, s: Subject, t: f64, ease: Ease) -> bool {
         let v = self.value_of(s, t);
         self.key(s, Key { t, v, ease }, false)
     }
 }
 
-/// The track of `s` in `g`, to change (`None`: a group that isn't there).
 fn track_mut(g: &mut Gimmick, s: Subject) -> Option<&mut crate::tko::track::Track> {
     match s {
         Subject::Field(p) => Some(g.field_track_mut(p)),
@@ -467,7 +428,6 @@ fn track_mut(g: &mut Gimmick, s: Subject) -> Option<&mut crate::tko::track::Trac
     }
 }
 
-/// Where a difficulty that became a `.tko` is kept: its `.osu`'s name with `.tko`.
 pub fn tko_path(path: &Path) -> PathBuf {
     if path
         .extension()
@@ -527,7 +487,6 @@ mod tests {
         e.set_node_param(hit2, 0, 3.0);
         assert!(e.delete_group(1));
         let g = e.gimmick().unwrap();
-        // The clip on the group gone goes; the one on the third is on what is now the second.
         assert_eq!(g.clips.len(), 1);
         assert_eq!(g.clips[0].group, 2);
         assert_eq!(
@@ -570,7 +529,6 @@ mod tests {
             e.key(zoom, key(t, v), false);
         }
         let base = e.track_of(zoom).unwrap().keys.clone();
-        // Keys 0 and 1 dragged right: first onto key 2 (it gives way), then past it.
         let at = e.shift_keys(zoom, &base, &[0, 1], 1000.0, 0.0, false, true);
         let times: Vec<f64> = e.track_of(zoom).unwrap().keys.iter().map(|k| k.t).collect();
         assert_eq!(times, [2000.0, 3000.0, 4000.0]);
@@ -588,14 +546,11 @@ mod tests {
         assert_eq!(keys[1].v, 1.5, "the key passed over is back");
         assert_eq!((keys[0].v, keys[2].v), (1.5, 2.5));
         assert_eq!(at, [0, 2]);
-        // The whole drag is one undo step.
         assert!(e.undo());
         assert_eq!(e.track_of(zoom).unwrap().keys, base);
-        // Copies leave the originals; nothing goes before the map starts.
         e.shift_keys(zoom, &base, &[0, 1], -5000.0, 0.0, true, false);
         let times: Vec<f64> = e.track_of(zoom).unwrap().keys.iter().map(|k| k.t).collect();
         assert_eq!(times, [0.0, 1000.0, 2000.0, 3000.0, 4000.0]);
-        // Several eased and removed in one step each.
         let base = e.track_of(zoom).unwrap().keys.clone();
         assert!(e.edit_keys(zoom, &[1, 3], |k| Key {
             ease: Ease::CubicOut,

@@ -1,7 +1,3 @@
-//! The Gimmicks panel: pick a structure, set its numbers, aim it at the playhead or the selected
-//! notes, preview it on the playfield (it is really applied; Cancel undoes it) and keep it.
-//! Slider velocity curves are the Timing mode's SV tool.
-
 use super::keys::KAct;
 use super::{Btn, Mode, View};
 use crate::editor::gimmicks::GimmickConfig;
@@ -9,7 +5,6 @@ use crate::editor::tools::{GimmickTool, Target};
 use crate::hit::Canvas;
 use crate::render::rgba;
 
-/// A number a gimmick tool takes.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum GParam {
     GimmickBpm,
@@ -28,7 +23,6 @@ pub enum GParam {
     Window,
 }
 
-/// A switch a gimmick tool has.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum GFlag {
     Hide,
@@ -62,7 +56,6 @@ impl GParam {
 }
 
 impl GParam {
-    /// One line on what the number does ("" where the name says it).
     fn about(self) -> &'static str {
         match self {
             GParam::GimmickBpm => tr!("The BPM of the gimmick lines this tool writes."),
@@ -88,7 +81,6 @@ impl GParam {
 }
 
 impl GFlag {
-    /// One line on what the switch does ("" where the name says it).
     fn about(self) -> &'static str {
         match self {
             GFlag::Hide => tr!("Squash the real note out of sight: the structure takes its place."),
@@ -115,7 +107,6 @@ impl GFlag {
     }
 }
 
-/// The numbers and switches a tool shows.
 fn controls(tool: GimmickTool) -> (&'static [GParam], &'static [GFlag]) {
     match tool {
         GimmickTool::BarlineNote => (
@@ -258,7 +249,6 @@ impl View {
         }
     }
 
-    /// One row of "-  Label: value  +" controls. Returns the next y.
     fn param_row(&mut self, c: &mut Canvas, x: f32, y: f32, w: f32, params: &[GParam]) -> f32 {
         if params.is_empty() {
             return y;
@@ -310,7 +300,6 @@ impl View {
         y + 20.0
     }
 
-    /// What a plain .osu sees on the Effects pages: what a .tko is, and the button that makes one.
     pub(super) fn draw_tko_explainer(&mut self, c: &mut Canvas, x: f32, y: f32, w: f32) {
         c.text(
             x,
@@ -362,8 +351,6 @@ impl View {
         let inner = w - 16.0;
         let dim = rgba(0x9a9ab0, 1.0);
         if effects {
-            // The pages sit in the title row, so the content gets the whole panel. Keyframes and
-            // nodes, the advanced ways, come after a divider.
             let tabs = [
                 (tr!("Clips").to_string(), Btn::GPage(4), self.g_page == 4),
                 (
@@ -495,8 +482,6 @@ impl View {
         }
     }
 
-    // ---- actions ----
-
     pub(super) fn gimmick_apply(&mut self, target: Target, preview: bool) {
         self.settle_preview();
         match self.ed.apply_gimmick(self.g_tool, target) {
@@ -509,7 +494,6 @@ impl View {
         }
     }
 
-    /// An earlier preview that wasn't cancelled is kept.
     pub(super) fn settle_preview(&mut self) {
         self.g_pending = false;
     }

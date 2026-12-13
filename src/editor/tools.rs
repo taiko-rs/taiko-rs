@@ -1,10 +1,3 @@
-//! The gimmick tools as the editor runs them: pick a structure, aim it at the playhead or at the
-//! selected notes, and it lands as one undo step.
-//!
-//! The builders in `gimmicks` and `sv_curves` do the arithmetic; this is where they meet the chart:
-//! the base timing snapshot they read, the kiai and volume carried onto what they write, the SV
-//! lines a wall replaces, and the checks before anything is committed.
-
 use super::chart::{Chart, HitObject, Taiko, TimingPoint};
 use super::gimmicks::{self, FakeKind, GimmickConfig, NoteKind};
 use super::history::Command;
@@ -67,22 +60,17 @@ impl GimmickTool {
         }
     }
 
-    /// Builds from a range of notes rather than at single times.
     pub fn is_wall(self) -> bool {
         matches!(self, GimmickTool::AntiBarline | GimmickTool::HiddenAnti)
     }
 }
 
-/// Where a tool lands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
-    /// At the playhead, a don.
     Playhead(bool),
-    /// On each selected note (a wall: on the selection's range, or the whole chart).
     Selection,
 }
 
-/// What a tool would write.
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
     pub remove: Vec<TimingPoint>,
@@ -107,7 +95,6 @@ impl Plan {
 }
 
 impl Editor {
-    /// The timing the tools read: the snapshot, taken from the chart at first use.
     pub fn base_timing(&mut self) -> Vec<TimingPoint> {
         if self.base.is_none() {
             self.base = Some(self.chart.timing.clone());
@@ -115,7 +102,6 @@ impl Editor {
         self.base.clone().unwrap_or_default()
     }
 
-    /// Takes the chart as it is now as the base (the mapper says this is the clean timing).
     pub fn reset_base(&mut self) {
         self.base = Some(self.chart.timing.clone());
     }
@@ -131,7 +117,6 @@ impl Editor {
         }
     }
 
-    /// What `tool` would write at `target`, without touching the chart.
     pub fn plan_gimmick(&mut self, tool: GimmickTool, target: Target) -> Result<Plan, String> {
         let cfg: GimmickConfig = self.gimmick.clone();
         cfg.validate()?;
@@ -143,7 +128,6 @@ impl Editor {
             if notes.is_empty() {
                 notes = self.chart.objects.clone();
             }
-            // Fakes are never hit, so a wall needs no slit for them.
             notes.retain(|o| o.is_circle() && !o.fake);
             if notes.is_empty() {
                 return Err(tr!("no notes to build a wall around").into());
@@ -169,7 +153,6 @@ impl Editor {
             } else {
                 gimmicks::hidden_anti_barline(&notes, first, last, &base, &cfg)
             };
-            // The wall writes the chart's SV itself, so the lines it covers are replaced.
             if let (Some(a), Some(b)) = (
                 plan.timing.iter().map(|p| p.time).reduce(f64::min),
                 plan.timing.iter().map(|p| p.time).reduce(f64::max),
@@ -183,7 +166,6 @@ impl Editor {
                     .collect();
             }
         } else {
-            // One structure per time: the playhead's, or each selected plain note's.
             let spots: Vec<(i64, bool, f64, f64)> = match target {
                 Target::Playhead(kat) => {
                     vec![(self.snapped(self.time) as i64, kat, 256.0, 192.0)]
@@ -203,7 +185,6 @@ impl Editor {
                 let mut built = match tool {
                     GimmickTool::BarlineNote => {
                         let mut c = cfg.clone();
-                        // On an existing note the note is already there.
                         c.place_notes = c.place_notes && !on_notes;
                         gimmicks::barline_note(
                             t,
@@ -251,14 +232,12 @@ impl Editor {
                     _ => unreachable!("walls are built above"),
                 };
                 if on_notes {
-                    // The note under it is the chart's own.
                     built.objects.retain(|o| !o.is_circle());
                 }
                 plan.timing.extend(built.timing);
                 plan.objects.extend(built.objects);
             }
         }
-        // A circle on a millisecond that already holds one would sit invisible under it.
         let taken: std::collections::HashSet<i64> = self
             .chart
             .objects
@@ -277,14 +256,12 @@ impl Editor {
         Ok(plan)
     }
 
-    /// Runs a plan as one undo step.
     pub fn commit_plan(&mut self, plan: Plan) {
         if let Some(cmd) = plan_command(plan) {
             self.history.run(&mut self.chart, cmd);
         }
     }
 
-    /// Plans and commits. Returns what was written.
     pub fn apply_gimmick(&mut self, tool: GimmickTool, target: Target) -> Result<String, String> {
         let plan = self.plan_gimmick(tool, target)?;
         if plan.is_empty() {
@@ -299,7 +276,6 @@ impl Editor {
     }
 }
 
-/// A plan as one command, if it does anything.
 fn plan_command(plan: Plan) -> Option<Command> {
     let mut steps = Vec::new();
     if !plan.remove.is_empty() {
@@ -415,8 +391,6 @@ mod tests {
         assert_eq!(e.chart.timing.len(), lines);
     }
 
-    /// Every tool, on a real map, in the middle of it: the chart still validates and the game
-    /// still reads what was written, and one undo takes it all back. Run with `--ignored`.
     #[test]
     #[ignore = "needs a folder of .osu files in TAIKO_CORPUS"]
     fn corpus_tools_leave_a_chart_the_game_reads() {
@@ -441,7 +415,6 @@ mod tests {
             for tool in GimmickTool::ALL {
                 let mut e = Editor::new(chart.clone(), path.clone());
                 e.time = mid;
-                // A few notes around the middle selected, the rest left alone.
                 let ids: Vec<u64> = e
                     .chart
                     .objects

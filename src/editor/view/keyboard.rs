@@ -5,14 +5,10 @@ use super::{Btn, Field, KeyResult, Keys, Modal, Mode, View, parse_time, setup, t
 use crate::audio::Engine;
 
 impl View {
-    // ---- the keyboard ----
-
-    /// Whether typed text is wanted (a text block's words or a name in Song setup).
     pub fn wants_text(&self) -> bool {
         self.typing.as_ref().is_some_and(|(f, _)| f.is_text())
     }
 
-    /// Text typed while `wants_text`: in at the caret, over what is selected.
     pub fn type_text(&mut self, s: &str) {
         let Some(f) = self
             .typing
@@ -28,8 +24,6 @@ impl View {
         self.store_text_edit();
     }
 
-    /// The caret and selection of the free text being typed, made afresh when another box
-    /// opens (all of it selected while it is `typing_fresh`).
     pub(super) fn text_edit(&mut self) -> Option<&mut crate::text_input::TextInput> {
         let (f, text) = self.typing.as_ref().filter(|(f, _)| f.is_text())?;
         let (f, text) = (*f, text.clone());
@@ -45,7 +39,6 @@ impl View {
         self.text_edit.as_mut().map(|(_, e)| e)
     }
 
-    /// Puts what `text_edit` holds back into the box being typed.
     pub(super) fn store_text_edit(&mut self) {
         if let (Some((f, text)), Some((ef, e))) = (&mut self.typing, &self.text_edit)
             && f == ef
@@ -54,7 +47,6 @@ impl View {
         }
     }
 
-    /// Box `f` while it is typed into: its text, the caret and the selection (byte offsets).
     pub(in crate::editor) fn typed(
         &self,
         f: Field,
@@ -69,7 +61,6 @@ impl View {
         })
     }
 
-    /// Box `f` as one line while it is typed into: its text with a mark where the caret is.
     pub(in crate::editor) fn typed_line(&self, f: Field) -> Option<String> {
         let (text, caret, _) = self.typed(f)?;
         Some(if caret == text.len() {
@@ -79,8 +70,6 @@ impl View {
         })
     }
 
-    /// A key while free text is typed: moving the caret, selecting and editing as in the game's
-    /// other text boxes. False for the keys the box itself answers (Enter, Esc, Tab...).
     pub(super) fn text_key(&mut self, code: KeyCode, repeat: bool, keys: Keys) -> bool {
         let Some(f) = self
             .typing
@@ -93,9 +82,7 @@ impl View {
         let most = text_max(f);
         match code {
             KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape | KeyCode::Tab => return false,
-            // Ctrl+C in the time box copies the time the way osu! writes it.
             KeyCode::KeyC if keys.ctrl && f == Field::Playhead => return false,
-            // Ctrl+T writes the playhead's time, which the others can click.
             KeyCode::KeyT if keys.ctrl && matches!(f, Field::Say(_)) => {
                 let at = crate::editor::collab::session::stamp(self.ed.time);
                 if let Some(e) = self.text_edit() {
@@ -142,8 +129,7 @@ impl View {
         audio: Option<&Engine>,
     ) -> KeyResult {
         self.land_seek();
-        // Ctrl+S while a number is typed saves that number too: before, the key was eaten and
-        // the next Esc threw the typing away, so a typed BPM never reached the file.
+        // Commit pending typed input before Ctrl+S so a later Esc cannot discard it.
         if code == KeyCode::KeyS && keys.ctrl && (self.typing.is_some() || self.n_typing.is_some())
         {
             self.commit_typing();
@@ -186,7 +172,6 @@ impl View {
                     self.apply_typed(f, &text);
                 }
                 KeyCode::Escape => self.typing = None,
-                // Tab keeps what was typed and goes on to the next box of Song setup.
                 KeyCode::Tab if matches!(f, Field::Meta(_)) => {
                     let (f, text) = (*f, std::mem::take(text));
                     self.typing = None;
@@ -200,13 +185,11 @@ impl View {
                         self.type_setting(next);
                     }
                 }
-                // Ctrl+C copies the time box's time the way osu! writes it.
                 KeyCode::KeyC if keys.ctrl && *f == Field::Playhead => {
                     let t = parse_time(text).unwrap_or(self.ed.time);
                     self.copy_time(t);
                     self.typing_fresh = fresh;
                 }
-                // Ctrl+Backspace takes the last word.
                 KeyCode::Backspace if keys.ctrl => {
                     let kept = text.trim_end().len();
                     text.truncate(kept);
@@ -216,9 +199,7 @@ impl View {
                 KeyCode::Backspace => {
                     text.pop();
                 }
-                // Free text is typed through `text_key` and `type_text`.
                 _ if f.is_text() => {}
-                // Ctrl+V pastes a number (an SV or a BPM copied from elsewhere).
                 KeyCode::KeyV if keys.ctrl => text.push_str(&pasted_number()),
                 KeyCode::Period | KeyCode::NumpadDecimal => text.push('.'),
                 KeyCode::Minus | KeyCode::NumpadSubtract => text.push('-'),
@@ -234,7 +215,6 @@ impl View {
             if repeat {
                 return KeyResult::Handled;
             }
-            // Esc backs out of the innermost thing first.
             if self.tour.is_some() {
                 self.tour_end();
                 return KeyResult::Handled;
@@ -269,7 +249,6 @@ impl View {
                 self.tw = false;
                 return KeyResult::Handled;
             }
-            // Then a note selection lets go, before Esc would leave the editor.
             if matches!(self.mode, Mode::Compose | Mode::Gimmicks) && !self.ed.selection.is_empty()
             {
                 self.ed.select_none();
@@ -303,7 +282,6 @@ impl View {
             }
             return KeyResult::Handled;
         }
-        // The snap window snaps on Enter.
         if self.modal == Some(Modal::Resnap)
             && !repeat
             && matches!(code, KeyCode::Enter | KeyCode::NumpadEnter)
@@ -311,7 +289,6 @@ impl View {
             self.apply_resnap();
             return KeyResult::Handled;
         }
-        // The background question takes Enter for yes.
         if self.modal == Some(Modal::Background)
             && !repeat
             && matches!(code, KeyCode::Enter | KeyCode::NumpadEnter)
@@ -319,7 +296,6 @@ impl View {
             self.run(Cmd::BackgroundUse, audio);
             return KeyResult::Handled;
         }
-        // Song setup takes back, redoes and saves its changes where they are made.
         if self.modal == Some(Modal::Setup)
             && let Some(cmd @ (Cmd::Undo | Cmd::Redo | Cmd::Save)) = cmd::find(code, keys, repeat)
         {
@@ -332,7 +308,6 @@ impl View {
         if self.typing.is_none() && self.tw_key(code, keys, audio) {
             return KeyResult::Handled;
         }
-        // On the clip rows, 1..9 record the effects of the shelf's open tab live.
         if self.clip_mode()
             && !(keys.ctrl || keys.shift || keys.alt)
             && let Some(d) = digit(code).and_then(|d| d.to_digit(10))
@@ -354,8 +329,6 @@ impl View {
     }
 }
 
-/// The number on the clipboard's first line as a number box takes it: its digits, point and
-/// minus (a comma reads as a point); anything else ("x", "ms", spaces) is left out.
 fn pasted_number() -> String {
     let text = crate::clipboard::get().unwrap_or_default();
     text.lines()

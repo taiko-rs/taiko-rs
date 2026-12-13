@@ -19,21 +19,18 @@ use super::fetch::{CANCELLED, ROUNDS, download_to, fetch, mirror_sources};
 use super::search::search;
 use super::types::{Category, CustomSet, SearchFilter, SetInfo, SortKey};
 
-/// A download in progress. `done`/`total` are bytes (total 0 until known).
+/// A download in progress. `done`/`total` are bytes (`total` is 0 until known).
 pub struct Job {
     pub set: SetInfo,
     pub done: Arc<AtomicU64>,
     pub total: Arc<AtomicU64>,
     pub rx: Receiver<Result<PathBuf, String>>,
-    /// Content hashes of the difficulties an import brings (empty for downloads), so the same
-    /// set dropped twice isn't unpacked twice.
+    /// Content hashes of imported difficulties (empty for downloads).
     pub maps: Vec<u64>,
-    /// A newer version of a set that's already here (see [`start_update`]).
     pub update: bool,
-    /// Set to stop the download: it then ends with [`CANCELLED`].
+    /// Setting this stops the download with [`CANCELLED`].
     pub cancel: Arc<AtomicBool>,
-    /// Set when what was unpacked is an older version of the set than osu! has: no mirror had
-    /// the current one, and osu! didn't hand over its changed files either.
+    /// True when no mirror had the current version and an older fallback was unpacked.
     pub old_version: Arc<AtomicBool>,
 }
 
@@ -44,8 +41,7 @@ impl Job {
     }
 }
 
-/// Downloads set `set` into `songs` (as "<id> <artist> - <title>/") on a background thread.
-/// The job reports the extracted folder.
+/// Downloads `set` into `songs` on a background thread; `rx` receives the extracted folder.
 pub fn start(set: SetInfo, songs: PathBuf) -> Job {
     let (tx, rx) = mpsc::channel();
     let done = Arc::new(AtomicU64::new(0));
@@ -73,8 +69,6 @@ pub fn start(set: SetInfo, songs: PathBuf) -> Job {
     }
 }
 
-/// Synchronously downloads/extracts `set` into `songs`, updating `done`/`total` and respecting
-/// `cancel`. Intended to be called from a background worker thread. Returns `(folder, old_version)`.
 pub(crate) fn fetch_set(
     set: &SetInfo,
     songs: &Path,
@@ -83,7 +77,6 @@ pub(crate) fn fetch_set(
     cancel: &Arc<AtomicBool>,
 ) -> (Result<PathBuf, String>, bool) {
     let name = set.folder_name();
-    // A custom set the preview fetched already is unpacked from there.
     let cached = set
         .custom
         .is_some()
@@ -92,7 +85,6 @@ pub(crate) fn fetch_set(
         Some(_) => vec![("taiko.rs", crate::custom::download_url(set.id))],
         None => mirror_sources(set.id),
     };
-    // An osu! set is checked against osu!'s MD5s; a taiko.rs custom set has none.
     let mut check = set.custom.is_none().then(|| Check::set(set.id));
     let result = match cached.flatten() {
         Some(archive) => std::fs::create_dir_all(songs)
@@ -107,11 +99,7 @@ pub(crate) fn fetch_set(
     (result, is_old)
 }
 
-/// Downloads set `set` again into its folder `folder`, for the newer version osu! has. Of
-/// `here` (the difficulties in the folder), only the set's own (`is_own`, asked of osu! first)
-/// make way for the new ones; everything else in the folder stays: a difficulty of your own,
-/// a copy with a rate baked in or OD changed, whatever IDs it carries. If the download fails
-/// they're put back.
+/// Updates `set` in `folder` on a background thread, preserving local edits; restores replaced files on error.
 pub fn start_update(set: SetInfo, folder: PathBuf, here: Vec<LocalDiff>) -> Job {
     let (tx, rx) = mpsc::channel();
     let done = Arc::new(AtomicU64::new(0));
@@ -138,7 +126,6 @@ pub fn start_update(set: SetInfo, folder: PathBuf, here: Vec<LocalDiff>) -> Job 
                         .is_ok_and(|bytes| is_own(m.id, &m.version, &md5_hex(&bytes), &online))
                 })
                 .collect();
-            // Only the files that changed, fetched from mirrors and verified by MD5.
             match update_from_mirrors(&folder, &own, &online, &osu_file_sources()) {
                 Ok(()) => return Ok(folder.clone()),
                 Err(e) => eprintln!("set {id}: mirror .osu files didn't do ({e}), downloading it"),
@@ -173,9 +160,7 @@ pub fn start_update(set: SetInfo, folder: PathBuf, here: Vec<LocalDiff>) -> Job 
     }
 }
 
-/// Downloads custom set `set`'s newest version from the website into its folder `folder`: the
-/// archive's files take the place of those of the same name, and what else is in the folder (a
-/// difficulty of your own) stays.
+/// Updates custom `set` in `folder` on a background thread, preserving non-conflicting local files.
 pub fn start_custom_update(set: SetInfo, folder: PathBuf) -> Job {
     let (tx, rx) = mpsc::channel();
     let done = Arc::new(AtomicU64::new(0));
@@ -208,7 +193,6 @@ pub fn start_custom_update(set: SetInfo, folder: PathBuf) -> Job {
     }
 }
 
-/// What installing website set `set` says of it (`custom::store::Install`).
 fn custom_install(set: &SetInfo, folder: Option<PathBuf>) -> crate::custom::store::Install {
     let custom = set.custom.clone().unwrap_or_default();
     crate::custom::store::Install {
@@ -221,11 +205,7 @@ fn custom_install(set: &SetInfo, folder: Option<PathBuf>) -> crate::custom::stor
     }
 }
 
-/// Downloads website set `set` (or takes the archive its preview fetched) and installs it whole
-/// into taiko.rs's own custom maps folder `custom` (`custom::store::install`), on a background
-/// thread: a first download, or (`update`) its newer version over the folder that has it
-/// (`into`, else the one holding the set). A failed download leaves the folder as it was. The
-/// job reports the set's folder.
+/// Downloads and installs custom `set` into `custom` on a background thread (`rx` receives the folder).
 pub fn start_custom(set: SetInfo, custom: PathBuf, update: Option<PathBuf>) -> Job {
     let (tx, rx) = mpsc::channel();
     let done = Arc::new(AtomicU64::new(0));
@@ -242,7 +222,6 @@ pub fn start_custom(set: SetInfo, custom: PathBuf, update: Option<PathBuf>) -> J
             if let Some(archive) = cached {
                 return crate::custom::store::install(&custom, &archive, &install);
             }
-            // Not to be tried again (tests reach no website).
             crate::offline::url(&url).map_err(|e| format!("taiko.rs: {e}"))?;
             let dir = crate::custom::store::set_versions(&custom, install.id);
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -292,9 +271,7 @@ pub fn start_custom(set: SetInfo, custom: PathBuf, update: Option<PathBuf>) -> J
     }
 }
 
-/// Installs website set `install` from archive `archive` (one opened in the game, which names
-/// the set) whole into taiko.rs's own custom maps folder `custom`, on a background thread, like
-/// [`import`]. `temporary`: delete the archive whatever happens.
+/// Installs a local custom archive into `custom` on a background thread; `temporary` deletes `archive` even on failure.
 pub fn import_custom(
     archive: PathBuf,
     name: &str,
@@ -328,9 +305,6 @@ pub fn import_custom(
     }
 }
 
-/// Where a lobby map we don't have comes from: the website for a taiko.rs custom map
-/// (`custom_set` names its set by the map's hash), else the osu! set its ID names, else the
-/// mirrors' set with its title and difficulty.
 pub(crate) fn lobby_set(
     m: &net::MapInfo,
     custom_set: impl FnOnce(u64) -> Option<u32>,
@@ -366,9 +340,7 @@ pub(crate) fn lobby_set(
     })
 }
 
-/// Receives a map set from the multiplayer host: feed the parts (None aborts); the job
-/// reports the unpacked folder like a mirror download. A TJA chart (`pack_tja`) goes into the
-/// TJA folder `tja`, the only place it's read from.
+/// Receives a multiplayer host transfer on a background thread; send `None` on the returned sender to abort.
 #[allow(clippy::too_many_arguments)]
 pub fn receive(
     set: SetInfo,
@@ -415,9 +387,6 @@ pub fn receive(
                 return result;
             }
             let result = holds_map(&archive, map).and_then(|_| {
-                // In a folder of its own: what the host sent doesn't touch what's there. Only a
-                // set's kinds of file: the host is just another player. A taiko.rs custom set goes
-                // into taiko.rs's own folder, an osu! set into osu!'s Songs folder.
                 let own = is_custom_archive(&archive);
                 let root = if own { &custom } else { &songs };
                 std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
@@ -448,11 +417,7 @@ pub fn receive(
     )
 }
 
-/// Imports an `.osz` that is already on disk (dropped on the window, opened with the game on
-/// Android) like a download: unpacked into `songs/<name>/` on a background thread.
-/// The archive is deleted once unpacked; if that fails it stays, unless it's `temporary` (a copy,
-/// not the player's own file).
-/// `maps`: the content hashes of its difficulties ([`archive_maps`]).
+/// Unpacks a local `.osz` into `songs` on a background thread; `temporary` deletes `archive` even on failure.
 pub fn import(
     archive: PathBuf,
     name: &str,
@@ -463,7 +428,6 @@ pub fn import(
 ) -> Job {
     let name = safe_folder_name(name);
     let set = SetInfo {
-        // osu! names its exports "<set id> <artist> - <title>.osz".
         id: name
             .split(' ')
             .next()
@@ -511,8 +475,6 @@ pub fn import(
     }
 }
 
-/// How far along the download of the set `m` is from is, if there's one (None inside: it's going,
-/// its size not known yet).
 pub(crate) fn map_download(downloads: &[Job], m: &net::MapInfo) -> Option<Option<f32>> {
     downloads
         .iter()

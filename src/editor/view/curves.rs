@@ -1,12 +1,3 @@
-//! SVT on the velocity graph: the curves the chart's green lines already follow, drawn over the
-//! graph with handles to reshape them, a brush that draws a new one across the notes, a volume
-//! view, and the panel with SVT's settings.
-//!
-//! Everything it writes goes through [`svt::plan`], so a curve drawn here, one typed into the panel
-//! and one read back from the chart are the same thing (`sv_curves::detect_runs` finds the same
-//! curve again). Nothing touches the chart until a drag ends or Apply is pressed, and each is one
-//! undo step.
-
 use super::chrome::DIM;
 use super::{Btn, Drag, Field, GREEN_LINE, Keys, View, fmt_time};
 use crate::editor::chart::TimingPoint;
@@ -21,7 +12,6 @@ pub(super) const VOLUME_COL: u32 = 0x4f9dff;
 const CURVE_COL: u32 = 0xffc857;
 const WHITE: u32 = 0xffffff;
 
-/// A number SVT's panel edits.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SF {
     FromSv,
@@ -39,35 +29,30 @@ pub enum SF {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum SAct {
-    /// The Timing inspector's page: 0 the line, 1 the SV tool.
+    /// 0: line inspector, 1: SV tool.
     Tab(u8),
     Brush,
     VolumeView(bool),
-    /// The curve or mode, by `SHAPES` index.
+    /// Index into `SHAPES`.
     Shape(u8),
     Hits,
     Snaps,
     Lines,
-    /// What is written: 0 speed, 1 volume, 2 both.
+    /// 0: speed, 1: volume, 2: both.
     Write(u8),
-    /// Opens (or closes) the dropdown of a setting: 0 shape, 1 write, 2 place on, 3 presets.
+    /// 0: shape, 1: write, 2: place on, 3: presets.
     Drop(u8),
-    /// Shows or hides the offset, buffer and spacing rows.
     Advanced,
-    /// Lets go of the picked curve.
     Done,
     IgnoreBpm,
     Relative,
     PerPair,
     Apply,
-    /// Forget the typed start and end and read them off the chart again.
     TakeChart,
-    /// The curve chip at this position of the run list.
     Pick(usize),
     Preset(u8),
 }
 
-/// The shapes the panel offers, in order.
 fn shapes() -> [&'static str; 9] {
     [
         tr!("Linear"),
@@ -118,7 +103,6 @@ fn curve_name(c: &Curve) -> String {
     }
 }
 
-/// The runs found in a stretch of the chart.
 struct RunCache {
     rev: u64,
     lo: i64,
@@ -134,23 +118,18 @@ pub(super) struct Ghost {
     pub(super) result: Result<Plan, String>,
 }
 
-/// A curve's end being dragged.
 pub(super) struct HandleDrag {
     run: Run,
-    /// Each line of the curve and the time of the note it is for.
     lines: Vec<(u64, f64)>,
 }
 
-/// What a preset of the SV tool's "between selected lines" list sets.
 enum PresetShape {
     Curve(Curve),
-    /// Multiplies the lines by the tool's value.
     Scale,
 }
 
 struct Preset {
     name: &'static str,
-    /// Written on every note instead of on the lines already there.
     on_notes: bool,
     shape: PresetShape,
 }
@@ -163,7 +142,6 @@ const fn preset(name: &'static str, on_notes: bool, shape: PresetShape) -> Prese
     }
 }
 
-/// The Presets list: a click sets the shape and where it is written, Apply writes it.
 #[cfg(test)]
 pub(super) const PRESET_COUNT: usize = 10;
 fn presets() -> [Preset; 10] {
@@ -219,7 +197,6 @@ fn presets() -> [Preset; 10] {
 
 pub(super) struct SvtUi {
     pub params: SvtParams,
-    /// Typed over what the chart says at the ends of the segment.
     pub from_sv: Option<f64>,
     pub to_sv: Option<f64>,
     pub from_vol: Option<i32>,
@@ -229,14 +206,11 @@ pub(super) struct SvtUi {
     pub brush: bool,
     pub volume_view: bool,
     pub tab: u8,
-    /// The open dropdown (see `SAct::Drop`) and the button it hangs from.
     pub drop: Option<(u8, [f32; 4])>,
     pub advanced: bool,
-    /// The curve picked on the graph, by the source times of its first and last line.
     pub picked: Option<(f64, f64)>,
     pub handles: Vec<([f32; 4], bool)>,
     pub handle: Option<HandleDrag>,
-    /// The ghost of what Apply would write is on screen (the panel is open).
     pub live: bool,
     runs: Option<RunCache>,
     pub(super) ghost: Option<Ghost>,
@@ -268,9 +242,6 @@ impl SvtUi {
 }
 
 impl View {
-    // ---- what the graph shows ----
-
-    /// What a line is drawn at: its volume in the volume view, its velocity otherwise.
     pub(super) fn graph_val(&self, p: &TimingPoint) -> f64 {
         if self.svt.volume_view {
             f64::from(p.volume)
@@ -279,7 +250,6 @@ impl View {
         }
     }
 
-    /// The same read at a time: what is in force there.
     pub(super) fn val_at(&self, t: f64) -> f64 {
         let pts = &self.ed.chart.timing;
         if self.svt.volume_view {
@@ -306,8 +276,6 @@ impl View {
             (self.y_sv(py, range) * 100.0).round() / 100.0
         }
     }
-
-    // ---- the curves already in the chart ----
 
     fn note_times(&self) -> Vec<f64> {
         self.ed.chart.objects.iter().map(|o| o.time).collect()
@@ -342,7 +310,6 @@ impl View {
         });
     }
 
-    /// The picked curve, with each of its lines and the note time the line is for.
     fn picked_run(&mut self) -> Option<(Run, Vec<(u64, f64)>)> {
         let (a, b) = self.svt.picked?;
         self.refresh_runs();
@@ -370,7 +337,6 @@ impl View {
         Some((run, lines))
     }
 
-    /// Drops the pick when the selection is no longer that curve's lines.
     fn check_picked(&mut self) {
         let Some((a, b)) = self.svt.picked else {
             return;
@@ -409,7 +375,6 @@ impl View {
         self.sel_extra = ids.into_iter().collect();
         self.svt.picked = Some((a, b));
         self.ed.select_none();
-        // Picking a curve opens its editor, so the click always has a visible result.
         if self.mode == super::Mode::Timing && !self.windowed() {
             self.svt.tab = 1;
         }
@@ -421,7 +386,6 @@ impl View {
                 .into();
     }
 
-    /// The curve whose line passes within a few units of (`x`, `y`).
     pub(super) fn curve_near(&mut self, x: f32, y: f32) -> Option<usize> {
         if self.svt.volume_view || self.mode != super::Mode::Timing {
             return None;
@@ -438,7 +402,6 @@ impl View {
         })
     }
 
-    /// Writes `run`'s curve onto its lines.
     fn rewrite_run(&mut self, run: &Run, lines: &[(u64, f64)], drag: bool) {
         let ids: Vec<u64> = lines.iter().map(|l| l.0).collect();
         let r = self.ed.edit_timings(
@@ -457,8 +420,6 @@ impl View {
         }
     }
 
-    /// Draws the curves over the graph, with the chips that pick them and the handles of the
-    /// picked one.
     pub(super) fn draw_curve_layer(&mut self, c: &mut Canvas, range: (f64, f64)) {
         self.svt.handles.clear();
         if self.svt.volume_view {
@@ -553,9 +514,6 @@ impl View {
         self.svt.runs = Some(cache);
     }
 
-    // ---- dragging a curve's end ----
-
-    /// A press on a handle of the picked curve. Returns whether it was one.
     pub(super) fn handle_down(&mut self, x: f32, y: f32) -> bool {
         let Some(&(_, end)) = self
             .svt
@@ -597,9 +555,6 @@ impl View {
         self.mark_stale();
     }
 
-    // ---- the brush ----
-
-    /// A press with the brush on: the first end of the curve.
     pub(super) fn brush_down(&mut self, x: f32, y: f32, keys: Keys) {
         let range = self.graph_range();
         self.g_frozen = Some(range);
@@ -620,8 +575,6 @@ impl View {
         self.drag = Drag::Brush { t0, v0, t1, v1 };
     }
 
-    /// Where a brush end at (`x`, `y`) lands: on a line drawn close by, so strokes join the
-    /// lines already there (Alt: never), else on the grid at the pointer's height.
     fn brush_end(&self, x: f32, y: f32, keys: Keys) -> (f64, f64) {
         if let Some(p) = self.brush_magnet(x, y, keys) {
             return p;
@@ -630,8 +583,6 @@ impl View {
         (self.grid_or_free(self.t_at(x), keys), self.y_val(y, range))
     }
 
-    /// The nearest line in the graph (its time and value) within reach of (`x`, `y`). Only a
-    /// pointer right by its dot is taken for wanting it: moving off lets the end go free again.
     fn brush_magnet(&self, x: f32, y: f32, keys: Keys) -> Option<(f64, f64)> {
         const REACH: f32 = 10.0;
         if keys.alt {
@@ -653,7 +604,6 @@ impl View {
             .map(|(_, t, v)| (t, v))
     }
 
-    /// Whether a brush end sits on a line (the magnet caught it).
     fn brush_on_line(&self, t: f64, v: f64) -> bool {
         self.ed
             .chart
@@ -663,7 +613,6 @@ impl View {
             .any(|p| p.time == t && self.graph_val(p) == v)
     }
 
-    /// What a brush stroke from `(t0, v0)` to `(t1, v1)` would write.
     fn brush_plan(&self, t0: f64, v0: f64, t1: f64, v1: f64) -> Result<Plan, String> {
         let (segment, params) = self.brush_segment(t0, v0, t1, v1)?;
         svt::plan(
@@ -717,7 +666,6 @@ impl View {
         };
     }
 
-    /// Writes what `params` makes of `segments` as one undo step and picks what it wrote.
     pub(super) fn svt_commit(
         &mut self,
         segments: &[Segment],
@@ -757,10 +705,6 @@ impl View {
         })
     }
 
-    // ---- the segment and the panel ----
-
-    /// What SVT would interpolate over: pairs of selected green lines, else the selected notes'
-    /// span, else the playhead to the end of its bar. And a few words for it.
     pub(super) fn svt_segments(&self) -> (Vec<Segment>, String) {
         let pts = &self.ed.chart.timing;
         let picked: std::collections::HashSet<u64> = self.selected_lines().into_iter().collect();
@@ -839,14 +783,11 @@ impl View {
         });
     }
 
-    /// The ghost of what Apply (or a brush stroke) would write, over the graph.
     pub(super) fn draw_svt_ghost(&mut self, c: &mut Canvas, range: (f64, f64)) {
         let plan = if let Drag::Brush { t0, v0, t1, v1 } = self.drag {
-            // The stroke itself: its two ends and what it would write.
             for (t, v) in [(t0, v0), (t1, v1)] {
                 let (px, py) = (self.x_of(t), self.val_y(v, range));
                 c.circle(px, py, 4.5, rgba(WHITE, 1.0), rgba(accent(), 1.0), 1.5);
-                // Joined to a line already there.
                 if self.brush_on_line(t, v) {
                     c.ring(px, py, 8.0, rgba(accent(), 0.9), 1.5);
                 }
@@ -880,7 +821,6 @@ impl View {
         }
     }
 
-    /// The buttons in a corner of the graph: the brush and the SV / volume switch.
     pub(super) fn draw_graph_corner(&mut self, c: &mut Canvas) {
         if self.mode != super::Mode::Timing {
             return;
@@ -904,9 +844,6 @@ impl View {
         ));
     }
 
-    // ---- the panel ----
-
-    /// The picked curve as the last frame cached it.
     fn picked_peek(&self) -> Option<&Run> {
         let (a, b) = self.svt.picked?;
         self.svt
@@ -970,7 +907,6 @@ impl View {
         if !v.is_finite() {
             return;
         }
-        // With a curve picked, its end fields edit the curve itself.
         if matches!(f, SF::FromSv | SF::ToSv | SF::Exponent)
             && let Some((mut run, lines)) = self.picked_run()
         {
@@ -1038,7 +974,6 @@ impl View {
         self.svt_set(f, ((now + dir * base * k) * 1000.0).round() / 1000.0);
     }
 
-    /// A number with its label, and - and + beside it.
     fn svt_field(&mut self, c: &mut Canvas, x: f32, y: f32, w: f32, f: SF) {
         let typing = matches!(&self.typing, Some((Field::S(tf), _)) if *tf == f);
         let text = match &self.typing {
@@ -1063,7 +998,6 @@ impl View {
         );
     }
 
-    /// A button that opens the dropdown of a setting.
     fn drop_button(&mut self, c: &mut Canvas, x: f32, y: f32, w: f32, kind: u8, label: &str) {
         let open = self.svt.drop.is_some_and(|d| d.0 == kind);
         self.button(c, [x, y, w, 14.0], "", Btn::S(SAct::Drop(kind)), open);
@@ -1077,7 +1011,6 @@ impl View {
         c.text_right(x + w - 6.0, y + 3.5, 7.0, rgba(DIM, 1.0), "v");
     }
 
-    /// The options of the open dropdown, under (or over) the button it hangs from.
     pub(super) fn draw_svt_drop(&mut self, c: &mut Canvas) {
         let Some((kind, at)) = self.svt.drop else {
             return;
@@ -1179,7 +1112,6 @@ impl View {
         }
     }
 
-    /// The SV tool: edits the picked curve, or draws a new one (Apply).
     pub(super) fn draw_svt_panel(&mut self, c: &mut Canvas, x: f32, mut y: f32, w: f32) {
         self.svt.live = true;
         self.check_picked();
@@ -1197,7 +1129,6 @@ impl View {
             )
         };
 
-        // ---- a curve picked on the graph: its editor ----
         if let Some((run, lines)) = &picked {
             let RunKind::Curve(k) = &run.kind else {
                 self.svt.picked = None;
@@ -1249,7 +1180,6 @@ impl View {
             return;
         }
 
-        // ---- a new curve ----
         c.text(x, y, 6.5, rgba(DIM, 1.0), &Canvas::fit(6.5, w, &said));
         y += 12.0;
         let shape_label = tr!("Shape: {}", shapes()[shape_kind(&p.shape) as usize]);
@@ -1290,7 +1220,6 @@ impl View {
             }
             y += 18.0 * cells.len().div_ceil(per_row) as f32;
         }
-        // What is written and where.
         let write = match (p.write_sv, p.write_volume) {
             (true, false) => tr!("Write: speed"),
             (false, true) => tr!("Write: volume"),
@@ -1318,7 +1247,6 @@ impl View {
             tr!("Write: what the new lines carry. On: where they go: on each note, on the beat grid (n/d of a beat), or on the green lines already there (flat changes always use those).").to_string(),
         ));
         y += 19.0;
-        // Rarely touched settings.
         let open = self.svt.advanced;
         self.button(
             c,
@@ -1355,7 +1283,6 @@ impl View {
         } else {
             y += 19.0;
         }
-        // The result and Apply.
         let (note, ok) = match self.svt.ghost.as_ref().map(|g| &g.result) {
             Some(Ok(plan)) => (
                 match (plan.timing.len(), plan.remove.len()) {
@@ -1394,7 +1321,6 @@ impl View {
         );
     }
 
-    /// Sets the shape; with a curve picked, redraws that curve in it.
     fn svt_shape(&mut self, kind: u8) {
         let s = &mut self.svt;
         s.params.shape = match kind {

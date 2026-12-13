@@ -1,20 +1,3 @@
-//! Stable gimmick structures: barline notes, anti-barline walls, fake sliders, plain red lines.
-//!
-//! Ported (by logic) from KatsuDonEditor's `chart/gimmick_session.py` (MIT, used with the author's
-//! permission). Everything here writes ordinary `.osu` timing lines and objects that osu!stable
-//! reads the way our player does: a gimmick is red lines (each resets SV to 1.0x and draws a
-//! barline), green lines (SV) and the odd negative-length slider.
-//!
-//! A builder takes a `base` timing snapshot: the chart as it was before any gimmick. A gimmick
-//! difficulty is the worst possible source of its own grid (by the second placement it is full of
-//! 60000 BPM lines), so BPMs and SV come from the snapshot and never from the lines already
-//! written.
-//!
-//! Wherever a green line shares a millisecond with a red one it is written *after* it: stable
-//! resolves a shared timestamp by file order and a red line resets SV, so the other way round
-//! would silently cancel it. `Chart::insert_timing` keeps insertion order at a shared time, and
-//! every builder returns its points in file order.
-
 use super::chart::{EFFECT_KIAI, HitObject, SOUND_FINISH, SOUND_WHISTLE, TimingPoint};
 use super::sv_curves::{StepSv, SvSource};
 use super::timing::{active_at, active_red};
@@ -30,13 +13,11 @@ pub const HIDDEN_WALL_METER: i32 = 1;
 pub const HIDDEN_HIDE_METER: i32 = 999;
 pub const HIDDEN_WALL_OFFSET_MS: i64 = 1;
 pub const FAKE_SLIDER_RESTORE_OFFSET_MS: i64 = 1;
-/// A snapshot with a BPM above this probably already contains gimmick lines.
 pub const DIRTY_BASE_BPM: f64 = 1000.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GimmickConfig {
     pub gimmick_bpm: f64,
-    /// A don's mirrored restore pair sits at +/- this.
     pub spacing_ms: i64,
     pub kat_spacing1_ms: i64,
     pub kat_spacing2_ms: i64,
@@ -69,7 +50,6 @@ pub struct GimmickConfig {
     pub hidden_don_sv: f64,
     pub hidden_kat_sv: f64,
     pub hidden_window_divisor: i32,
-    /// Squash the real note out of sight (the structure replaces it).
     pub hide_note: bool,
     pub omit_note_barline: bool,
 }
@@ -117,7 +97,6 @@ impl Default for GimmickConfig {
 }
 
 impl GimmickConfig {
-    /// Why this configuration can't be used, if it can't.
     pub fn validate(&self) -> Result<(), String> {
         let positive = |v: f64| v.is_finite() && v > 0.0;
         if !positive(self.gimmick_bpm) {
@@ -194,7 +173,7 @@ impl GimmickConfig {
     }
 }
 
-/// What a builder writes. Timing points are in file order.
+/// Generated timing points (in file order) and hit objects.
 #[derive(Clone, Debug, Default)]
 pub struct Built {
     pub timing: Vec<TimingPoint>,
@@ -228,20 +207,16 @@ fn green_at(time: i64, sv: f64) -> TimingPoint {
     TimingPoint::green(time as f64, sv)
 }
 
-/// A whole millisecond the way Python's `round` (and stable's `Math.Round`) makes one: halves to even.
 fn round_ms(v: f64) -> i64 {
     v.round_ties_even() as i64
 }
 
-/// BPM of the base snapshot at `time`, for the restore lines. 120 with no red line.
 pub fn base_bpm_at(base: &[TimingPoint], time: f64) -> f64 {
     active_red(base, time)
         .and_then(TimingPoint::bpm)
         .unwrap_or(120.0)
 }
 
-/// The BPM a structure's restore line carries: the typed `restore_bpm`, else the base's times
-/// `multiplier`.
 pub fn restore_bpm_at(
     base: &[TimingPoint],
     time: f64,
@@ -252,7 +227,6 @@ pub fn restore_bpm_at(
         .unwrap_or_else(|| base_bpm_at(base, time) * multiplier)
 }
 
-/// Whether a snapshot appears to already hold gimmick lines.
 pub fn looks_gimmicked(points: &[TimingPoint]) -> bool {
     points
         .iter()
@@ -275,13 +249,6 @@ fn slider_sound(kind: FakeKind) -> i32 {
     }
 }
 
-/// A drumroll of negative length: what draws without ever being hittable.
-///
-/// Three structures share this builder: a plain fake slider (one red line on the slider), a
-/// *shiny* (a glow around a note that stays visible: no squash, `shiny_count` sliders sit
-/// `shiny_offset_ms` later beside the note), and Don/Kat (the one that hides its note: a gimmick
-/// BPM line squashes it, an SV line takes it off screen, the chart's BPM comes back
-/// `fake_slider_offset_ms` later where the fake slider, big for Kat, is all that is left).
 #[allow(clippy::too_many_arguments)]
 pub fn fake_slider(
     time: i64,
@@ -361,8 +328,6 @@ pub fn fake_slider(
     Built { timing, objects }
 }
 
-/// A note drawn out of barlines: one gimmick BPM line plus restore lines at +/- the spacings
-/// (every uninherited point emits a barline at its own time). Don is one pair, kat three.
 pub fn barline_note(time: i64, base: &[TimingPoint], cfg: &GimmickConfig, kind: NoteKind) -> Built {
     let (spacings, mirrored): (Vec<i64>, bool) = match kind {
         NoteKind::Don => (vec![cfg.spacing_ms], cfg.mirror_don_lines),
@@ -417,9 +382,6 @@ pub fn barline_note(time: i64, base: &[TimingPoint], cfg: &GimmickConfig, kind: 
     Built { timing, objects }
 }
 
-/// A green line after every red line in `points`, at the chart's SV there. `at_note`: the
-/// structure is one object drawn around that note, so every line takes the note's value. A green
-/// line the builder already put on a red line's millisecond is replaced rather than stacked.
 pub fn keep_sv(
     points: Vec<TimingPoint>,
     model: &dyn SvSource,
@@ -440,6 +402,7 @@ pub fn keep_sv(
         let red = p.is_red();
         let t = p.time;
         out.push(p);
+        // Green line must follow red line at shared ms because osu!stable resets SV on red lines.
         if red {
             out.push(TimingPoint::green(t, model.value_at(at_note.unwrap_or(t))));
         }
@@ -447,15 +410,6 @@ pub fn keep_sv(
     out
 }
 
-/// `barline_note` in negative: a solid wall of bars with each plain circle as a slit. Timing
-/// points only: the chart's own notes are not rewritten, so what is played doesn't change.
-///
-/// * The wall: a red line every `beat / anti_lines_per_beat`, each at `anti_wall_bpm` (or the
-///   chart's), each followed by a green line carrying the chart's SV.
-/// * The notes: a squash line on the note's ms and a restore one after it, both omitting their
-///   first barline (each would otherwise stamp a bar in the middle of the slit it opens).
-///
-/// The slit is the wall ticks nearest the note left out; its width is the note's colour.
 pub fn anti_barline(
     notes: &[HitObject],
     start_ms: f64,
@@ -596,13 +550,6 @@ pub fn anti_barline(
     points
 }
 
-/// `anti_barline` with the wall drawn by osu! and the slit cut with SV: one meter-1 red line lets
-/// osu! emit every bar of the wall, and each note's slit is a burst of higher SV after it. Four
-/// lines per note against hundreds. Timing points only.
-///
-/// Per plain circle at `T`: `T` hide BPM (meter 999, omit-first-barline: the note, gone);
-/// `T+1` wall BPM meter 1 (the sheet resumes) with SV = Don's or Kat's (the slit opens); `T+1/n`
-/// beat SV = the base (it closes again).
 pub fn hidden_anti_barline(
     notes: &[HitObject],
     start_ms: f64,
@@ -674,9 +621,6 @@ pub fn hidden_anti_barline(
     points
 }
 
-/// Carries the map's kiai and hitsound volume at each point's time onto that point: otherwise the
-/// first generated line inside a chorus switches the chorus off, and a structure placed in a quiet
-/// section slams it back to full volume.
 pub fn carry_active_state(points: &mut [TimingPoint], document: &[TimingPoint]) {
     let ordered = sorted_by_time(document);
     for p in points {
@@ -689,8 +633,6 @@ pub fn carry_active_state(points: &mut [TimingPoint], document: &[TimingPoint]) 
     }
 }
 
-/// The plain red-line tool: one uninherited point at snap + `red_line_offset_ms`. `bpm` is the
-/// base's own BPM there; `red_line_bpm` overrides it (a typed BPM is a standalone speed change).
 pub fn red_line(time: i64, bpm: f64, cfg: &GimmickConfig) -> Built {
     Built {
         timing: vec![red_at(
@@ -709,7 +651,6 @@ mod tests {
     use crate::editor::chart::{Chart, Taiko};
 
     fn base() -> Vec<TimingPoint> {
-        // 120 BPM from 0 (500 ms beat), SV 1.5 from 2000.
         vec![
             TimingPoint::red(0.0, 120.0),
             TimingPoint::green(2000.0, 1.5),
@@ -724,7 +665,6 @@ mod tests {
         for w in points.windows(2) {
             assert!(w[0].time <= w[1].time, "not sorted by time");
         }
-        // A green line sharing a millisecond with a red is after it.
         for (i, p) in points.iter().enumerate() {
             if !p.is_red() {
                 continue;
@@ -757,7 +697,6 @@ mod tests {
     #[test]
     fn a_don_barline_note_is_a_gimmick_line_and_a_restore_after_it() {
         let b = barline_note(1000, &base(), &cfg(), NoteKind::Don);
-        // Don is not mirrored by default: gimmick line at T, restore at T+1.
         let got: Vec<(f64, f64)> = b.timing.iter().map(|p| (p.time, p.beat_length)).collect();
         assert_eq!(got, [(1000.0, 1.0), (1001.0, 500.0)]);
         assert_eq!(b.objects.len(), 1);
@@ -781,7 +720,6 @@ mod tests {
         c.hide_note = false;
         let b = barline_note(1000, &base(), &c, NoteKind::Don);
         assert!(b.objects.is_empty());
-        // The line at T keeps the chart's BPM and omits its own bar.
         assert_eq!(b.timing[0].beat_length, 500.0);
         assert!(b.timing[0].omits_barline());
     }
@@ -846,7 +784,6 @@ mod tests {
             None,
             false,
         );
-        // The real note on the snap and three sliders one ms later; one red line on the snap.
         assert_eq!(b.objects.len(), 4);
         assert_eq!(b.objects[0].taiko(), Taiko::Don);
         assert!(b.objects[1..].iter().all(|o| o.time == 1001.0));
@@ -873,7 +810,6 @@ mod tests {
         assert_eq!(b.timing[1].sv(), 10.0);
         assert_eq!(b.timing[2].beat_length, 500.0);
         assert_file_order(&b.timing);
-        // Kat's slider is the big one.
         let k = fake_slider(
             1000,
             &base(),
@@ -912,7 +848,6 @@ mod tests {
         let pts = anti_barline(&notes, 900.0, 1600.0, &base(), &cfg(), None);
         assert!(!pts.is_empty());
         assert_file_order(&pts);
-        // Each note: a gimmick-BPM line on its ms and a restore after it, both omitting the bar.
         for n in &notes {
             let squash = pts
                 .iter()
@@ -925,7 +860,6 @@ mod tests {
                 .expect("restore line");
             assert!(restore.omits_barline());
         }
-        // Wall ticks are every 500/36 ms; one is missing around each note (the slit).
         let wall: Vec<f64> = pts
             .iter()
             .filter(|p| p.is_red() && p.beat_length > 1.0 && p.meter == 4)
@@ -937,7 +871,6 @@ mod tests {
             "wall thins out around a note: {}",
             near(1000.0)
         );
-        // Spacing between consecutive wall ticks away from the slits is about a 36th of a beat.
         let gaps: Vec<f64> = wall.windows(2).map(|w| w[1] - w[0]).collect();
         assert!(gaps.iter().any(|&g| (g - 500.0 / 36.0).abs() < 1.1));
     }
@@ -968,7 +901,6 @@ mod tests {
         let pts = anti_barline_hidden(&notes);
         assert_file_order(&pts);
         let at = |t: f64| pts.iter().filter(|p| p.time == t).collect::<Vec<_>>();
-        // The note: hide line, then wall line + the slit's SV on the next ms.
         assert_eq!(at(1000.0).len(), 1);
         assert_eq!(at(1000.0)[0].meter, HIDDEN_HIDE_METER);
         assert!(at(1000.0)[0].omits_barline());
@@ -976,10 +908,8 @@ mod tests {
         assert_eq!(slit.len(), 2);
         assert!(slit[0].is_red() && slit[0].meter == HIDDEN_WALL_METER);
         assert!((slit[1].sv() - 100.0 / 9900.0).abs() < 1e-6);
-        // 500 / 8 = 62.5 ms later (rounded) the slit closes.
         let close = pts.iter().find(|p| p.time == 1062.0 || p.time == 1063.0);
         assert!(close.is_some_and(|p| (p.sv() - 0.01).abs() < 1e-6));
-        // The wall starts a beat before the first note.
         assert_eq!(pts[0].time, 500.0);
     }
 
@@ -1023,8 +953,6 @@ mod tests {
         );
     }
 
-    /// Every structure goes through the game's own parser: bars, fake bodies and velocities come
-    /// out as osu! would draw them.
     #[test]
     fn built_structures_parse_in_the_game() {
         let mut chart = Chart::parse(crate::editor::chart::tests::MAP);
