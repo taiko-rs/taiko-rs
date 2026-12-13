@@ -18,7 +18,6 @@ use super::mirrors::{MIRRORS, default_mirror_order, unix_now};
 use super::search::{matches_query, nekoha_page, parse_page_for, parse_sets, parse_sets_for};
 use super::*;
 
-/// A zip of (name, bytes) at a temporary path.
 fn a_zip(tag: &str, entries: &[(&str, &[u8])]) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!("taiko-unpack-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -68,7 +67,6 @@ fn a_custom_lobby_map_comes_from_the_website_not_the_osu_set_its_id_names() {
         version: "Inner Oni".into(),
         rate: 1.0,
         from: None,
-        // A custom map made from osu! set 622136 keeps its ID.
         set_id: Some(622_136),
         mods: Vec::new(),
         multiverse: None,
@@ -82,7 +80,6 @@ fn a_custom_lobby_map_comes_from_the_website_not_the_osu_set_its_id_names() {
     let site = lobby_set(&m, |h| (h == m.hash).then_some(12)).unwrap();
     assert_eq!(site.id, 12);
     assert!(site.custom.is_some(), "the website's set 12");
-    // A map the website doesn't know: the osu! set, as before.
     let osu = lobby_set(&m, |_| None).unwrap();
     assert_eq!(osu.id, 622_136);
     assert!(osu.custom.is_none());
@@ -192,7 +189,6 @@ fn a_set_from_the_host_keeps_only_map_files() {
     assert!(dest.join("map [Oni].osu").is_file());
     assert!(dest.join("audio.MP3").is_file());
     assert!(dest.join("sb/star.png").is_file());
-    // A custom set stays one on the player's side.
     assert!(dest.join(crate::custom::SIDECAR).is_file());
     assert!(!dest.join("notes.txt").exists());
     assert!(!dest.join("payload.dat").exists());
@@ -219,7 +215,6 @@ fn a_host_packs_only_the_set_and_only_from_a_set_folder() {
     names.sort();
     assert_eq!(names, ["map [Oni].osu", "sb/star.png"]);
 
-    // A loose map: its folder is the Songs folder itself, or somewhere else entirely.
     let downloads = dir.join("Downloads");
     std::fs::create_dir_all(&downloads).unwrap();
     let roots = [songs.clone()];
@@ -238,7 +233,6 @@ fn a_cancelled_download_stops_before_asking_anyone_and_says_so() {
     let songs = std::env::temp_dir().join(format!("taiko-rs-cancel-{}", std::process::id()));
     let (done, total) = Default::default();
     let cancel = AtomicBool::new(true);
-    // Nothing listens there: asking would fail with another error, not "cancelled".
     let sources = [("nowhere", "http://127.0.0.1:9/set".to_string())];
     let started = std::time::Instant::now();
     let got = fetch(&sources, "1 A - T", &songs, &done, &total, &cancel, None);
@@ -317,13 +311,11 @@ fn a_set_is_outdated_when_one_of_its_own_difficulties_changed() {
         ]),
         &online
     ));
-    // A new difficulty online alone doesn't make the ones here outdated.
     assert!(!outdated(&here(&[(Some(1), "Oni", "aa")]), &online));
     assert!(outdated(
         &here(&[(Some(1), "Oni", "aa"), (Some(2), "inner oni", "old")]),
         &online
     ));
-    // Copies with a rate baked in keep the original's IDs: they aren't a newer version.
     assert!(!outdated(
         &here(&[
             (Some(1), "Oni", "aa"),
@@ -332,9 +324,7 @@ fn a_set_is_outdated_when_one_of_its_own_difficulties_changed() {
         ]),
         &online
     ));
-    // Nor is a difficulty osu! no longer has (or never had) under that ID.
     assert!(!outdated(&here(&[(Some(3), "Oni", "cc")]), &online));
-    // A mirror that doesn't name the difficulties: only files osu! has are the set's own.
     let unnamed: OnlineSet = [(
         1,
         OnlineDiff {
@@ -347,8 +337,6 @@ fn a_set_is_outdated_when_one_of_its_own_difficulties_changed() {
     assert!(is_own(Some(9), "anything", "aa", &unnamed));
 }
 
-/// The bug a player hit: updating a set took the copies of its difficulties with rates baked
-/// in (they carry the original's IDs) along with the old difficulties.
 #[test]
 fn an_update_leaves_edited_copies_and_home_made_difficulties_alone() {
     let dir = std::env::temp_dir().join(format!("taiko-rs-update-own-{}", std::process::id()));
@@ -423,7 +411,6 @@ fn an_update_replaces_the_old_difficulties_or_puts_them_back_if_it_fails() {
     for p in [&kept, &renamed, &own] {
         assert_eq!(std::fs::read_to_string(p).unwrap(), "old");
     }
-    // The new version keeps one difficulty's name and drops the other's.
     replacing(&old, || {
         std::fs::write(&kept, "new").map_err(|e| e.to_string())
     })
@@ -538,12 +525,10 @@ fn importing_a_set_again_keeps_what_else_is_in_its_folder() {
             .join(format!("map [My Inner Oni].osu.{SET_ASIDE}"))
             .exists()
     );
-    // Re-extracting an identical file does not leave a spurious .replaced backup.
     let _ = std::fs::remove_file(dest.join(format!("map [Oni].osu.{SET_ASIDE}")));
     extract(&archive, &dest).unwrap();
     assert!(!dest.join(format!("map [Oni].osu.{SET_ASIDE}")).exists());
 
-    // A custom archive (with SIDECAR) also preserves same-named charts whose bytes differ.
     let custom_archive = root.join("custom-same-name.rsz");
     {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&custom_archive).unwrap());
@@ -572,7 +557,6 @@ fn importing_a_set_again_keeps_what_else_is_in_its_folder() {
         maps.iter().map(|m| m.1).collect::<Vec<_>>(),
         [crate::net::map_hash(b"new")]
     );
-    // A custom map's `.tko` counts as a map too.
     let tko = root.join("custom.osz");
     {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&tko).unwrap());
@@ -624,7 +608,6 @@ fn an_imported_archive_is_deleted_only_once_it_is_unpacked() {
         .is_err()
     );
     assert!(broken.exists());
-    // A temporary copy doesn't stay around either way.
     assert!(
         import(broken.clone(), "broken", songs, true, Vec::new(), None)
             .rx
@@ -711,22 +694,17 @@ fn mirror_router_promotes_working_fallback_and_persists_across_restarts() {
     let mut r = MirrorRouter::new(defaults.clone(), Some(path.clone()));
     assert_eq!(r.ordered(&names, t0), vec![0, 1, 2, 3]);
 
-    // Primary fails transiently; fallback succeeds and takes over permanently.
     r.record_failure("osu.direct", FailureKind::Transient, t0);
     r.record_success("mirror.nekoha.moe", t0);
 
-    // During cooldown, nekoha is first and osu.direct is only asked after every healthy
-    // mirror (a set only it has is still found).
     assert_eq!(
         r.ordered(&names, t0 + Duration::from_secs(30)),
         vec![1, 2, 3, 0]
     );
-    // After cooldown expires, nekoha stays #1 and osu.direct returns behind it.
     assert_eq!(
         r.ordered(&names, t0 + Duration::from_secs(180)),
         vec![1, 0, 2, 3]
     );
-    // Persisted order survives a fresh router load (next launch).
     let reloaded = MirrorRouter::new(defaults, Some(path));
     assert_eq!(reloaded.order()[0], "mirror.nekoha.moe");
     assert_eq!(reloaded.ordered(&names, t0), vec![1, 0, 2, 3]);
@@ -745,14 +723,10 @@ fn mirror_router_demotes_blocked_mirror_and_recovers_when_all_cooling() {
     let t0 = Instant::now();
     let mut r = MirrorRouter::new(defaults, None);
 
-    // 403 immediately demotes catboy.best to the back and skips it while healthy ones exist.
     r.record_failure("catboy.best", FailureKind::Blocked, t0);
     assert_eq!(r.ordered(&names, t0 + Duration::from_secs(1)), vec![0, 1]);
     assert_eq!(r.order().last().map(String::as_str), Some("catboy.best"));
 
-    // Transient failures on the remaining mirrors leave every mirror in cooldown (e.g. brief
-    // offline blip): ordered() must still return all mirrors so the player is never locked
-    // out, trying soonest-expiring non-blocked mirrors first and blocked mirrors dead last.
     r.record_failure(
         "osu.direct",
         FailureKind::Transient,
@@ -776,11 +750,9 @@ fn mirror_router_keeps_healthy_primary_and_escalates_repeated_failures() {
     let t0 = Instant::now();
     let mut r = MirrorRouter::new(defaults, None);
 
-    // Fallback succeeding after a 404 (primary never marked unhealthy) does not demote primary.
     r.record_success("mirror.nekoha.moe", t0);
     assert_eq!(r.ordered(&names, t0), vec![0, 1]);
 
-    // Parallel failures in the same outage wave count as a single 2-minute cooldown.
     r.record_failure("osu.direct", FailureKind::Transient, t0);
     r.record_failure(
         "osu.direct",
@@ -790,7 +762,6 @@ fn mirror_router_keeps_healthy_primary_and_escalates_repeated_failures() {
     assert_eq!(r.ordered(&names, t0 + Duration::from_secs(60)), vec![1, 0]);
     assert_eq!(r.ordered(&names, t0 + Duration::from_secs(121)), vec![0, 1]);
 
-    // Failing again after cooldown expires escalates to 10 minutes.
     let t2 = t0 + Duration::from_secs(125);
     r.record_failure("osu.direct", FailureKind::Transient, t2);
     assert_eq!(r.ordered(&names, t2 + Duration::from_secs(300)), vec![1, 0]);
@@ -815,7 +786,6 @@ fn a_learned_mirror_order_expires_and_an_unstamped_one_is_ignored() {
         "osu.direct",
         "the default order is back after a day"
     );
-    // An order written by an older build (no time) isn't trusted.
     std::fs::write(&path, "mirror.nekoha.moe\nosu.direct\n").unwrap();
     let r = MirrorRouter::new_at(defaults, Some(path), 1_000_000);
     assert_eq!(r.order()[0], "osu.direct");
@@ -844,7 +814,6 @@ fn a_nekoha_page_of_100_is_cut_to_the_same_50_sets_other_mirrors_give() {
     let (second, count) = parse_page_for(&full, SearchStyle::Nekoha, 1).unwrap();
     assert_eq!((second[0].id, second[49].id), (51, 100));
     assert_eq!(count, PAGE);
-    // A short last page: 60 sets, so our page 1 holds 10 and nothing comes after.
     let short = serde_json::json!({ "beatmapsets": &sets_short(60) }).to_string();
     let (tail, count) = parse_page_for(&short, SearchStyle::Nekoha, 1).unwrap();
     assert_eq!(tail.len(), 10);
@@ -894,7 +863,6 @@ fn aborting_an_earlier_host_receive_does_not_delete_a_newer_transfers_part_file(
     );
     feed2.send(Some(archive_bytes[..mid].to_vec())).unwrap();
 
-    // Wait until both threads have created their .part files, then abort transfer 1.
     let deadline = Instant::now() + Duration::from_secs(5);
     while (job1.done.load(Ordering::Relaxed) == 0 || job2.done.load(Ordering::Relaxed) == 0)
         && Instant::now() < deadline
@@ -909,7 +877,6 @@ fn aborting_an_earlier_host_receive_does_not_delete_a_newer_transfers_part_file(
             .is_err()
     );
 
-    // Transfer 2 finishes and unpacks cleanly even after transfer 1 cleaned up.
     feed2.send(Some(archive_bytes[mid..].to_vec())).unwrap();
     let dest = job2
         .rx
@@ -1001,7 +968,6 @@ fn fetch_cover_from_falls_back_past_errors_and_non_images() {
     ];
     fetch_cover_from(&sources, &file, &router, Duration::from_secs(5)).unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), jpeg);
-    // Failing mirrors were put in cooldown so subsequent cover requests try the working one first.
     let ordered = cover_sources_with(&router, 1, Some(75));
     assert_eq!(ordered[0].0, "mirror.hinamizawa.ai");
     let _ = std::fs::remove_dir_all(&dir);
@@ -1016,11 +982,9 @@ fn preview_clip_sources_prefer_short_previews_and_respect_mirror_health() {
     assert!(default[0].2, "hinamizawa preview starts at PreviewTime");
     assert_eq!(default[1].0, "catboy.best");
     assert!(!default[1].2, "catboy preview starts at 0:00");
-    // Full-track osu.direct audio stays last as a fallback.
     assert_eq!(default[2].0, "osu.direct");
     assert!(!default[2].2, "osu.direct full audio starts at 0:00");
 
-    // When hinamizawa enters cooldown, catboy.best moves ahead of it, while osu.direct stays last.
     router.lock().unwrap().record_failure(
         "mirror.hinamizawa.ai",
         FailureKind::Transient,
@@ -1134,7 +1098,6 @@ fn fetch_preview_reuses_cached_cover_and_records_clip_mirror_failures() {
         0,
         "cached list cover must be reused without an HTTP request"
     );
-    // catboy.best returned 403 -> put in blocked cooldown and skipped next time.
     let next_clips = preview_clip_sources_with(&router, 1, 75);
     assert_eq!(next_clips[0].0, "mirror.hinamizawa.ai");
     assert!(
@@ -1246,8 +1209,6 @@ fn reserve_mirror_is_never_promoted_and_healthy_primaries_are_not_jumped() {
     let mut r =
         MirrorRouter::new(defaults.clone(), Some(path.clone())).with_reserve(["beatconnect.io"]);
 
-    // hinamizawa returns 503 (Transient), catboy is geo-blocked (403), and reserve
-    // beatconnect.io succeeds: beatconnect.io must NOT be promoted above any primary mirror.
     r.record_failure("mirror.hinamizawa.ai", FailureKind::Transient, t0);
     r.record_failure("catboy.best", FailureKind::Blocked, t0);
     r.record_success("beatconnect.io", t0);
@@ -1261,15 +1222,11 @@ fn reserve_mirror_is_never_promoted_and_healthy_primaries_are_not_jumped() {
             "beatconnect.io",
         ]
     );
-    // While catboy is blocked and hinamizawa is cooling, healthy primaries come first,
-    // then healthy reserve, then cooling primary; blocked catboy is skipped.
     assert_eq!(
         r.ordered(&names, t0 + Duration::from_secs(10)),
         vec![0, 1, 4, 2]
     );
 
-    // When catboy recovers and succeeds while only hinamizawa (index 2) is unhealthy,
-    // catboy moves ahead of hinamizawa (index 2) without jumping healthy osu.direct / nekoha.
     r.record_success("catboy.best", t0 + Duration::from_secs(20));
     assert_eq!(
         r.order(),
@@ -1282,8 +1239,6 @@ fn reserve_mirror_is_never_promoted_and_healthy_primaries_are_not_jumped() {
         ]
     );
 
-    // A stale mirror-order file written by an older build with beatconnect.io first is
-    // normalized so the reserve mirror stays at the back.
     std::fs::write(
         &path,
         format!(
@@ -1369,7 +1324,6 @@ fn rate_limited_429_mirror_cools_down_and_is_not_retried_across_rounds() {
         "429 + 404 must finish immediately without waiting between rounds"
     );
 
-    // Router puts a 429 mirror on the longer RateLimited cooldown without demoting its rank.
     let mut r = MirrorRouter::new(vec!["osu.direct".into(), "mirror.nekoha.moe".into()], None);
     let t0 = Instant::now();
     r.record_failure("osu.direct", FailureKind::RateLimited, t0);
@@ -1424,7 +1378,6 @@ fn slow_mirror_is_aborted_and_fetch_falls_back_to_fast_mirror() {
                 }
                 let path = line.split_whitespace().nth(1).unwrap_or("");
                 if path == "/slow" {
-                    // Advertise a 512 KiB archive and trickle 1 KiB every 30 ms (~33 KB/s).
                     let header = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 524288\r\nConnection: close\r\n\r\n";
                     if out.write_all(header.as_bytes()).is_err() {
                         return;
@@ -1484,7 +1437,6 @@ fn slow_mirror_is_aborted_and_fetch_falls_back_to_fast_mirror() {
 
 #[test]
 fn genre_and_language_filters_parse_and_filter_sets() {
-    // Real response shape from mirrors: both genre_id and language_id are present.
     let json = serde_json::json!([
         {
             "id": 2577963, "title": "Track A", "artist": "Artist A", "creator": "Mapper",

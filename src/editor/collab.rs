@@ -1,24 +1,3 @@
-//! Live collaborative mapping: the editor's side of a mapping session (the protocol is
-//! `taiko_proto::mapping`, the design the web backend's `docs/collab-mapping.md`).
-//!
-//! Every edit is a `Command` already, so sharing one is sending it. The server puts everyone's
-//! ops in one order; each game keeps
-//!
-//! - the **confirmed** chart of every difficulty: the snapshot and every op the server ordered,
-//!   applied in that order;
-//! - its own **pending** ops, made here and not yet back from the server, in the order made;
-//! - the editor's chart: the confirmed one with the pending ops on top.
-//!
-//! Applying an op only sets things (inserts what isn't there, removes what is, sets what is to
-//! its new value) and passes over what is gone, so the same ops in the same order give every
-//! game the same chart, however their own edits interleaved. Undo and redo take back only this
-//! player's steps, and only where nobody changed things since (`apply_guarded`). A `.tko`'s
-//! gimmick is merged rather than replaced (`merged_gimmick`), so effects keyed by several
-//! players at once all stay.
-//!
-//! Nothing here runs outside a session: the single-player editor never builds a `Sync`, and the
-//! game only opens a session with a server that lists `mapping::FEATURE`.
-
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
@@ -30,13 +9,11 @@ use super::state::Editor;
 use crate::tko::gimmick::Gimmick;
 use serde_json::Value;
 
-/// While dragging, at most one op this often (a later step of the drag replaces an unsent one).
+/// Minimum interval in ms between ops sent during a drag.
 pub const DRAG_SEND_MS: f64 = 50.0;
 
 pub mod connect;
 pub mod session;
-
-// ---- the wire form of a command ----
 
 pub fn obj(o: &HitObject) -> Obj {
     Obj {
@@ -84,7 +61,6 @@ fn gimmick(json: &str) -> Result<Box<Gimmick>, String> {
     serde_json::from_str(json).map_err(|e| format!("unreadable gimmick: {e}"))
 }
 
-/// A command as it goes on the wire.
 pub fn to_wire(cmd: &Command) -> MapOp {
     match cmd {
         Command::InsertObjects(l) => MapOp::InsertObjects(l.iter().map(obj).collect()),
@@ -118,7 +94,6 @@ pub fn to_wire(cmd: &Command) -> MapOp {
     }
 }
 
-/// The command an op from the wire is, if it is one this game can apply.
 pub fn from_wire(op: &MapOp) -> Result<Command, String> {
     Ok(match op {
         MapOp::InsertObjects(l) => Command::InsertObjects(objects(l)?),
@@ -158,10 +133,6 @@ pub fn from_wire(op: &MapOp) -> Result<Command, String> {
     })
 }
 
-// ---- applying ----
-
-/// Applies `cmd` as a session does: an insert of an id already there is passed over, and so is
-/// anything about an id that is gone (`Command::apply` already passes over those).
 pub fn apply_tolerant(cmd: &Command, c: &mut Chart) {
     match cmd {
         Command::InsertObjects(l) => {
@@ -180,8 +151,7 @@ pub fn apply_tolerant(cmd: &Command, c: &mut Chart) {
         }
         Command::Composite(l) => l.iter().for_each(|x| apply_tolerant(x, c)),
         Command::Gimmick { before, after } => {
-            // A chart with no gimmick yet takes one as from an empty gimmick, and becomes a .tko
-            // even by the edit that changes nothing else (`Editor::make_tko_shared`).
+            // Convert plain charts to .tko even when an edit changes nothing else (`make_tko_shared`).
             let made = c.gimmick.is_none();
             let now = c.gimmick.clone().unwrap_or_default();
             if let Some(g) = merged_gimmick(&now, before, after, false).or(made.then_some(now)) {
@@ -193,11 +163,7 @@ pub fn apply_tolerant(cmd: &Command, c: &mut Chart) {
     }
 }
 
-/// A gimmick change made on `before` to `after`, applied to `now`, which others may have
-/// changed since: what the change touched goes in and the rest stays as `now` has it, so two
-/// players keying different effects at once both keep theirs. Where both changed the same
-/// value, `theirs_win` keeps `now`'s (an undo leaves others' work alone), otherwise the change
-/// wins (ops in the server's order: the same result in every game). `None`: nothing to change.
+/// Three-way merges `before -> after` onto `now`; `theirs_win` preserves `now` on conflicts, returning `None` if unchanged.
 pub fn merged_gimmick(
     now: &Gimmick,
     before: &Gimmick,
@@ -219,9 +185,6 @@ pub fn merged_gimmick(
     (g != *now).then_some(g)
 }
 
-/// Three-way merge of JSON values: `now` with the change from `before` to `after` put in.
-/// Objects merge key by key; arrays of the same length element by element; keyframe lists
-/// (objects with a time `t`) as sets of keys, so keys added by two players are both kept.
 fn merge3(now: Value, before: &Value, after: &Value, theirs_win: bool) -> Value {
     if before == after {
         return now;
@@ -240,15 +203,13 @@ fn merge3(now: Value, before: &Value, after: &Value, theirs_win: bool) -> Value 
                     (None, None) => {}
                     (x, y) if x == y => {}
                     (Some(x), None) => {
-                        // Taken out by the change, unless changed meanwhile and theirs wins.
                         if !(theirs_win && n.get(k).is_some_and(|v| v != x)) {
                             n.remove(k);
                         }
                     }
                     (x, Some(y)) => {
                         let merged = match n.remove(k) {
-                            // Made by both at once (a first key on one effect, say): as
-                            // if it had been there empty.
+                            // Treat concurrent key creation as starting from an empty container.
                             Some(cur) => {
                                 let empty = match y {
                                     Value::Object(_) => Value::Object(Default::default()),
@@ -283,7 +244,6 @@ fn merge3(now: Value, before: &Value, after: &Value, theirs_win: bool) -> Value 
                     n.push(x.clone());
                 }
             }
-            // Sorted by time; one key to a moment, the change's where both have one.
             let time = |x: &Value| x.get("t").and_then(Value::as_f64).unwrap_or(0.0);
             n.sort_by(|x, y| time(x).total_cmp(&time(y)));
             let mut out: Vec<Value> = Vec::with_capacity(n.len());
@@ -309,7 +269,6 @@ fn merge3(now: Value, before: &Value, after: &Value, theirs_win: bool) -> Value 
     }
 }
 
-/// Whether these are lists of keyframes: every element an object with a time `t`.
 fn keyframes(b: &[Value], a: &[Value], n: &[Value]) -> bool {
     let key = |x: &Value| x.get("t").is_some_and(Value::is_number);
     let all = b.iter().chain(a).chain(n);
@@ -320,9 +279,7 @@ fn same_object(a: &HitObject, b: &HitObject) -> bool {
     a.fake == b.fake && a.group == b.group && a.to_line("") == b.to_line("")
 }
 
-/// Applies the part of `cmd` that finds the chart as `cmd` expects it (what it inserts absent,
-/// what it removes or edits as it was), and returns that part; `None` when nothing was left.
-/// That is a session's undo and redo: what others changed since is theirs and stays.
+/// Applies only the parts of `cmd` whose preconditions still match `c`; returns `None` if nothing applied.
 pub fn apply_guarded(cmd: &Command, c: &mut Chart) -> Option<Command> {
     let made = match cmd {
         Command::InsertObjects(l) => kept(
@@ -395,7 +352,7 @@ pub fn apply_guarded(cmd: &Command, c: &mut Chart) -> Option<Command> {
             ..
         } => (c.get_key(section, key) == *before).then(|| cmd.clone()),
         Command::Composite(l) => {
-            // Each part is applied as it is guarded, so the next one sees what it left.
+            // Apply sequentially so later composite parts see earlier mutations.
             let parts: Vec<Command> = l.iter().filter_map(|x| apply_guarded(x, c)).collect();
             return kept(parts).map(Command::Composite);
         }
@@ -410,8 +367,6 @@ fn kept<T>(v: Vec<T>) -> Option<Vec<T>> {
     (!v.is_empty()).then_some(v)
 }
 
-/// The red lines `cmd` inserts, removes or edits: the set's shared timing, which goes to every
-/// difficulty.
 pub fn red_part(cmd: &Command) -> Option<Command> {
     let reds = |l: &[TimingPoint]| -> Option<Vec<TimingPoint>> {
         let v: Vec<_> = l.iter().filter(|p| p.is_red()).cloned().collect();
@@ -443,8 +398,6 @@ pub fn red_part(cmd: &Command) -> Option<Command> {
     }
 }
 
-/// The inserted objects' ids.
-/// The ids of the objects and timing points `cmd` inserts.
 fn taken_ids(cmd: &Command, out: &mut Vec<u64>) {
     match cmd {
         Command::InsertObjects(l) => out.extend(l.iter().map(|o| o.id)),
@@ -462,11 +415,7 @@ fn inserted(cmd: &Command, out: &mut Vec<u64>) {
     }
 }
 
-// ---- snapshots ----
-
-/// The snapshot a host starts a session with: each difficulty's file (name, text), its timing
-/// points and objects numbered from 1 up. A red line found the same in several difficulties
-/// takes one id in all of them, so the host's timing changes reach them all as one op.
+/// Builds a session snapshot for `(name, text)` files, sharing ids for identical red lines across difficulties.
 pub fn host_snapshot(files: &[(String, String)]) -> Result<SnapshotData, String> {
     let mut next = 1u64;
     let mut shared: HashMap<String, u64> = HashMap::new();
@@ -523,7 +472,6 @@ fn object_key(o: &HitObject) -> ObjectKey {
     (o.to_line(""), o.fake, o.group)
 }
 
-/// `c` as a snapshot: its text, and its ids in the order a parse of that text holds them.
 fn doc_snapshot(diff: u32, name: &str, c: &Chart) -> Result<DocSnapshot, String> {
     let text = c.to_text()?;
     let read = Chart::parse_file(&text)?;
@@ -562,8 +510,6 @@ fn doc_snapshot(diff: u32, name: &str, c: &Chart) -> Result<DocSnapshot, String>
     })
 }
 
-// ---- the session ----
-
 struct Pending {
     client_seq: u64,
     diff: Option<u32>,
@@ -571,28 +517,24 @@ struct Pending {
     sent: bool,
 }
 
-/// The server's order and ours don't meet: the game resumes the session (snapshot and tail).
 #[derive(Debug, PartialEq, Eq)]
 pub struct OutOfStep;
 
 pub struct Sync {
     me: u32,
     epoch: u32,
-    /// The difficulty the editor has open.
     open: u32,
     docs: BTreeMap<u32, Chart>,
     names: BTreeMap<u32, String>,
     pending: VecDeque<Pending>,
     next_client_seq: u64,
     last_seq: u64,
-    /// Who made each object, by (difficulty, id).
     authors: BTreeMap<(u32, u64), u32>,
     last_send: f64,
 }
 
 impl Sync {
-    /// Joins at `seq` with `data`, as participant `me` on its join `epoch`, editing `open`: the
-    /// session, and the editor on that difficulty (saving to `path`).
+    /// Joins at `seq` as participant `me` on `epoch`, opening difficulty `open`.
     pub fn join(
         data: &SnapshotData,
         seq: u64,
@@ -619,9 +561,7 @@ impl Sync {
             .get(&open)
             .ok_or("no such difficulty in the session")?
             .clone();
-        // Our range starts at the epoch's first id, past any id of it the session holds
-        // already: a server that handed this epoch out before (to a player since kicked) left
-        // their notes with ids of it, and two notes sharing an id get each other's edits.
+        // Start past any id already present in this epoch's range in case the epoch was reused.
         let held = data
             .docs
             .iter()
@@ -652,7 +592,6 @@ impl Sync {
         self.last_seq
     }
 
-    /// `next`, or past the highest of `ids` in our epoch's range when that is further on.
     fn past_ours(&self, next: u64, ids: impl Iterator<Item = u64>) -> u64 {
         let range = mapping::first_id(self.epoch)..mapping::first_id(self.epoch.saturating_add(1));
         ids.filter(|id| range.contains(id))
@@ -660,18 +599,15 @@ impl Sync {
             .fold(next, u64::max)
     }
 
-    /// The difficulty the editor has open.
     pub fn open(&self) -> u32 {
         self.open
     }
 
-    /// Who made an object of a difficulty, if the session knows.
     pub fn author(&self, diff: u32, id: u64) -> Option<u32> {
         self.authors.get(&(diff, id)).copied()
     }
 
-    /// Who made a chart of a difficulty, by how many of its objects, most first (ties by
-    /// participant). Objects the session has no maker for are `host`'s (the set's own).
+    /// Returns `(participant_id, object_count)` sorted descending by count; unauthored objects count for `host`.
     pub fn credits(&self, diff: u32, chart: &Chart, host: u32) -> Vec<(u32, usize)> {
         let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
         for o in &chart.objects {
@@ -684,7 +620,7 @@ impl Sync {
         out
     }
 
-    /// The other difficulties as they'd look in the editor, including pending edits.
+    /// Other difficulties with pending edits applied.
     pub fn others(&self) -> impl Iterator<Item = (u32, &str, Chart)> {
         self.docs
             .iter()
@@ -695,7 +631,6 @@ impl Sync {
             })
     }
 
-    /// Gives a difficulty's confirmed chart a gimmick, as if it were a `.tko`.
     #[cfg(test)]
     pub fn set_gimmick_for_tests(&mut self, diff: u32, g: crate::tko::gimmick::Gimmick) {
         if let Some(c) = self.docs.get_mut(&diff) {
@@ -703,20 +638,15 @@ impl Sync {
         }
     }
 
-    /// The confirmed chart of a difficulty: everything the server ordered so far.
     #[cfg(test)]
     pub fn confirmed(&self, diff: u32) -> Option<&Chart> {
         self.docs.get(&diff)
     }
 
-    /// Own ops not yet back from the server.
     pub fn pending(&self) -> usize {
         self.pending.len()
     }
 
-    /// Takes the editor's new edits into the pending ops. A drag step still unsent folds into
-    /// the one before it. A red line change of a set with several difficulties also goes to
-    /// all of them.
     pub fn collect(&mut self, ed: &mut Editor) {
         for cmd in ed.history.take_outgoing() {
             let red = if self.docs.len() > 1 {
@@ -751,8 +681,7 @@ impl Sync {
         self.next_client_seq += 1;
     }
 
-    /// What to send now (`now` in ms). While `dragging`, the newest op waits until
-    /// `DRAG_SEND_MS` after the last send, so a drag goes out a few times a second.
+    /// Returns unsent ops; while `dragging`, holds the newest op until `DRAG_SEND_MS` after the last send (`now` in ms).
     pub fn outgoing(&mut self, now: f64, dragging: bool) -> Vec<MapUp> {
         let n = self.pending.len();
         let held = dragging && now - self.last_send < DRAG_SEND_MS;
@@ -781,7 +710,7 @@ impl Sync {
         diff.is_none_or(|d| d == self.open)
     }
 
-    /// An op in the server's order: into the confirmed charts, and into the editor's.
+    /// Applies a sequenced op in server order; returns `Err(OutOfStep)` on a sequence gap.
     pub fn receive(&mut self, ed: &mut Editor, s: &Sequenced) -> Result<(), OutOfStep> {
         self.collect(ed);
         if s.seq <= self.last_seq {
@@ -791,11 +720,10 @@ impl Sync {
             return Err(OutOfStep);
         }
         self.last_seq = s.seq;
-        // An op this game can't read is passed over by every game alike.
+        // Skip unrecognized ops consistently across peers.
         let cmd = from_wire(&s.op).ok();
         if let Some(cmd) = &cmd {
-            // Ids of our range made by someone else (an earlier holder of our epoch, on a
-            // server that handed it out again) are never ours to give out after them.
+            // Advance past ids in our epoch range already used by an earlier holder.
             let mut taken = Vec::new();
             taken_ids(cmd, &mut taken);
             let next = self.past_ours(ed.chart.next_id(), taken.into_iter());
@@ -821,7 +749,6 @@ impl Sync {
         {
             self.pending.remove(i);
             if i == 0 {
-                // Ours, next in line: the editor's chart holds it already, on the same chart.
                 return Ok(());
             }
             self.rebuild(ed);
@@ -842,7 +769,6 @@ impl Sync {
         Ok(())
     }
 
-    /// The server refused one of our ops (`why` is shown): it is taken out of the editor's chart.
     pub fn refused(&mut self, ed: &mut Editor, client_seq: u64) {
         self.collect(ed);
         if let Some(i) = self.pending.iter().position(|p| p.client_seq == client_seq) {
@@ -851,10 +777,7 @@ impl Sync {
         }
     }
 
-    /// Back after a lost connection: the server's snapshot at `seq`, every op after it, and the
-    /// last of our ops it had taken (`done`, by `client_seq`: taken in, or refused). Those are
-    /// in the snapshot or the tail already, or were never to be; the rest of our pending ops
-    /// stay on top and are sent again.
+    /// Resynchronizes after reconnect from `data` at `seq`, replaying `tail` and dropping pending ops up to `done`.
     pub fn resync(
         &mut self,
         ed: &mut Editor,
@@ -878,9 +801,7 @@ impl Sync {
         Ok(())
     }
 
-    /// Back on a resumed connection that the server answered with `done`, the last of our ops
-    /// it had taken: those are in its log already (and come back with the ops we missed) or
-    /// were refused, so they leave the pending list. The rest are sent again.
+    /// Resumes after reconnect, dropping pending ops up to `done` (`client_seq`) and marking the rest unsent.
     pub fn resumed(&mut self, ed: &mut Editor, done: u64) {
         self.collect(ed);
         self.pending.retain(|p| p.client_seq > done);
@@ -902,14 +823,13 @@ impl Sync {
         chart
     }
 
-    /// The editor's chart made again: the confirmed one with our pending ops on top.
     fn rebuild(&self, ed: &mut Editor) {
         let Some(base) = self.docs.get(&self.open) else {
             return;
         };
         let next = ed.chart.next_id();
         let mut c = self.with_pending(self.open, base);
-        // Our own range of ids, not the confirmed chart's (which holds everyone's).
+        // Preserve our local id allocation range rather than the confirmed chart's.
         c.set_next_id(next);
         ed.chart = c;
         Self::refresh(ed);
@@ -917,7 +837,7 @@ impl Sync {
 
     fn refresh(ed: &mut Editor) {
         ed.history.touch();
-        // Made a .tko by someone in the session: saved as one, beside the .osu.
+        // Keep save path as .tko if a peer converted this difficulty.
         if ed.chart.gimmick.is_some() {
             ed.path = super::keyframes::tko_path(&ed.path);
         }
@@ -926,10 +846,7 @@ impl Sync {
         ed.sync_bookmarks();
     }
 
-    /// Opens another difficulty of the session (`None` if there is no such one, or it is open
-    /// already): its chart as the server has it, with our pending ops on it on top. New ids go
-    /// on from `next_id`, our range being one for all difficulties. Our pending ops on the
-    /// difficulty we leave stay and go out as ever.
+    /// Switches to `diff`, returning its chart with pending ops on top, or `None` if already open or missing.
     pub fn switch(&mut self, diff: u32, next_id: u64) -> Option<Chart> {
         if diff == self.open {
             return None;
@@ -940,8 +857,7 @@ impl Sync {
         Some(c)
     }
 
-    /// The confirmed state as a snapshot, at `last_seq` (what the server asks for to shorten
-    /// its log).
+    /// Confirmed session state snapshot at `last_seq`.
     pub fn snapshot(&self) -> Result<SnapshotData, String> {
         let mut docs = Vec::new();
         for (&diff, c) in &self.docs {

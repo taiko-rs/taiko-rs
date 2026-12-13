@@ -1,4 +1,3 @@
-/// Search categories, like the osu! website's (beatmap status filters).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Category {
     HasLeaderboard,
@@ -9,13 +8,9 @@ pub enum Category {
     Wip,
     Graveyard,
     Any,
-    /// Custom sets on the taiko.rs website that give pp.
     CustomApproved,
-    /// Every custom set on the taiko.rs website.
     Custom,
-    /// osu! sets loved on the taiko.rs server (they give pp there), from the mirrors.
     LovedHere,
-    /// Maps marked EPIC on the taiko.rs server: osu! sets from the mirrors, and custom sets.
     Epic,
 }
 
@@ -31,8 +26,6 @@ impl Category {
         Category::Any,
     ];
 
-    /// The categories of taiko.rs's own maps: the website's custom sets, and the osu! sets
-    /// loved on the server.
     pub const OURS: [Category; 4] = [
         Category::CustomApproved,
         Category::LovedHere,
@@ -40,12 +33,10 @@ impl Category {
         Category::Custom,
     ];
 
-    /// Whether this is one of taiko.rs's lists, not an osu! status.
     pub fn is_ours(self) -> bool {
         Category::OURS.contains(&self)
     }
 
-    /// Whether this lists the taiko.rs website's custom sets (not osu! sets).
     pub fn is_custom(self) -> bool {
         matches!(self, Category::CustomApproved | Category::Custom)
     }
@@ -67,7 +58,6 @@ impl Category {
         }
     }
 
-    /// osu! ranked status codes to ask for (empty: any).
     pub(super) fn statuses(self) -> &'static [i32] {
         match self {
             Category::HasLeaderboard => &[1, 2, 3, 4],
@@ -86,10 +76,8 @@ impl Category {
     }
 }
 
-/// Search orders, like the osu! website's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SortKey {
-    /// The mirror's order (best match); with no search text, newest ranked first.
     Relevance,
     Title,
     Artist,
@@ -112,7 +100,6 @@ impl SortKey {
         SortKey::Favourites,
     ];
 
-    /// The orders the taiko.rs website's maps can be listed in.
     pub const OURS: [SortKey; 5] = [
         SortKey::Relevance,
         SortKey::Title,
@@ -121,7 +108,6 @@ impl SortKey {
         SortKey::Plays,
     ];
 
-    /// What it's called for the taiko.rs website's maps (sent, not ranked; downloaded, not played).
     pub fn name_for_ours(self) -> &'static str {
         match self {
             SortKey::Ranked => "Updated",
@@ -143,12 +129,10 @@ impl SortKey {
         }
     }
 
-    /// The natural direction when first picked (text A-Z, numbers high to low).
     pub fn default_desc(self) -> bool {
         !matches!(self, SortKey::Title | SortKey::Artist | SortKey::Difficulty)
     }
 
-    /// osu.direct / mirror.hinamizawa.ai's name for it, when the mirror can sort on its side.
     pub(super) fn server(self) -> Option<&'static str> {
         match self {
             SortKey::Title => Some("title"),
@@ -160,7 +144,6 @@ impl SortKey {
         }
     }
 
-    /// mirror.nekoha.moe's `sort` parameter name, when it supports sorting that way itself.
     pub(super) fn nekoha(self) -> Option<&'static str> {
         match self {
             SortKey::Title => Some("title"),
@@ -173,7 +156,6 @@ impl SortKey {
     }
 }
 
-/// osu! beatmapset genre IDs used by the mirrors (`genre_id` / `genre` query param).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum OsuGenre {
     #[default]
@@ -246,7 +228,6 @@ impl OsuGenre {
     }
 }
 
-/// osu! beatmapset language IDs used by the mirrors (`language_id` / `language` query param).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum OsuLanguage {
     #[default]
@@ -343,8 +324,6 @@ impl SearchFilter {
     }
 }
 
-/// A beatmap set found on a mirror (only its taiko difficulties are kept), or a custom set on
-/// the taiko.rs website (`custom` is then set and `id` is the website's number, not osu!'s).
 #[derive(Clone, Debug, Default)]
 pub struct SetInfo {
     pub id: u32,
@@ -359,28 +338,20 @@ pub struct SetInfo {
     pub rating: f32,
     /// ISO 8601, empty if never ranked.
     pub ranked_date: String,
-    /// osu! genre_id when reported by the mirror.
     pub genre_id: Option<u8>,
-    /// osu! language_id when reported by the mirror.
     pub language_id: Option<u8>,
-    /// What the website says of a custom set (None: an osu! set).
+    /// `None` for an osu! set.
     pub custom: Option<CustomSet>,
 }
 
-/// A custom set on the taiko.rs website.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CustomSet {
-    /// Every difficulty of it is approved (it gives pp).
     pub approved: bool,
-    /// Its upload count: a new version replaces the old on the website.
     pub version: u32,
-    /// The archive's size.
     pub bytes: u64,
-    /// Seconds since 1970 of its last upload.
+    /// Seconds since Unix epoch of its last upload.
     pub updated: u64,
-    /// A difficulty of it is a `.tko` (plays only in taiko.rs).
     pub tko: bool,
-    /// The website has its background (`/c/<id>/bg`), for the download tab's cover.
     pub background: bool,
 }
 
@@ -393,18 +364,14 @@ pub struct Diff {
 }
 
 impl SetInfo {
-    /// Whether `other` is the same set: the website's custom numbers aren't osu!'s.
     pub fn same(&self, other: &SetInfo) -> bool {
         self.id == other.id && self.custom.is_some() == other.custom.is_some()
     }
 
-    /// Whether this is osu! set `id` (never a custom set).
     pub fn is_osu_set(&self, id: Option<u32>) -> bool {
         self.custom.is_none() && Some(self.id) == id
     }
 
-    /// Folder name like osu! uses: "123456 Artist - Title", made safe for any filesystem. A
-    /// custom set's is "c12 Artist - Title", which no osu! set number is read from.
     pub fn folder_name(&self) -> String {
         let prefix = if self.custom.is_some() { "c" } else { "" };
         let raw = format!("{prefix}{} {} - {}", self.id, self.artist, self.title);

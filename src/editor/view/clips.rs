@@ -1,14 +1,3 @@
-//! The Effects page: effect clips as blocks on rows under the timeline, the shelf of ready-made
-//! effects, and the settings of the clip picked.
-//!
-//! The shelf is split in tabs by what its effects do. A click on an effect picks it, and a drag on
-//! a row then draws it there (a click on a row lays one bar; buttons lay it over the kiai or the
-//! notes selected). A drag on empty rows picks every block it touches; Shift or Ctrl clicks add
-//! or take one away. Blocks picked move together, Ctrl+D copies them and Delete removes them;
-//! their ends resize one, a right click deletes one. Ctrl+drag drags copies, Ctrl+C / X / V copy,
-//! cut and paste them at the playhead, Ctrl+A picks all. Blocks never share a stretch of a row.
-//! The rows scroll, with a free one always at the bottom.
-
 use super::chrome::wrap;
 use super::look::{self, Look};
 use super::{Btn, Drag, Field, Keys, Mode, View, fmt_time, inside};
@@ -21,89 +10,61 @@ use crate::render::{accent, rgba};
 use crate::tko::clips::{Clip, LANES, Layer, MAX_SPIN, Motion, Notes, Pose, Show, Target, When};
 use crate::tko::track::Ease;
 
-/// Rows of clips shown at once (more scroll).
 pub(super) const ROWS: u8 = 6;
-/// The `fx_drop` kind of the keyframe page's ease list (0-2 are the clip picked's menus).
 pub(super) const KEY_EASE_DROP: u8 = 3;
 thread_local! {
-    /// Blocks copied with Ctrl+C or Ctrl+X: kept while the game runs, so they paste into
-    /// another map too.
     static CLIPBOARD: std::cell::RefCell<Vec<Clip>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Where (from the top of the panel) the strip of motion keys sits, and how tall it is.
 const STRIP_Y: f32 = 11.0;
 const STRIP_H: f32 = 10.0;
-/// Where the rows start, under the title and the motion strip.
 const ROWS_TOP: f32 = STRIP_Y + STRIP_H + 1.0;
-/// How far in from the rows' right edge the wheel scrolls them without Shift (their scrollbar).
 const SCROLLBAR_GRIP: f32 = 8.0;
-/// How close (units) to a block's end a press resizes it.
 const EDGE: f32 = 4.0;
 const DIM: u32 = 0x9a9ab0;
 
-/// What the Effects page can be told to do.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum FxAct {
-    /// Picks shelf effect `i` to draw on the rows (again: puts it back).
     Preset(usize),
-    /// Opens the shelf's tab `k` (of `Shelf::ALL`).
     Tab(u8),
-    /// Lays the effect picked on the shelf over the kiai at the playhead (0) or the notes
-    /// selected (1).
+    /// 0: over the kiai at the playhead; 1: over the selected notes.
     Place(u8),
-    /// Puts the effect picked on the shelf back.
     Disarm,
-    /// Back to the shelf.
     Back,
-    /// Opens a dropdown of the clip picked: what it moves (0), its ease (1), its picture (2).
+    /// 0: target, 1: ease, 2: picture.
     Menu(u8),
-    /// Its picture, by its index in the map folder's (`View::map_pictures`).
+    /// Index into `View::map_pictures`.
     SetPicture(u16),
-    /// What it moves, by its index in `targets`.
+    /// Index into `targets()`.
     SetWhat(u16),
-    /// Its ease, by its index in `Ease::ALL`.
+    /// Index into `Ease::ALL`.
     SetEase(u8),
-    /// The previous or next thing to move.
     What(i32),
-    /// The previous or next group of notes (0 is all of them).
     Group(i32),
-    /// A clip on notes moves just the notes selected on the timeline (their own group).
     OnSelection,
-    /// The notes selected join (true) or leave its group.
     SelectionInGroup(bool),
-    /// Selects the notes of its group on the timeline.
     SelectGroup,
-    /// Which copy of the playfield it moves (0 the first).
     CopyNo(u8),
-    /// For its whole length, every few beats, on notes, on hits, on misses.
     When(u8),
     Notes(Notes),
     Motion(Motion),
     Keep,
-    /// Over the kiai it is in, or over the notes selected.
     FitKiai,
     FitSelection,
     Duplicate,
     Delete,
-    /// A layer: text or a picture.
     LayerText(bool),
-    /// The previous or next picture in the map's folder.
     Picture(i32),
-    /// Edit the layer's pose at its end (else at its start).
     EndPose(bool),
-    /// The layer moves to its own end pose (else it stays as it starts).
     Moves,
     Behind,
     Colour,
 }
 
-/// The colours a layer cycles through.
 const LAYER_COLOURS: [u32; 8] = [
     0xffffff, 0xFFD34D, 0xFF6FB0, 0x5BA8FF, 0x5FD49A, 0xFFA040, 0xB36BFF, 0x101016,
 ];
 
-/// A number of the clip picked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CF {
     Amount,
@@ -111,18 +72,16 @@ pub enum CF {
     Length,
     FadeIn,
     FadeOut,
-    /// A layer's pose (start or end, `View::fx_end`).
     X,
     Y,
     Size,
     Turn,
-    /// A layer's spin, degrees a beat (not part of a pose).
+    /// Degrees per beat.
     Spin,
     Seen,
 }
 
 impl CF {
-    /// What its value is counted in, shown after it.
     fn unit(self) -> &'static str {
         match self {
             CF::Every | CF::Length | CF::FadeIn | CF::FadeOut => tr!("beats"),
@@ -148,7 +107,6 @@ impl CF {
     }
 }
 
-/// Where on a block a press landed.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Part {
     Body,
@@ -157,7 +115,6 @@ enum Part {
 }
 
 impl View {
-    /// Whether the area under the timeline holds the clip rows.
     pub(super) fn clip_mode(&self) -> bool {
         self.mode == Mode::Effects && self.g_page == 4 && self.ed.is_tko()
     }
@@ -166,9 +123,6 @@ impl View {
         self.ed.clip(self.fx_sel?)
     }
 
-    // ---- the panel ----
-
-    /// The clips picked: every one picked with the one whose settings show, else just that one.
     pub(super) fn fx_group(&self) -> Vec<u32> {
         let Some(sel) = self.fx_sel.filter(|&id| self.ed.clip(id).is_some()) else {
             return Vec::new();
@@ -184,13 +138,10 @@ impl View {
         }
     }
 
-    /// Picks clips `ids` (the first shows its settings); none goes back to the shelf.
     pub(super) fn pick_clips(&mut self, ids: &[u32]) {
         self.fx_many = ids.to_vec();
         self.fx_sel = ids.first().copied();
     }
-
-    // ---- the panel ----
 
     pub(super) fn draw_clips_page(&mut self, c: &mut Canvas, x: f32, mut y: f32, inner: f32) {
         if !self.ed.is_tko() {
@@ -212,7 +163,6 @@ impl View {
         self.draw_clip_settings(c, x, y, inner);
     }
 
-    /// The clips page, scrolled when it is taller than the panel (a picture's settings).
     pub(super) fn draw_clips_scrolled(&mut self, c: &mut Canvas, x: f32, top: f32, inner: f32) {
         if self.fx_scroll_for != self.fx_sel {
             self.fx_scroll_for = self.fx_sel;
@@ -224,10 +174,6 @@ impl View {
         (self.fx_scroll, self.fx_page_most) = (scroll, most);
     }
 
-    /// A page of the panel that can be taller than it, drawn `scroll` up from `top`: cut to the
-    /// panel, with a bar on its right; what is scrolled out of sight can't be clicked. `page`
-    /// draws it from a y, given the scroll. Returns the scroll (less when the page got shorter)
-    /// and the most it can be (0 when the page fits).
     pub(super) fn draw_scrolled(
         &mut self,
         c: &mut Canvas,
@@ -254,7 +200,6 @@ impl View {
             if scroll <= most {
                 break most;
             }
-            // Shorter than it was (another tab): drawn again at the most it can scroll.
             scroll = most;
             c.shapes.truncate(shapes);
             self.buttons.truncate(buttons);
@@ -271,7 +216,6 @@ impl View {
         self.buttons.extend(kept);
         let kept: Vec<_> = self.tips.drain(tips..).filter(|(r, _)| seen(r)).collect();
         self.tips.extend(kept);
-        // The bar.
         let track = [x + inner + 3.0, top, 3.0, bottom - top];
         let thumb = (track[3] * track[3] / (track[3] + most)).max(12.0);
         let ty = track[1] + (track[3] - thumb) * scroll / most;
@@ -287,8 +231,6 @@ impl View {
         (scroll, most)
     }
 
-    /// The wheel over the clips page scrolls it, when it is taller than the panel. False when it
-    /// isn't its.
     pub(super) fn wheel_clips_page(&mut self, notches: i32) -> bool {
         let (mx, my) = self.mouse;
         if self.mode != super::Mode::Effects
@@ -302,7 +244,6 @@ impl View {
         true
     }
 
-    /// The three steps of placing an effect, the one to take now lit. Returns the y under them.
     fn draw_steps(&mut self, c: &mut Canvas, x: f32, y: f32, inner: f32, now: usize) -> f32 {
         let steps = [
             tr!("Pick an effect"),
@@ -351,8 +292,6 @@ impl View {
         y + 14.0
     }
 
-    /// The effect in hand, as the second step: where else it can go, and how to put it back.
-    /// Returns the y under it.
     fn draw_in_hand(&mut self, c: &mut Canvas, x: f32, y: f32, inner: f32, name: &str) -> f32 {
         let mut row = Vec::new();
         if self.ed.kiai_around(self.ed.time).is_some() {
@@ -410,13 +349,10 @@ impl View {
 
     fn draw_shelf(&mut self, c: &mut Canvas, x: f32, y: f32, inner: f32) {
         let armed = self.fx_armed.and_then(|i| PRESETS.get(i));
-        // The steps; with an effect in hand, the second of them, and where else it can go.
         let mut y = match armed {
             Some(p) => self.draw_in_hand(c, x, y, inner, p.label()),
             None => self.draw_steps(c, x, y, inner, 0),
         };
-        // The categories, a bar of segments, each underlined in the colour of what its effects
-        // move.
         let tabs: Vec<(String, Btn, bool)> = Shelf::ALL
             .iter()
             .enumerate()
@@ -451,7 +387,6 @@ impl View {
             &Canvas::fit(6.0, inner, self.fx_tab.about()),
         );
         y += 10.0;
-        // Its effects, as cards in even columns.
         let list = self.fx_tab.presets();
         let card = Look::Card(self.fx_tab.colour());
         let widest = list
@@ -513,8 +448,6 @@ impl View {
         }
     }
 
-    /// A number of the picked clip: its name and value in a field (click to type), with - and +
-    /// joined to it. Returns where the next one goes.
     fn clip_number(&mut self, c: &mut Canvas, x: f32, y: f32, w: f32, f: CF, value: f64) -> f32 {
         let typed = match &self.typing {
             Some((Field::Fx(tf), t)) if *tf == f => Some(format!("{t}_")),
@@ -530,11 +463,8 @@ impl View {
             typed.is_some(),
             Look::Field,
         );
-        // The value always shows whole; its name takes what room is left, and its unit only
-        // where both fit.
         let pad = 4.0;
         let right = x + lw - pad;
-        // Beats to two places: 1.75, not 1.748 (typed ones keep every digit).
         let value = typed.clone().unwrap_or_else(|| {
             if matches!(f, CF::Every | CF::Length | CF::FadeIn | CF::FadeOut) {
                 trim((value * 100.0).round() / 100.0)
@@ -577,7 +507,6 @@ impl View {
             );
         }
         if name_room < nw {
-            // Cut short or left out: the tip says what it is.
             self.tips.push((
                 [x, y, lw, h],
                 format!(
@@ -609,7 +538,6 @@ impl View {
         x + w + 6.0
     }
 
-    /// Numbers `fs` in a grid `per` to a line, each `w` wide. Returns the y under them.
     #[allow(clippy::too_many_arguments)]
     fn clip_numbers(
         &mut self,
@@ -636,7 +564,6 @@ impl View {
         y + fs.len().div_ceil(per) as f32 * 18.0 + 1.0
     }
 
-    /// The group of notes clip `id` moves (None: all of them, or it isn't on notes).
     fn clip_group(&self, id: u32) -> Option<usize> {
         let clip = self.ed.clip(id)?;
         if !matches!(clip.target(), Some(Target::Notes(..))) {
@@ -645,7 +572,6 @@ impl View {
         (clip.group as usize).checked_sub(1)
     }
 
-    /// Group `g` as the clip settings name it: its name and how many notes it holds.
     fn group_label(&self, g: usize) -> String {
         match self.ed.gimmick().and_then(|gm| gm.groups.get(g)) {
             Some(gr) => {
@@ -660,8 +586,6 @@ impl View {
         }
     }
 
-    /// The buttons that give clip `id`, one on notes, the notes selected on the timeline, so a
-    /// group needs no trip to the Keyframes page. Returns the y under them.
     fn draw_clip_notes(&mut self, c: &mut Canvas, x: f32, y: f32, inner: f32, id: u32) -> f32 {
         let grouped = self.clip_group(id).is_some();
         let picked = self.ed.selection.len();
@@ -734,18 +658,14 @@ impl View {
             return self.draw_layer_settings(c, x, y, inner, &clip, layer);
         }
         let target = clip.target();
-        // Back to the shelf, and Delete far from everything else.
         self.top_line(c, x, y, inner);
         let y = y + 20.0;
-        // Two columns when there is room: what and to which notes on the left, how on the right.
         let two = inner >= 400.0;
-        // (The left a little wider: its rows of choices are the longer.)
         let (col, right_col) = if two {
             ((inner - 14.0) * 0.565, (inner - 14.0) * 0.435)
         } else {
             (inner, inner)
         };
-        // EFFECT: what it moves, from a menu.
         let mut ly = self.heading(c, x, y, col, tr!("Effect"));
         let what = target.map_or_else(|| clip.what.clone(), target_label);
         let open = self.fx_drop.is_some_and(|d| d.0 == 0);
@@ -783,7 +703,6 @@ impl View {
                 ),
             ));
         }
-        // APPLIES TO: which notes, for an effect on notes.
         if matches!(target, Some(Target::Notes(..))) {
             ly = self.heading(c, x, ly + 2.0, col, tr!("Applies to"));
             let who = match self.clip_group(clip.id) {
@@ -819,7 +738,6 @@ impl View {
             ly += 19.0;
             ly = self.draw_clip_notes(c, x, ly, col, clip.id);
         }
-        // WHEN.
         ly = self.heading(c, x, ly + 2.0, col, tr!("When"));
         let kind = match clip.when {
             When::Span => 0,
@@ -860,14 +778,12 @@ impl View {
                 .collect();
             ly = self.wrap_row(c, x, ly, col, &items);
         }
-        // The right column, or on under the left one.
         let (rx, ry) = if two {
             (x + col + 14.0, y)
         } else {
             (x, ly + 2.0)
         };
         let col = right_col;
-        // HOW MUCH.
         let mut ry = self.heading(c, rx, ry, col, tr!("How much"));
         let mut fs = vec![(CF::Amount, clip.amount)];
         if clip.when == When::Span {
@@ -881,7 +797,6 @@ impl View {
         }
         let per = if col >= 330.0 { 3 } else { 2 };
         ry = self.clip_numbers(c, rx, ry, col, per, &fs);
-        // FEEL.
         ry = self.heading(c, rx, ry + 2.0, col, tr!("Feel"));
         let mut items: Vec<(String, Btn, bool)> = Vec::new();
         if clip.when != When::Span {
@@ -918,7 +833,6 @@ impl View {
                 .to_string(),
             ));
         }
-        // BLOCK: where it is, and fitting or copying it.
         ry = self.block_heading(c, rx, ry + 2.0, col, &clip);
         let items = [
             (
@@ -935,8 +849,6 @@ impl View {
         self.wrap_row(c, rx, ry, col, &items);
     }
 
-    /// The settings' first line: back to the shelf on the left, what is done to the whole block
-    /// on the right (a copy after it, and Delete).
     fn top_line(&mut self, c: &mut Canvas, x: f32, y: f32, inner: f32) {
         self.row(
             c,
@@ -983,7 +895,6 @@ impl View {
         ));
     }
 
-    /// The BLOCK heading, with where the block is and how long. Returns the y under it.
     fn block_heading(&mut self, c: &mut Canvas, x: f32, y: f32, w: f32, clip: &Clip) -> f32 {
         let beats = (clip.end - clip.start) / self.ed.beat_at(clip.start);
         let info = tr!(
@@ -995,8 +906,6 @@ impl View {
         self.heading_note(c, x, y, w, tr!("Block"), &info)
     }
 
-    /// The settings of a text or picture block: what it shows, where (at its start, and at its
-    /// end if it moves), how it comes and goes, and how it pulses.
     fn draw_layer_settings(
         &mut self,
         c: &mut Canvas,
@@ -1140,7 +1049,6 @@ impl View {
             .collect();
         y = self.wrap_row(c, x, y, inner, &items);
         let mut fs = Vec::new();
-        // Repeating, it pulses.
         if clip.when != When::Span {
             fs.push((CF::Amount, clip.amount));
         }
@@ -1172,7 +1080,6 @@ impl View {
         self.wrap_row(c, x, y, inner, &items);
     }
 
-    /// From the first selected note to the end of the last.
     fn selection_span(&self) -> Option<(f64, f64)> {
         let sel = self.selected_objects();
         let a = sel.iter().map(|o| o.time).fold(f64::INFINITY, f64::min);
@@ -1183,7 +1090,6 @@ impl View {
         (a.is_finite() && b > a).then_some((a, b + 1.0))
     }
 
-    /// Lays preset `i` over `start..end` from row `row` on, and picks its first clip.
     fn place_preset(&mut self, i: usize, start: f64, end: f64, row: Option<u8>) {
         let Some(p) = PRESETS.get(i) else { return };
         let beats = (end - start) / self.ed.beat_at(start);
@@ -1206,8 +1112,6 @@ impl View {
                 }
             }
         }
-        // From the row asked for (the top one else), moved to the nearest rows that are free
-        // over that stretch: blocks never sit on top of each other.
         let n = clips.len().clamp(1, LANES as usize) as u8;
         let row = row.unwrap_or(0).min(LANES - n);
         for (k, c) in clips.iter_mut().enumerate() {
@@ -1234,15 +1138,12 @@ impl View {
         }
     }
 
-    /// The key (from 1) that records shelf effect `i` live: its place in its tab.
     fn live_key_of(i: usize) -> Option<usize> {
         let p = PRESETS.get(i)?;
         let at = p.shelf.presets().iter().position(|&j| j == i)?;
         (at < 9).then_some(at + 1)
     }
 
-    /// Key `1 + key` on the clip rows: starts recording that effect of the open tab at the
-    /// playhead, or ends the one recording there and drops it over that stretch (one undo step).
     pub(super) fn live_key(&mut self, key: usize) {
         let Some(&i) = self.fx_tab.presets().get(key) else {
             return;
@@ -1270,8 +1171,6 @@ impl View {
         }
     }
 
-    /// An example for the manual: a few shelf effects and a title laid over the map's first
-    /// kiai (or the first 16 beats of notes), one undo step, to play and pick apart.
     pub(super) fn showcase(&mut self) {
         if !self.ed.is_tko() {
             return;
@@ -1324,7 +1223,6 @@ impl View {
         }
     }
 
-    /// The words of the text block picked.
     pub(super) fn layer_text(&self) -> Option<String> {
         match &self.picked()?.layer.as_deref()?.show {
             Show::Text { text } => Some(text.clone()),
@@ -1351,8 +1249,6 @@ impl View {
         }
     }
 
-    /// A video dropped on the editor: it can't play in a map, so how to make it a picture that
-    /// can.
     pub fn drop_video(&mut self, from: &std::path::Path) {
         let name = from
             .file_name()
@@ -1364,9 +1260,6 @@ impl View {
         );
     }
 
-    /// A picture dropped on the editor. With a picture block picked, it is copied into the
-    /// map's folder (pictures travel with the map from there) and shown by that block; else the
-    /// editor asks whether it is to be the background.
     pub fn drop_picture(&mut self, from: &std::path::Path) {
         let picked = self.fx_sel.filter(|&id| {
             self.ed.clips().iter().any(|c| {
@@ -1392,8 +1285,6 @@ impl View {
         self.mark_stale();
     }
 
-    /// Copies a picture into the map's folder under its own name (one already there is
-    /// overwritten). The name, or `None` with the status saying why not.
     pub(super) fn copy_picture_in(&mut self, from: &std::path::Path) -> Option<String> {
         let dir = self.ed.path.parent().map(std::path::Path::to_path_buf)?;
         let name = from.file_name().map(|n| n.to_string_lossy().into_owned())?;
@@ -1417,7 +1308,6 @@ impl View {
             .unwrap_or_default()
     }
 
-    /// Lays the effect picked on the shelf over `span`, keeping it picked with Shift.
     pub(super) fn place_armed(&mut self, span: Option<(f64, f64)>, why: &str, keep: bool) {
         let Some(i) = self.fx_armed else { return };
         match span {
@@ -1431,7 +1321,6 @@ impl View {
         }
     }
 
-    /// Changes what clip `id` moves, keeping its group of notes and the size of its amount.
     fn set_target(&mut self, id: u32, next: Target) -> bool {
         let group = self.picked().map_or(0, |c| c.group);
         self.ed.set_clip(id, false, |c| {
@@ -1451,7 +1340,6 @@ impl View {
     }
 
     pub(super) fn press_fx(&mut self, a: FxAct) {
-        // The shelf's own buttons, whatever is picked.
         match a {
             FxAct::Preset(i) => {
                 self.pick_clips(&[]);
@@ -1626,8 +1514,6 @@ impl View {
                 }
             },
             FxAct::Duplicate => {
-                // Copies of every block picked, after the stretch they cover; the copies are
-                // picked, the copy of this one showing its settings.
                 let group = self.fx_group();
                 let order: Vec<u32> = self
                     .ed
@@ -1708,7 +1594,6 @@ impl View {
             }
             FxAct::EndPose(end) => {
                 self.fx_end = end;
-                // Editing the end pose makes it its own.
                 end && self.ed.set_clip(id, false, |c| {
                     if let Some(l) = c.layer.as_deref_mut()
                         && l.to.is_none()
@@ -1844,9 +1729,6 @@ impl View {
         }
     }
 
-    // ---- the rows ----
-
-    /// Whether `y` is on the strip of motion keys above the rows.
     fn in_motion_strip(&self, y: f32) -> bool {
         let top = self.layout.graph[1] + STRIP_Y;
         y >= top && y < top + STRIP_H
@@ -1857,8 +1739,6 @@ impl View {
         (h - ROWS_TOP - 2.0) / ROWS as f32
     }
 
-    /// The rows there are: one past the last used, so a free one waits at the bottom, and at
-    /// least what fits.
     pub(super) fn clip_row_count(&self) -> u8 {
         let used = self
             .ed
@@ -1870,8 +1750,6 @@ impl View {
         (used.saturating_add(1)).clamp(ROWS, LANES)
     }
 
-    /// Ctrl+C (`cut`: Ctrl+X) on the blocks picked: kept to paste with Ctrl+V, here or in
-    /// another map.
     pub(super) fn copy_clips(&mut self, cut: bool) {
         let group = self.fx_group();
         let picked: Vec<Clip> = self
@@ -1906,14 +1784,10 @@ impl View {
         }
     }
 
-    /// Whether Ctrl+C or Ctrl+X kept blocks to paste.
     pub(super) fn has_copied_clips() -> bool {
         CLIPBOARD.with(|b| !b.borrow().is_empty())
     }
 
-    /// Ctrl+V: the blocks copied, from the playhead on with their spacing and rows (the nearest
-    /// free rows when those are taken there), picked; the playhead goes to where they end, so
-    /// pasting again lays the next copy after them, as in Ableton.
     pub(super) fn paste_copied_clips(&mut self) {
         let copied = CLIPBOARD.with(|b| b.borrow().clone());
         let at = self.ed.snapped(self.ed.time.max(0.0));
@@ -1941,14 +1815,12 @@ impl View {
         self.mark_stale();
     }
 
-    /// Ctrl+A: every block picked.
     pub(super) fn pick_all_clips(&mut self) {
         let all: Vec<u32> = self.ed.clips().iter().map(|c| c.id).collect();
         self.status = tr!("picked {} blocks", all.len());
         self.pick_clips(&all);
     }
 
-    /// Scrolls the rows so row `row` shows.
     fn show_row(&mut self, row: u8) {
         if row < self.fx_top {
             self.fx_top = row;
@@ -1957,9 +1829,6 @@ impl View {
         }
     }
 
-    /// Shift+wheel over the clip rows, or the wheel over their scrollbar, scrolls them when there
-    /// are more than fit; the plain wheel over them moves through the song, as over the notes.
-    /// False when it isn't theirs.
     pub(super) fn wheel_clip_rows(&mut self, notches: i32, keys: Keys) -> bool {
         let (mx, my) = self.mouse;
         let [gx, gy, gw, _] = self.layout.graph;
@@ -1983,14 +1852,11 @@ impl View {
         self.layout.graph[1] + ROWS_TOP + (row as f32 - self.fx_top as f32) * self.row_h()
     }
 
-    /// The row at `y`; above or under the rows shown, the ones scrolled away there.
     fn row_at(&self, y: f32) -> u8 {
         let k = ((y - self.layout.graph[1] - ROWS_TOP) / self.row_h()).floor() as i32;
         (self.fx_top as i32 + k).clamp(0, LANES as i32 - 1) as u8
     }
 
-    /// The clip at `x, y` and the part of it there. A short block's ends are its outer quarters
-    /// and, where no other block is, a little way past it, so it can still be resized.
     fn clip_at(&self, x: f32, y: f32) -> Option<(u32, Part)> {
         let row = self.row_at(y);
         let on_row = || self.ed.clips().iter().rev().filter(move |c| c.lane == row);
@@ -2039,7 +1905,6 @@ impl View {
         let start = c.shapes.len();
         let rh = self.row_h();
         let (from, to) = (self.view_start, self.view_end());
-        // Kiai, bars and rows behind the clips.
         if let Some(span) = self.ed.kiai_around(self.ed.time) {
             let (a, b) = (self.x_of(span.0).max(x), self.x_of(span.1).min(x + w));
             if b > a {
@@ -2069,7 +1934,6 @@ impl View {
                 c.rect(x + 1.0, ry, w - 2.0, rh, rgba(0xffffff, 0.02));
             }
         }
-        // An effect in hand: the rows are where it goes, the one under the mouse most of all.
         let armed = self.fx_armed.and_then(|i| PRESETS.get(i));
         if let Some(p) = armed {
             let top = y + ROWS_TOP;
@@ -2092,7 +1956,6 @@ impl View {
                 c.text(lx, ry + (rh - 6.0) / 2.0, 6.0, rgba(0xffffff, 0.95), &label);
             }
         }
-        // The clips.
         let reds = self.ed.reds();
         let beat = |t: f64| crate::editor::clips::beat_in(&reds, t);
         let group = self.fx_group();
@@ -2114,7 +1977,6 @@ impl View {
             c.round_rect(
                 [a, ry],
                 [bw, bh],
-                // A short block (zoomed far out) is a sliver, not a pill wider than itself.
                 3.0f32.min(bw / 2.0),
                 rgba(col, if on { 0.42 } else { 0.24 }),
                 rgba(
@@ -2129,7 +1991,6 @@ impl View {
                 ),
                 if main { 1.5 } else { 1.0 },
             );
-            // What it does over its length, as the game will.
             let moments = self.ed.clip_moments(cl, &reds);
             let peak = cl.amount.abs().max(1e-9);
             let steps = if cl.motion == Motion::Step && cl.when != When::Span {
@@ -2137,7 +1998,6 @@ impl View {
             } else {
                 1.0
             };
-            // Inside the block's border and clear of its rounded corners, every column whole.
             let mut px = (a + 2.0).max(x);
             let stop = (b - 2.0).min(x + w);
             while px < stop {
@@ -2156,7 +2016,6 @@ impl View {
             }
         }
         self.draw_motion_strip(c, y + STRIP_Y, STRIP_H);
-        // A clip being drawn.
         if let Drag::FxNew {
             row,
             from: t0,
@@ -2173,7 +2032,6 @@ impl View {
                 1.0,
             );
         }
-        // A box picking clips.
         if let Drag::FxBox { t0, y0, t1, y1, .. } = self.drag {
             let (a, b) = (self.x_of(t0.min(t1)), self.x_of(t0.max(t1)));
             let (top, bottom) = (y0.min(y1), y0.max(y1));
@@ -2187,7 +2045,6 @@ impl View {
                 c.rect(rx, ry, rw, rhh, rgba(accent(), 0.8));
             }
         }
-        // Effects being recorded live, growing with the playhead.
         for (k, &(i, from)) in self.fx_live.iter().enumerate() {
             let (a, b) = (
                 self.x_of(from.min(self.ed.time)),
@@ -2213,7 +2070,6 @@ impl View {
         }
         let px = self.x_of(self.ed.time);
         c.rect(px - 0.75, y + 1.0, 1.5, h - 2.0, rgba(0xffffff, 0.8));
-        // The scrollbar, when the rows scroll.
         if count > ROWS {
             let (top, span) = (y + ROWS_TOP, h - ROWS_TOP - 2.0);
             let thumb = span * ROWS as f32 / count as f32;
@@ -2254,9 +2110,6 @@ impl View {
         c.text(x + 4.0, y + 3.0, 5.5, rgba(col, 1.0), &label);
     }
 
-    /// The first move of a Ctrl drag: copies of the blocks in `fx_orig` where they are, as the
-    /// first step of the drag (so the copy and its move undo together); the copies are picked
-    /// and dragged from then on. Returns the copy of `id`.
     fn start_copy_drag(&mut self, id: u32, grab: f64) -> Option<u32> {
         let from: Vec<u32> = self.fx_orig.iter().map(|o| o.0).collect();
         let copies: Vec<Clip> = from
@@ -2285,7 +2138,6 @@ impl View {
         Some(main)
     }
 
-    /// Where clips `ids` are: id, start, end, row.
     fn clip_places(&self, ids: &[u32]) -> Vec<(u32, f64, f64, u8)> {
         ids.iter()
             .filter_map(|&id| self.ed.clip(id).map(|c| (id, c.start, c.end, c.lane)))
@@ -2304,8 +2156,6 @@ impl View {
         }
         let add = keys.shift || keys.ctrl;
         match self.clip_at(x, y) {
-            // Ctrl (or Ctrl+Shift) on a block, as in Ableton: dragging drags copies of it (of
-            // all the blocks picked, when it is one of them); a click takes it in or out.
             Some((id, Part::Body)) if keys.ctrl => {
                 let Some(cl) = self.ed.clip(id) else { return };
                 let grab = self.t_at(x) - cl.start;
@@ -2322,7 +2172,6 @@ impl View {
             Some((id, part)) => {
                 let mut group = self.fx_group();
                 if add {
-                    // Shift or Ctrl: in or out of the blocks picked.
                     if let Some(k) = group.iter().position(|&g| g == id) {
                         group.remove(k);
                         self.fx_sel = group.last().copied();
@@ -2333,7 +2182,6 @@ impl View {
                     self.fx_many = group;
                     self.fx_sel = Some(id);
                 } else if group.len() > 1 && group.contains(&id) {
-                    // One of several picked: they move together, and a click picks it alone.
                     self.fx_sel = Some(id);
                     self.fx_click = Some(id);
                 } else {
@@ -2350,7 +2198,6 @@ impl View {
                             copy: false,
                         }
                     }
-                    // An end of one of several picked: they all grow or shrink by as much.
                     Part::Start | Part::End => {
                         self.fx_orig = self.clip_places(&self.fx_group());
                         Drag::FxEdge {
@@ -2427,7 +2274,6 @@ impl View {
             }
             Drag::FxEdge { id, end } => {
                 let min = self.ed.beat_at(t) / self.ed.snap.max(1) as f64;
-                // An end stops at the next block on the row instead of going over it.
                 let (lo, hi) = self.ed.clip_room(id);
                 if self.ed.set_clip(id, true, |c| {
                     if end {
@@ -2458,7 +2304,6 @@ impl View {
                 let Some(armed) = self.fx_armed else { return };
                 let (mut a, mut b) = (from.min(to), from.max(to));
                 if b - a < 1.0 || (self.x_of(b) - self.x_of(a)) < 4.0 {
-                    // A click: one bar from there.
                     a = from;
                     let meter = crate::editor::timing::active_red(&self.ed.chart.timing, a)
                         .map_or(4, |p| p.meter.max(1)) as f64;
@@ -2470,7 +2315,6 @@ impl View {
                 }
             }
             Drag::FxMove { id, copy: true, .. } => {
-                // Ctrl and a click, no drag: in or out of the blocks picked.
                 self.fx_orig.clear();
                 if self.fx_click.take() == Some(id) {
                     let mut group = self.fx_group();
@@ -2507,7 +2351,6 @@ impl View {
             } => {
                 let click = (self.x_of(t1) - self.x_of(t0)).abs() < 3.0 && (y1 - y0).abs() < 3.0;
                 if click {
-                    // A click on an empty row: nothing picked, the playhead there.
                     if !add {
                         self.pick_clips(&[]);
                         let t = self.ed.snapped(self.t_at(x));
@@ -2546,7 +2389,6 @@ impl View {
         }
     }
 
-    /// A right click on the rows: deletes the clip there. False when it isn't on the rows.
     pub(super) fn clip_rows_right(&mut self, x: f32, y: f32) -> bool {
         if !inside(self.layout.graph, x, y) {
             return false;
@@ -2567,7 +2409,6 @@ impl View {
         true
     }
 
-    /// The pointer over the rows: resize arrows on a clip's ends, a hand on its body.
     pub(super) fn clip_cursor(&self, x: f32, y: f32) -> Option<winit::window::CursorIcon> {
         use winit::window::CursorIcon as I;
         if !self.clip_mode() || !inside(self.layout.graph, x, y) {
@@ -2581,10 +2422,6 @@ impl View {
         })
     }
 
-    // ---- the dropdowns ----
-
-    /// The open dropdown of the clip picked: everything it can move in columns by kind, or its
-    /// eases.
     pub(super) fn draw_fx_drop(&mut self, c: &mut Canvas) {
         let Some((kind, at)) = self.fx_drop else {
             return;
@@ -2692,7 +2529,6 @@ impl View {
                 }
             }
         }
-        // What the one under the pointer (else the one in use) does.
         let ay = y + h - about_h + 2.0;
         c.rect(x + 4.0, ay - 2.0, w - 8.0, 1.0, rgba(0x2a2a38, 1.0));
         if let Some(t) = about.or(now) {
@@ -2709,8 +2545,6 @@ impl View {
         }
     }
 
-    /// Every picture in the map's folder, in columns when there are many, the one under the
-    /// pointer shown large beside the list.
     fn draw_picture_drop(&mut self, c: &mut Canvas, at: [f32; 4], now: &str) {
         const ROW: f32 = 14.0;
         let all = self.map_pictures();
@@ -2781,7 +2615,6 @@ impl View {
                 Btn::Fx(FxAct::SetPicture(i.min(u16::MAX as usize) as u16)),
             ));
         }
-        // A look at the one under the pointer.
         if let Some((f, r)) = hovered {
             let side = 96.0;
             let px = if x + w + side + 8.0 < c.width {
@@ -2799,7 +2632,6 @@ impl View {
                 1.0,
             );
             let (cx, cy) = (px + side / 2.0, py + side / 2.0);
-            // Kept inside the box whatever its shape.
             let aspect = c
                 .picture_slots
                 .get(&f.to_ascii_lowercase())
@@ -2812,10 +2644,8 @@ impl View {
         }
     }
 
-    /// The list of eases under the button at `at`: for keys (`keys`, Step among them) or for
-    /// the clip picked.
     fn draw_ease_drop(&mut self, c: &mut Canvas, at: [f32; 4], now: Ease, keys: bool) {
-        // Step is for keyframes: a clip with it would do nothing.
+        // Step is keyframe-only; clips with it do nothing.
         let eases: Vec<(usize, Ease)> = Ease::ALL
             .iter()
             .copied()
@@ -2871,7 +2701,6 @@ impl View {
     }
 }
 
-/// The pose of `l` a change goes to: its end pose (`end`, made its own) or its start pose.
 pub(super) fn pose_mut(l: &mut Layer, end: bool) -> &mut Pose {
     if end {
         l.to.get_or_insert(l.from)

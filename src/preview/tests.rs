@@ -117,14 +117,12 @@ mod beat_tests {
             p.box_rect.unwrap()[3]
         };
         let plain = box_h(&mut p, 1000.0);
-        // Picked long ago: no easing left.
         let lane = lane_reach();
         let at = Instant::now() - Duration::from_secs(5);
         p.reach = (lane, [lane[0] - 40.0, lane[1] + 60.0], Some(at));
         let tall = box_h(&mut p, 1000.0);
         let k = plain / (lane[1] - lane[0]);
         assert!((tall - plain - 100.0 * k).abs() < 0.5, "{plain} -> {tall}");
-        // No room under the panel: the lane's height, no more.
         let cramped = box_h(&mut p, 0.0);
         assert!((cramped - plain).abs() < 0.5, "{plain} -> {cramped}");
     }
@@ -177,18 +175,14 @@ mod beat_tests {
         for (x, y) in spots {
             assert!(matches!(top(&c, x, y), Some(Hit::Preview)));
         }
-        // An overlay over everything, like the friends panel.
         c.hit(0.0, 0.0, 853.3, 480.0, Hit::SocialPanel);
         for (x, y) in spots {
             assert!(matches!(top(&c, x, y), Some(Hit::SocialPanel)));
         }
     }
 
-    /// Notes a TJA chart brings in from above or below the lane (#SCROLL with an imaginary
-    /// part) are cut to the lane's box, hard: none of them shows over what's above or under it.
     #[test]
     fn notes_from_above_or_below_are_cut_to_the_lane() {
-        // Without the interface's animations: the lane all there at once.
         crate::render::set_frame_theme(Some(crate::render::Theme {
             animations: false,
             ..crate::render::Theme::default()
@@ -238,7 +232,6 @@ mod beat_tests {
             if drawn[1] < by - 0.5 || drawn[3] > by + bh + 0.5 {
                 outside += 1;
             }
-            // Where it shows: cut by every clip it's under.
             let mut r = drawn;
             for (range, [x, y, w, h]) in &c.clips {
                 if range.contains(&k) {
@@ -259,10 +252,6 @@ mod beat_tests {
         assert!(outside > 0, "notes drawn from outside the lane, to be cut");
     }
 
-    /// Song select's preview section: the scale comes from the section's whole height, once. A
-    /// plain map's lane at most its usual size; a .tko map reaching all over the screen fitted
-    /// whole into the box, never smaller than half a plain map's (no dots), bigger the taller
-    /// the section; the density graph taller than the bare timeline.
     #[test]
     fn split_the_lanes_scale_fits_a_tko_maps_whole_reach_and_never_makes_it_tiny() {
         let (band, k_max) = (100.0, 0.7);
@@ -294,8 +283,6 @@ mod beat_tests {
         );
     }
 
-    /// In song select's sections (split), the lane's notes and drum are scaled to the lane's box
-    /// with room round them: big ones reach neither its edges nor the hint along its bottom.
     #[test]
     fn split_the_notes_fit_the_lane_with_room_and_clear_the_hint() {
         crate::render::set_frame_theme(Some(crate::render::Theme {
@@ -384,7 +371,6 @@ mod beat_tests {
                 sh.center[0] + sh.half[0],
                 sh.center[1] + sh.half[1],
             ];
-            // An eighth of the lane at least above and under the biggest of them.
             let room = bh * 0.12;
             assert!(
                 r[1] >= by + room && r[3] <= by + bh - room,
@@ -478,7 +464,6 @@ mod beat_tests {
                 })
                 .expect("the lane's tile");
             let left = tile.center[0] - tile.half[0];
-            // The tile on the details' line either way, the lane cut at its edge.
             assert!((left - 514.0).abs() < 0.01, "the tile from {left}");
             assert!(
                 (clip.x * 853.3 - left).abs() < 0.01,
@@ -497,7 +482,6 @@ mod beat_tests {
             if hide_drum {
                 assert!(panels.is_empty(), "no drum panel: {}", panels.len());
             } else {
-                // Round at the tile's edge, square against the lane.
                 assert!(
                     panels
                         .iter()
@@ -527,7 +511,6 @@ mod beat_tests {
         };
         let rect = [100.0, 50.0, 300.0, 32.0];
         for boxed in [false, true] {
-            // The playhead, the preview point and the start point at the start, then at the end.
             for (now, at) in [(0.0, 0.0), (10_000.0, 10_000.0)] {
                 let mut c = Canvas::default();
                 draw_graph(&mut c, &g, rect, now, at, Some(at), None, boxed);
@@ -547,7 +530,6 @@ mod beat_tests {
     #[test]
     fn another_map_picked_drops_the_start_point_even_on_the_same_song() {
         let map = beatmap::calibration_map(500.0, 4, 16);
-        // Two difficulties of a set: one song.
         let library = [
             Entry::new(PathBuf::from("/nonexistent/a.osu"), map.meta.clone()),
             Entry::new(PathBuf::from("/nonexistent/b.osu"), map.meta.clone()),
@@ -624,15 +606,12 @@ mod lane_fit_tests {
 
     #[test]
     fn four_three_by_default_widening_to_sixteen_nine() {
-        // At or under the default width: a 4:3 lane, scaled to the panel.
         assert_eq!(lane_fit(380.0, 380.0).1, FOUR_THREE);
         assert_eq!(lane_fit(300.0, 380.0).1, FOUR_THREE);
-        // Wider: the same height, more lane.
         let (k, lane) = lane_fit(470.0, 380.0);
         assert!(
             (k - lane_fit(380.0, 380.0).0).abs() < 1e-5 && lane > FOUR_THREE && lane < SIXTEEN_NINE
         );
-        // Much wider: 16:9 at most, scaled up past that.
         let (k, lane) = lane_fit(900.0, 380.0);
         assert_eq!(lane, SIXTEEN_NINE);
         assert!(k > lane_fit(380.0, 380.0).0);
@@ -664,7 +643,6 @@ mod background_tests {
     use super::*;
     use crate::beatmap::Meta;
 
-    /// The background asked for last, once it's read.
     fn shown(p: &mut Preview) -> (PathBuf, Option<Image>) {
         for _ in 0..500 {
             if let Some(read) = p.bg_rx.poll() {
@@ -694,13 +672,11 @@ mod background_tests {
         let chart = dir.join("song.tja#oni");
         let mut p = Preview::default();
 
-        // Its own picture, as the chart names it.
         p.show_background_for(&entry(&chart, "Song", Some("bg.png")));
         let (path, img) = shown(&mut p);
         assert_eq!(path, dir.join("bg.png"));
         assert_eq!(img.map(|i| (i.width, i.height)), Some((4, 2)));
 
-        // None, or one that isn't there: one drawn.
         for named in [None, Some("missing.png")] {
             let e = entry(&chart, "Song", named);
             p.show_background_for(&e);
@@ -712,7 +688,6 @@ mod background_tests {
             );
         }
 
-        // An osu! map without one stays without.
         p.show_background_for(&entry(&dir.join("a.osu"), "Song", None));
         assert!(p.bg_path.is_none() && !p.has_background);
         assert!(matches!(p.bg_upload, Some(None)));
@@ -734,13 +709,11 @@ mod sim_tests {
         assert_eq!(miss, 2);
         let acc = (f64::from(great) + f64::from(ok) / 2.0) / 1000.0;
         assert!((acc - 0.98).abs() <= 0.0005, "{acc}");
-        // More accuracy than the misses leave room for: all the rest greats.
         let sim = PpSim {
             accuracy: 1.0,
             misses: 10,
         };
         assert_eq!(sim.counts(100), (90, 0, 10));
-        // More misses than notes.
         assert_eq!(
             PpSim {
                 accuracy: 0.9,
@@ -831,7 +804,6 @@ mod rate_tests {
             &original_job
         ));
 
-        // Hold the full decode so the audible time advances while the worker is pending.
         let decode_turn = audio::prepare_alone().unwrap();
         now += Duration::from_millis(1);
         state.audio.as_ref().unwrap().stamp_for_tests(now, 3_000.0);
@@ -878,9 +850,6 @@ mod rate_tests {
         assert_eq!(state.game().unwrap().rate(), 1.20);
     }
 
-    /// Discord bug: a speed change in the paused fullscreen preview threw it back to 0:00 with
-    /// no notes, and the new track played on behind the pause (paused, the music has no clock
-    /// to carry on from).
     #[test]
     fn a_speed_change_while_held_keeps_the_preview_where_it_stood() {
         let songs = harness::Songs::new("held-speed", &[maps::basics()]);
@@ -954,7 +923,6 @@ mod rate_tests {
         let mut p = Preview::default();
         let mut now = Instant::now();
 
-        // Hold the full decode so the quick snippet (!full) starts playing first.
         let decode_turn = audio::prepare_alone().unwrap();
         p.update(
             now,
@@ -983,7 +951,6 @@ mod rate_tests {
         assert!(p.audio.as_ref().is_some_and(|s| !s.full && s.rate == 1.0));
         assert!(p.audio_active);
 
-        // Move to 1.15x past debounce (cancels the 1.0x full decode), then return to 1.0x.
         now += Duration::from_millis(20);
         p.update(
             now,
@@ -1176,7 +1143,6 @@ mod rate_tests {
         }
         assert!(p.is_idle());
 
-        // Start a rate change (debounce pending) and immediately switch to song 1.
         now += Duration::from_millis(20);
         p.update(
             now,
@@ -1272,7 +1238,6 @@ mod rate_tests {
         assert!(p.is_idle());
         assert!(p.audio.as_ref().is_some_and(|s| !s.full && s.rate == 1.0));
 
-        // Position outside the 2 s clip range at 1.20x: clip must not be dropped, restarts at song.start.
         engine.stamp_for_tests(now, 15_000.0);
         now += Duration::from_millis(20);
         p.update(
@@ -1354,7 +1319,6 @@ mod rate_tests {
         assert!(p.is_idle());
         let original_job = p.music_job.clone().unwrap();
 
-        // Change rate in menu, then enter Play (in_menu = false) before RATE_DEBOUNCE elapses.
         now += Duration::from_millis(20);
         p.update(
             now,
@@ -1384,7 +1348,6 @@ mod rate_tests {
         assert!(Arc::ptr_eq(p.music_job.as_ref().unwrap(), &original_job));
         assert_eq!(p.requested_rate, (1.0, false));
 
-        // Returning to menu triggers the deferred rate decode immediately.
         p.update(
             now,
             &library,
@@ -1438,20 +1401,16 @@ mod end_marker_tests {
             ..Default::default()
         };
 
-        // Setting end > start succeeds and clamps to timeline end.
         assert_eq!(p.set_end_marker(&library[0], 5000.0), Some(5000.0));
         assert_eq!(p.end_marker(&library[0]), Some(5000.0));
         assert_eq!(p.set_end_marker(&library[0], 25_000.0), Some(10_000.0));
         assert_eq!(p.end_marker(&library[0]), Some(10_000.0));
 
-        // Setting end <= start clears the end marker.
         assert_eq!(p.set_end_marker(&library[0], 1000.0), None);
         assert_eq!(p.end_marker(&library[0]), None);
         assert_eq!(p.set_end_marker(&library[0], 500.0), None);
         assert_eq!(p.end_marker(&library[0]), None);
 
-        // Drawing with both markers exposes both Play and End/clear buttons in solo mode,
-        // and hides the End button in lobby mode.
         assert_eq!(p.set_end_marker(&library[0], 6000.0), Some(6000.0));
         let mut c = Canvas::default();
         c.clear(853.3);
@@ -1490,7 +1449,6 @@ mod end_marker_tests {
         assert!(p.play_rect.is_some(), "lobby play button drawn");
         assert!(p.end_rect.is_none(), "no end button in lobby preview");
 
-        // Clearing works explicitly, and end-only (no start marker) works for t > 0.
         p.clear_end_marker();
         assert_eq!(p.end_marker(&library[0]), None);
         p.marker = None;
@@ -1498,7 +1456,6 @@ mod end_marker_tests {
         assert_eq!(p.set_end_marker(&library[0], 4000.0), Some(4000.0));
         assert_eq!(p.end_marker(&library[0]), Some(4000.0));
 
-        // Switching maps clears both start and end markers, and going back stays cleared.
         p.marker = Some((audio_path(&library[0]), 1000.0));
         let now = Instant::now();
         p.update(now, &library, Some(1), None, true, true, 0.0, (1.0, false));

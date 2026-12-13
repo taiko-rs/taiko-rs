@@ -1,7 +1,3 @@
-//! The keyframe page of the Gimmicks panel and the track graph under the timeline: pick the
-//! playfield or a group of notes, pick a property, and add, drag, ease and delete keys on its
-//! track the way an animation track is edited in a video editor.
-
 use super::{Btn, Drag, Keys, Mode, View, fmt_time, inside};
 use crate::editor::keyframes::Subject;
 use crate::hit::Canvas;
@@ -12,45 +8,35 @@ use crate::tko::track::{Ease, Key};
 const KEY: u32 = 0xFCB806;
 const KEY_ON: u32 = 0xFFFFFF;
 
-/// What the keyframe page can be told to do.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum KAct {
-    /// The playfield (`true`) or a group of notes.
+    /// Playfield (`true`) or note group (`false`).
     Target(bool),
     Group(i32),
     NewGroup,
     DeleteGroup,
     SelectGroup,
     Prop(usize),
-    /// A group of playfield properties (Move, Look, Clones).
     Tab(usize),
     KeyHere,
-    /// Opens the list of eases for the key picked (or for the next key placed).
     Ease,
-    /// An ease from that list, by its index in `Ease::ALL`.
+    /// Index into `Ease::ALL`.
     SetEase(u8),
     DeleteKey,
     MakeTko,
 }
 
-/// How fast or backwards the scroll graph shows at most; faster keys sit at its edge.
 const SCROLL_SHOWN: f64 = 8.0;
 
-/// A number of the key picked, typed or stepped.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum KF {
-    /// The value of the key picked on the graph under the timeline.
     Value,
-    /// Its time, in ms.
+    /// Time in ms.
     Time,
-    /// The value of the key picked on the Motion page's before-the-hit graph.
     BeforeValue,
-    /// Its beats before the hit.
     BeforeBeats,
 }
 
-/// A round step for values over `span`: about a fortieth of it, as 1, 2 or 5 of a power of ten,
-/// so a dragged key lands on 0.25 or 40, not 0.2371.
 pub(super) fn nice_step(span: f64) -> f64 {
     let raw = (span.abs() / 40.0).max(1e-4);
     let p = 10f64.powf(raw.log10().floor());
@@ -67,12 +53,10 @@ pub(super) fn nice_step(span: f64) -> f64 {
     n * p
 }
 
-/// `v` on the `step` grid, without float dust (0.30000000000000004).
 pub(super) fn snap_value(v: f64, step: f64) -> f64 {
     ((v / step).round() * step * 1e6).round() / 1e6
 }
 
-/// A number as typed: no trailing zeros.
 pub(super) fn trim_num(v: f64) -> String {
     let s = format!("{:.3}", (v * 1000.0).round() / 1000.0);
     let s = s.trim_end_matches('0').trim_end_matches('.');
@@ -80,7 +64,6 @@ pub(super) fn trim_num(v: f64) -> String {
 }
 
 impl View {
-    /// The track being edited.
     pub(super) fn subject(&self) -> Subject {
         if self.scroll_mode() {
             Subject::Scroll
@@ -94,7 +77,6 @@ impl View {
         }
     }
 
-    /// The keys picked on the graph, in track order: several, the one, or none.
     pub(super) fn picked_keys(&self) -> Vec<usize> {
         let n = self.ed.track_of(self.subject()).map_or(0, |t| t.keys.len());
         let Some(sel) = self.k_sel.filter(|&i| i < n) else {
@@ -110,7 +92,6 @@ impl View {
         }
     }
 
-    /// Picks keys `at` (indices into the track), `main` the one the fields show.
     pub(super) fn pick_keys(&mut self, at: Vec<usize>, main: Option<usize>) {
         self.k_sel = main
             .filter(|m| at.contains(m))
@@ -118,13 +99,10 @@ impl View {
         self.k_many = if at.len() > 1 { at } else { Vec::new() };
     }
 
-    /// Whether the graph under the timeline is the keyframe graph.
     pub(super) fn keyframe_mode(&self) -> bool {
         self.mode == Mode::Effects && self.g_page == 2 && self.ed.is_tko() || self.scroll_mode()
     }
 
-    /// Whether the graph under the timeline is the shared scroll's (the Motion page's Scroll
-    /// tab).
     pub(super) fn scroll_mode(&self) -> bool {
         self.motion_mode() && self.m_tab == super::motion::SCROLL_TAB
     }
@@ -193,7 +171,6 @@ impl View {
             self.row(c, x, y, &tabs);
             y += 19.0;
         }
-        // (name, index into the property list, what it does)
         let names: Vec<(&str, usize, &str)> = if self.k_field {
             let tab = PropGroup::ALL[self.k_tab.min(PropGroup::ALL.len() - 1)];
             FieldProp::ALL
@@ -264,7 +241,6 @@ impl View {
             row.push((label, Btn::K(KAct::DeleteKey), false));
         }
         let end = self.row(c, x, y, &row);
-        // The picked key's value and time: click one to type it, - and + step it.
         if let Some(k) = key {
             let w = ((x + inner - end) / 2.0 - 3.0).max(60.0);
             self.key_number(c, [end, y, w], KF::Value, tr!("Value"), trim_num(k.v));
@@ -296,7 +272,6 @@ impl View {
         c.text(x, y, 6.0, dim, &Canvas::fit(6.0, inner, &hint));
     }
 
-    /// A typed number of the key picked: label and value (click to type), then - and +.
     pub(super) fn key_number(
         &mut self,
         c: &mut Canvas,
@@ -329,8 +304,6 @@ impl View {
         );
     }
 
-    /// The key picked (on the graph under the timeline, or the Motion page's) gets `v` for its
-    /// number `f`.
     pub(super) fn key_typed(&mut self, f: KF, v: f64) {
         if !v.is_finite() {
             self.status = tr!("not a number").into();
@@ -345,8 +318,6 @@ impl View {
                 };
                 let picked = self.picked_keys();
                 if picked.len() > 1 {
-                    // A value typed goes on every key picked; a time moves them all with
-                    // the one shown.
                     let base = self
                         .ed
                         .track_of(s)
@@ -389,7 +360,6 @@ impl View {
         }
     }
 
-    /// Steps number `f` of the key picked a notch (Shift: ten, Alt: a tenth).
     pub(super) fn key_step(&mut self, f: KF, dir: f64, keys: super::Keys) {
         let k = if keys.shift {
             10.0
@@ -409,7 +379,6 @@ impl View {
                 };
                 let picked = self.picked_keys();
                 if f == KF::Value && picked.len() > 1 {
-                    // Every key picked goes up or down by the step, each from its own value.
                     let (lo, hi) = self.key_range();
                     let dv = dir * nice_step(hi - lo) * k;
                     let base = self
@@ -429,7 +398,6 @@ impl View {
                     let step = nice_step(hi - lo) * k;
                     snap_value(key.v + dir * step, step.min(nice_step(hi - lo)))
                 } else {
-                    // A snap step of the editor's grid; Shift a beat's worth of them.
                     let mut t = key.t;
                     let n = if keys.shift { 4 } else { 1 };
                     for _ in 0..n {
@@ -448,8 +416,6 @@ impl View {
         }
     }
 
-    /// Ctrl+C on the key graph: the keys picked, or with none every key of the track. False
-    /// when there is nothing to copy (so notes are copied instead).
     pub(super) fn copy_keys(&mut self) -> bool {
         let s = self.subject();
         let picked = self.picked_keys();
@@ -478,8 +444,6 @@ impl View {
         true
     }
 
-    /// Ctrl+V on the key graph: the keys copied, the first at the playhead, the rest as far
-    /// apart as they were. The playhead goes past them, so pasting again lays the next copy.
     pub(super) fn paste_keys(&mut self) {
         let Some(keys) = self.k_copied.clone() else {
             return;
@@ -489,7 +453,6 @@ impl View {
         if self.ed.paste_keys(s, &keys, at) {
             let first = keys.first().map_or(0.0, |k| k.t);
             let last = keys.last().map_or(0.0, |k| k.t);
-            // The keys laid are picked, to drag them on from there.
             let laid: Vec<Key> = keys
                 .iter()
                 .map(|k| Key {
@@ -553,7 +516,6 @@ impl View {
             }
             KAct::Tab(i) => {
                 self.k_tab = i.min(PropGroup::ALL.len() - 1);
-                // The first property of the group, so the graph below is one of its own.
                 if let Some(at) = FieldProp::ALL
                     .iter()
                     .position(|p| p.group() == PropGroup::ALL[self.k_tab])
@@ -601,8 +563,6 @@ impl View {
                     self.mark_stale();
                 }
             }
-            // In a session, the difficulty becomes a .tko for everyone (a copy of our own would
-            // be taken back by the session's next edit).
             KAct::MakeTko if self.collab.is_some() => match self.ed.make_tko_shared() {
                 Ok(p) => {
                     let file = p
@@ -623,7 +583,6 @@ impl View {
             KAct::MakeTko => match self.ed.make_tko() {
                 Ok(p) => {
                     self.status = tr!("made {}", p.display());
-                    // The page it was made from (clips or keyframes) goes on.
                     if self.g_page != 4 {
                         self.g_page = 2;
                     }
@@ -634,9 +593,6 @@ impl View {
         }
     }
 
-    // ---- the graph ----
-
-    /// The values the graph shows: the keys' own range, with room, and never a hair-thin span.
     pub(super) fn key_range(&self) -> (f64, f64) {
         if let Some(r) = self.k_frozen {
             return r;
@@ -644,8 +600,7 @@ impl View {
         let s = self.subject();
         let (mut lo, mut hi) = (s.default_value(), s.default_value());
         if s == Subject::Scroll {
-            // Stopped and as mapped always show; a jump's huge speed for a millisecond would
-            // flatten everything else, so the graph stops short of it.
+            // Clamp scroll outliers so a brief extreme jump does not flatten normal speeds.
             lo = 0.0;
         }
         if let Some(t) = self.ed.track_of(s) {
@@ -707,7 +662,6 @@ impl View {
                 &format!("{v:.1}"),
             );
         }
-        // The track as the game evaluates it.
         let mut px = x;
         while px < x + w {
             let v = self.ed.value_of(s, self.t_at(px));
@@ -732,7 +686,6 @@ impl View {
                 );
             }
         }
-        // A box picking keys.
         if let Drag::KBox { t0, y0, t1, y1, .. } = self.drag {
             let (a, b) = (self.x_of(t0.min(t1)), self.x_of(t0.max(t1)));
             let (top, bottom) = (y0.min(y1), y0.max(y1));
@@ -781,8 +734,6 @@ impl View {
             .map(|(i, _)| i)
     }
 
-    /// A value read off the graph showing range `r`: on a round step of it, or to the
-    /// hundredth with Shift held.
     fn graph_snap(&self, v: f64, r: (f64, f64)) -> f64 {
         if self.held.shift {
             (v * 100.0).round() / 100.0
@@ -791,9 +742,6 @@ impl View {
         }
     }
 
-    /// A press on the key graph. On a key: Shift or Ctrl+click takes it in or out of the keys
-    /// picked, a drag moves the keys picked together (Ctrl: copies of them). On empty space: a
-    /// click lays a key there, a drag boxes keys to pick (Shift or Ctrl: added to the others).
     pub(super) fn key_graph_down(&mut self, x: f32, y: f32, keys: Keys) {
         self.k_frozen = Some(self.key_range());
         self.k_click = None;
@@ -811,8 +759,6 @@ impl View {
         };
         let mut group = self.picked_keys();
         if keys.ctrl {
-            // Ctrl, as on the clips: a drag drags copies of the keys picked (of this one alone
-            // when it isn't one of them); a click takes it in or out.
             if !group.contains(&i) {
                 group = vec![i];
             }
@@ -832,7 +778,6 @@ impl View {
             group.sort_unstable();
             self.pick_keys(group.clone(), Some(i));
         } else if group.len() > 1 && group.contains(&i) {
-            // One of several picked: they move together, and a click picks it alone.
             self.k_sel = Some(i);
             self.k_click = Some(i);
         } else {
@@ -842,8 +787,6 @@ impl View {
         self.start_key_drag(i, group, false, (x, y));
     }
 
-    /// A drag of keys `group` by key `index` begins: the track as it is now is what each step
-    /// of it is laid out from.
     fn start_key_drag(&mut self, index: usize, group: Vec<usize>, copy: bool, down: (f32, f32)) {
         let s = self.subject();
         self.k_base = self
@@ -937,7 +880,6 @@ impl View {
                 }
                 let mut group = self.picked_keys();
                 if copy {
-                    // Ctrl and a click: in or out of the keys picked.
                     if let Some(k) = group.iter().position(|&g| g == index) {
                         group.remove(k);
                         let main = group.last().copied();
@@ -998,7 +940,6 @@ impl View {
         }
     }
 
-    /// A key laid where the graph was clicked, picked alone.
     fn key_at_point(&mut self, x: f32, y: f32) {
         let s = self.subject();
         let r = self.key_range();

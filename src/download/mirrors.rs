@@ -5,14 +5,12 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SearchStyle {
-    /// osu! API v2-style mirrors returning a JSON array, offset-paginated (`mode=1`, integer `status`).
     V2 {
         query_key: &'static str,
         amount_key: &'static str,
         server_sort: bool,
         server_genre_lang: bool,
     },
-    /// mirror.nekoha.moe: returns `{"beatmapsets": [...]}`, 1-based `page` of 100 (`mode=taiko`, named `status`).
     Nekoha,
 }
 
@@ -21,17 +19,11 @@ pub(crate) struct Mirror {
     pub(crate) name: &'static str,
     pub(crate) search: &'static str,
     pub(crate) search_style: SearchStyle,
-    /// A set's details (osu! API v2 beatmapset) by its ID.
     pub(crate) set: &'static str,
     pub(crate) download: &'static str,
-    /// Raw `.osu` file by beatmap ID (preview fallback).
     pub(crate) osu: &'static str,
 }
 
-/// Default order before the adaptive router learns which mirror works best for this connection.
-/// `mirror.nekoha.moe` has no Cloudflare and no rate limits, `mirror.hinamizawa.ai` speaks the
-/// same v2 API as `osu.direct`, and `catboy.best` rate-limits downloads (425) and blocks some
-/// regions (403).
 pub(super) const MIRRORS: [Mirror; 4] = [
     Mirror {
         name: "osu.direct",
@@ -82,7 +74,6 @@ pub(super) const MIRRORS: [Mirror; 4] = [
     },
 ];
 
-/// Download-only `.osz` mirrors (no public search/metadata API without an API key).
 const EXTRA_DOWNLOAD_MIRRORS: [(&str, &str); 1] = [("beatconnect.io", "https://beatconnect.io/b/")];
 
 pub(super) fn default_mirror_order() -> Vec<String> {
@@ -103,11 +94,8 @@ pub(super) fn is_reserve_mirror(name: &str) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum FailureKind {
-    /// 403 Forbidden (geo-block / guard ban): long cooldown and demote to the back.
     Blocked,
-    /// 429 Too Many Requests: longer cooldown without permanent demotion.
     RateLimited,
-    /// 5xx, 425, timeout, slow transfer, network or parse error: escalating cooldown.
     Transient,
 }
 
@@ -128,13 +116,10 @@ impl MirrorHealth {
     }
 }
 
-/// Cooldown after a 403 Forbidden (geo-block / guard ban).
 const BLOCKED_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 
-/// Cooldown after a 429 Too Many Requests response (e.g. beatconnect.io's hourly cap).
 const RATE_LIMITED_COOLDOWN: Duration = Duration::from_secs(15 * 60);
 
-/// Escalating cooldowns for consecutive transient failures (503, 425, timeouts, resets).
 fn transient_cooldown(consecutive_failures: u32) -> Duration {
     match consecutive_failures {
         0 | 1 => Duration::from_secs(2 * 60),
@@ -143,15 +128,6 @@ fn transient_cooldown(consecutive_failures: u32) -> Duration {
     }
 }
 
-/// Adaptive mirror order with failure cooldowns and persistent preference.
-///
-/// When a higher-ranked mirror fails and a fallback mirror succeeds, the working mirror is
-/// promoted ahead of the failing mirror and written to `path` so future requests (and later
-/// launches) go straight to it instead of stalling on the broken mirror every time. Reserve
-/// mirrors (download-only fallbacks like `beatconnect.io`) are never promoted above full mirrors.
-/// Mirrors in cooldown are skipped while healthy mirrors remain; if every mirror is in cooldown
-/// (e.g. after a brief disconnect), all candidates are tried again, non-blocked and
-/// soonest-expiring first.
 pub(crate) struct MirrorRouter {
     order: Vec<String>,
     reserve: HashSet<String>,
@@ -164,9 +140,6 @@ impl MirrorRouter {
         Self::new_at(defaults, path, unix_now())
     }
 
-    /// Like `new`, at Unix time `now`: a saved order older than `PREFERENCE_TTL` (or one
-    /// without its time, written by an older build) is dropped, so a mirror that only stood in
-    /// for a while doesn't stay first for good.
     pub(crate) fn new_at(defaults: Vec<String>, path: Option<PathBuf>, now: u64) -> Self {
         let mut order = Vec::new();
         if let Some(ref p) = path
@@ -196,8 +169,6 @@ impl MirrorRouter {
         }
     }
 
-    /// Marks `names` as reserve-only fallbacks: they are never promoted on success and stay
-    /// behind full mirrors even if an older saved order file placed them earlier.
     pub(crate) fn with_reserve(mut self, names: impl IntoIterator<Item = &'static str>) -> Self {
         self.reserve = names.into_iter().map(str::to_string).collect();
         self.keep_reserve_last();
@@ -237,18 +208,12 @@ impl MirrorRouter {
         }
         let mut body = format!("saved {}\n", unix_now());
         body.extend(self.order.iter().map(|n| format!("{n}\n")));
-        // Written aside and moved over: a crash mid-write never leaves half a file.
         let tmp = path.with_extension("tmp");
         if std::fs::write(&tmp, body).is_ok() && std::fs::rename(&tmp, path).is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
     }
 
-    /// Indices into `candidates` to try, in priority order: healthy primary mirrors by rank,
-    /// then healthy reserve mirrors, then mirrors cooling down after transient/rate-limit
-    /// failures (primary before reserve, soonest expiry first), so a set only one of those
-    /// has is still found. Mirrors that refused us (403) are left out while any other mirror is
-    /// healthy, and come last when none is, so recovery after an offline blip is immediate.
     pub(crate) fn ordered(&self, candidates: &[&str], now: Instant) -> Vec<usize> {
         let mut ready_primary: Vec<usize> = Vec::with_capacity(candidates.len());
         let mut ready_reserve: Vec<usize> = Vec::new();
@@ -298,7 +263,6 @@ impl MirrorRouter {
         ready_primary
     }
 
-    /// Records a mirror failure (not 404/410, which only mean the mirror lacks one set).
     pub(crate) fn record_failure(&mut self, name: &str, kind: FailureKind, now: Instant) {
         let entry = self.health.entry(name.to_string()).or_default();
         match kind {
@@ -332,8 +296,7 @@ impl MirrorRouter {
                 }
             }
             FailureKind::Transient => {
-                // Parallel requests failing during the same outage wave count as one failure so
-                // a single hiccup doesn't immediately escalate to the maximum cooldown.
+                // Parallel requests failing during the same outage wave count as one failure.
                 if !entry.in_cooldown(now) {
                     entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
                     let wait = transient_cooldown(entry.consecutive_failures);
@@ -343,10 +306,6 @@ impl MirrorRouter {
         }
     }
 
-    /// Records a successful reply from `name`. Clears its health penalty; if a primary mirror
-    /// ranked ahead of `name` is currently unhealthy, promotes `name` immediately ahead of the
-    /// first unhealthy mirror (leaving healthy mirrors above it untouched) and persists the new
-    /// order. Reserve mirrors are never promoted.
     pub(crate) fn record_success(&mut self, name: &str, now: Instant) {
         if let Some(entry) = self.health.get_mut(name) {
             entry.consecutive_failures = 0;
@@ -378,8 +337,6 @@ impl MirrorRouter {
     }
 }
 
-/// How long a learned mirror order is kept across launches before the default order is tried
-/// again (a mirror that stood in during an outage shouldn't stay first for good).
 const PREFERENCE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(super) fn unix_now() -> u64 {
@@ -388,7 +345,6 @@ pub(super) fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Whether this thread's router has `name` cooling down now (tests).
 #[cfg(test)]
 pub(crate) fn mirror_cooling(name: &str) -> bool {
     router()
@@ -411,8 +367,7 @@ pub(super) fn router() -> &'static Mutex<MirrorRouter> {
     })
 }
 
-/// Tests run in parallel threads: each gets its own router (and never touches the player's
-/// cache directory), so one test's failing mirror can't reorder another's.
+// Per-thread router in tests so parallel tests don't interfere with each other or disk cache.
 #[cfg(test)]
 pub(super) fn router() -> &'static Mutex<MirrorRouter> {
     thread_local! {

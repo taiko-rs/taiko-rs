@@ -1,49 +1,32 @@
-//! Finding a song's tempo and where its beats fall, for timing a new map: onsets are picked from
-//! the audio, then a BPM is searched by folding them over a period (the right period piles every
-//! onset up at one phase). Tapping along gives a tempo too, and a metronome can be mixed into audio
-//! so a timing can be checked by ear.
-
-/// What was found in a song.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Analysis {
     pub bpm: f64,
-    /// The first beat of the grid in the song (ms, from 0 up to one beat): the red line goes here.
+    /// First beat offset in ms, in `[0, period)`.
     pub offset_ms: f64,
-    /// How much of the song's onsets sit on the beat grid (0 to 1).
+    /// Fraction of onset strength sitting on the beat grid (`0.0..=1.0`).
     pub fit: f32,
-    /// How many times more of them sit there than would by chance: 3 or more is a clear tempo.
+    /// Ratio of on-grid onset density to random chance (`>= 3.0` indicates clear tempo).
     pub lift: f32,
-    /// Where a stretch stops following the grid, if one does: the tempo may change there.
     pub unsteady_at: Option<f64>,
 }
 
 pub const MIN_BPM: f64 = 60.0;
 pub const MAX_BPM: f64 = 300.0;
-/// Where the search favours a tempo (BPM): the middle of what taiko maps use.
 const PREFERRED_BPM: f64 = 150.0;
-/// How far from it (in octaves) a tempo is still about as likely.
 const PREFERRED_SPREAD: f64 = 0.7;
-/// Onsets are looked for at this spacing (ms) and counted as one beat's if they are this close (ms).
 const BIN_MS: f64 = 1.0;
 const GRID_TOLERANCE_MS: f64 = 3.0;
-/// The folded histogram's bin (ms).
 const HIST_MS: f64 = 0.5;
-/// Most onsets kept: the strongest.
 const MAX_ONSETS: usize = 8000;
-/// How much later a beat is heard than the onset detector finds it (ms): it finds where a drum's
-/// attack starts to rise, and a beat is where its sound is felt. Measured against a real map's
-/// red lines (the detector was 8.6 ms early on a 168 BPM song).
+// Compensates onset attack rise vs perceived beat (~8.6 ms measured on 168 BPM).
 const ATTACK_LAG_MS: f64 = 7.0;
-/// The stretch (ms) the first, rough search listens to.
 const ROUGH_WINDOW_MS: f64 = 20_000.0;
-/// A stretch of the steadiness check (ms).
 const STEADY_WINDOW_MS: f64 = 15_000.0;
 
-/// One onset: when (ms) and how strong.
+/// `(time_ms, strength)`.
 pub type Onset = (f64, f32);
 
-/// The tempo of interleaved stereo `samples` at `rate`. None when there is too little to go by
-/// (silence, a few seconds of anything).
+/// Detects tempo from interleaved stereo `samples` at `rate` Hz; `None` if too little audio.
 pub fn analyse(samples: &[f32], rate: f64) -> Option<Analysis> {
     let onsets = onsets(samples, rate);
     if onsets.len() < 8 {
@@ -65,10 +48,6 @@ pub fn analyse(samples: &[f32], rate: f64) -> Option<Analysis> {
     })
 }
 
-// ---- onsets ----
-
-/// Sudden rises of energy, in two bands (lows for kicks, highs for everything sharp), at 1 ms.
-/// Each onset's time is the middle of its rise, so a click is found where it is.
 pub fn onsets(samples: &[f32], rate: f64) -> Vec<Onset> {
     let frames = samples.len() / 2;
     let hop = ((rate * BIN_MS / 1000.0).round() as usize).max(1);
@@ -76,7 +55,6 @@ pub fn onsets(samples: &[f32], rate: f64) -> Vec<Onset> {
         return Vec::new();
     }
     let bin_ms = hop as f64 / rate * 1000.0;
-    // Prefix sums of the squares of both bands: a window's energy is two reads.
     let a = 1.0 - (-std::f64::consts::TAU * 180.0 / rate).exp();
     let (mut low, mut high) = (vec![0.0f64; frames + 1], vec![0.0f64; frames + 1]);
     let (mut y, mut prev) = (0.0f64, 0.0f64);
@@ -102,7 +80,6 @@ pub fn onsets(samples: &[f32], rate: f64) -> Vec<Onset> {
         if mean <= 1e-18 {
             return vec![0.0; bins];
         }
-        // As amplitude relative to the song's average, so a hard hit counts for more than a soft one.
         e.iter().map(|v| (v / mean).sqrt()).collect()
     };
     let (low, high) = (energy(&low), energy(&high));
@@ -115,7 +92,6 @@ pub fn onsets(samples: &[f32], rate: f64) -> Vec<Onset> {
             (low[i] - low[i - LAG]).max(0.0) * 0.7 + (high[i] - high[i - LAG]).max(0.0)
         })
         .collect();
-    // An onset: the top of its neighbourhood, and clear of the stretch around it.
     let mut sorted: Vec<f64> = flux.iter().copied().filter(|v| *v > 0.0).collect();
     if sorted.is_empty() {
         return Vec::new();
@@ -135,7 +111,7 @@ pub fn onsets(samples: &[f32], rate: f64) -> Vec<Onset> {
             continue;
         }
         let (lo, hi) = (i - SPAN, i + SPAN);
-        // The first of equal values wins, so a plateau is found once.
+        // First equal peak wins so flat plateaus emit once.
         if flux[lo..i].iter().any(|o| *o >= v) || flux[i + 1..=hi].iter().any(|o| *o > v) {
             continue;
         }
@@ -144,7 +120,6 @@ pub fn onsets(samples: &[f32], rate: f64) -> Vec<Onset> {
         if v < 1.4 * mean {
             continue;
         }
-        // Where its weight is, not the first bin of a plateau.
         let (mut sum, mut weight) = (0.0, 0.0);
         for (k, f) in flux
             .iter()
@@ -167,16 +142,11 @@ pub fn onsets(samples: &[f32], rate: f64) -> Vec<Onset> {
     found
 }
 
-// ---- the search ----
-
-/// How much a tempo is favoured before looking at the music.
 fn prior(bpm: f64) -> f64 {
     let octaves = (bpm / PREFERRED_BPM).log2() / PREFERRED_SPREAD;
     (-0.5 * octaves * octaves).exp()
 }
 
-/// The onsets folded over `period` (ms): how many pile up at the best phase, minus the average
-/// pile (which a short period would otherwise win by), and that phase (ms).
 fn fold(onsets: &[Onset], period: f64, hist: &mut Vec<f64>) -> (f64, f64) {
     let bins = (period / HIST_MS).ceil() as usize;
     hist.clear();
@@ -201,10 +171,7 @@ fn fold(onsets: &[Onset], period: f64, hist: &mut Vec<f64>) -> (f64, f64) {
     (peak - mean, best as f64 * HIST_MS)
 }
 
-/// A rough tempo from one stretch of the song, then a close one from all of it. Returns the tempo
-/// and its score.
 fn search(onsets: &[Onset], duration: f64) -> Option<(f64, f64)> {
-    // The stretch with the most going on.
     let from = busiest(onsets, ROUGH_WINDOW_MS.min(duration));
     let part: Vec<Onset> = onsets
         .iter()
@@ -224,7 +191,6 @@ fn search(onsets: &[Onset], duration: f64) -> Option<(f64, f64)> {
         rough.push((bpm, score * prior(bpm)));
         bpm *= 1.0 + step;
     }
-    // The best few that aren't the same peak.
     let mut best: Vec<(f64, f64)> = Vec::new();
     let mut order: Vec<usize> = (0..rough.len()).collect();
     order.sort_by(|a, b| rough[*b].1.total_cmp(&rough[*a].1));
@@ -237,7 +203,6 @@ fn search(onsets: &[Onset], duration: f64) -> Option<(f64, f64)> {
             best.push(rough[i]);
         }
     }
-    // The close search, with every onset: the drift over a whole song is what tells tempos apart.
     let mut winner: Option<(f64, f64)> = None;
     for (rough_bpm, _) in best {
         let mut rel = -6e-4;
@@ -254,7 +219,6 @@ fn search(onsets: &[Onset], duration: f64) -> Option<(f64, f64)> {
     winner
 }
 
-/// Where (ms) a stretch of `len` starts that holds the most onset strength.
 fn busiest(onsets: &[Onset], len: f64) -> f64 {
     let mut best = (0.0, f64::MIN);
     let mut start = 0;
@@ -272,7 +236,6 @@ fn busiest(onsets: &[Onset], len: f64) -> f64 {
     best.0
 }
 
-/// A tempo and phase settled by least squares over the onsets that sit on the grid.
 fn refine(onsets: &[Onset], bpm: f64) -> (f64, f64) {
     let mut hist = Vec::new();
     let mut period = 60_000.0 / bpm;
@@ -299,7 +262,7 @@ fn refine(onsets: &[Onset], bpm: f64) -> (f64, f64) {
         }
         let slope = (sw * skt - sk * st) / det;
         let intercept = (st - slope * sk) / sw;
-        // Never far from the search's answer: a few beats' fit can't be trusted over all of it.
+        // Guard least-squares fit against diverging far from the global search.
         if (slope / period - 1.0).abs() < 3e-4 {
             period = slope;
         }
@@ -308,8 +271,6 @@ fn refine(onsets: &[Onset], bpm: f64) -> (f64, f64) {
     (60_000.0 / period, offset.rem_euclid(period))
 }
 
-/// The fraction of onset strength within the grid's reach, and the start of the first stretch that
-/// doesn't keep to it.
 fn grid_fit(onsets: &[Onset], offset: f64, period: f64) -> (f32, Option<f64>) {
     let on_grid = |t: f64| {
         let k = ((t - offset) / period).round();
@@ -322,7 +283,6 @@ fn grid_fit(onsets: &[Onset], offset: f64, period: f64) -> (f32, Option<f64>) {
         .map(|o| o.1 as f64)
         .sum();
     let fit = if total > 0.0 { aligned / total } else { 0.0 };
-    // Stretch by stretch: one that has gone off the grid is a tempo change (or a free section).
     let end = onsets.last().map_or(0.0, |o| o.0);
     let mut unsteady = None;
     let mut from = 0.0;
@@ -341,11 +301,8 @@ fn grid_fit(onsets: &[Onset], offset: f64, period: f64) -> (f32, Option<f64>) {
                 residual += o.1 as f64 * (o.0 - (offset + k * period));
             }
         }
-        // Stretches with hardly anything in them (breaks) say nothing.
         if all > total * (STEADY_WINDOW_MS / end.max(1.0)) * 0.3 {
-            // A stretch the grid hardly explains is only telling when the grid explains the song.
             let lost = fit >= 0.3 && hit / all < fit * 0.35;
-            // One that is explained, but a little early or late all through, has the tempo off.
             let drift = if count >= 8 { residual / hit } else { 0.0 };
             if lost || drift.abs() > 12.0 {
                 unsteady = Some(from);
@@ -357,10 +314,7 @@ fn grid_fit(onsets: &[Onset], offset: f64, period: f64) -> (f32, Option<f64>) {
     (fit as f32, unsteady)
 }
 
-// ---- tapping ----
-
-/// The tempo and a beat's time (ms) from taps (song times, oldest first). The last 24 are used;
-/// at least 4 are needed. A pause in the middle (a gap over 2.2 beats of the median) starts over.
+/// Estimates `(bpm, offset_ms)` from at least 4 ascending tap times in ms.
 pub fn tap(taps: &[f64]) -> Option<(f64, f64)> {
     let mut recent = taps;
     if recent.len() > 24 {
@@ -375,7 +329,6 @@ pub fn tap(taps: &[f64]) -> Option<(f64, f64)> {
     if median <= 0.0 {
         return None;
     }
-    // From the last pause on.
     let start = recent
         .windows(2)
         .rposition(|w| w[1] - w[0] > median * 2.2)
@@ -384,7 +337,6 @@ pub fn tap(taps: &[f64]) -> Option<(f64, f64)> {
     if recent.len() < 4 {
         return None;
     }
-    // t = offset + n * period, by least squares on the tap number.
     let n = recent.len() as f64;
     let (mut sk, mut st, mut skk, mut skt) = (0.0, 0.0, 0.0, 0.0);
     for (k, t) in recent.iter().enumerate() {
@@ -402,11 +354,7 @@ pub fn tap(taps: &[f64]) -> Option<(f64, f64)> {
     Some((60_000.0 / period, offset))
 }
 
-// ---- the metronome ----
-
-/// Mixes a click on every beat into interleaved stereo `window` (which starts at frame
-/// `first_frame` of the song), the first beat of each bar higher and louder. `music` scales what
-/// is already there.
+/// Mixes beat clicks into interleaved stereo `window` at `rate` Hz, scaling existing audio by `music`.
 pub fn mix_clicks(
     window: &mut [f32],
     rate: f64,
@@ -436,12 +384,9 @@ pub fn mix_clicks(
     }
 }
 
-/// One click starting at frame `at` of interleaved stereo `window`, higher and louder on a bar's
-/// first beat.
 fn put_click(window: &mut [f32], rate: f64, at: i64, accent: bool) {
     let frames = (window.len() / 2) as i64;
-    // Loud enough to cut through a loudly mastered song (the output's limiter keeps the peaks):
-    // at 0.35 it was lost under the music (player report, 2026-11-07).
+    // Gain >= 0.75 needed to cut through mastered tracks (0.35 was drowned out).
     let (pitch, gain) = if accent {
         (1800.0, 1.0)
     } else {
@@ -460,23 +405,19 @@ fn put_click(window: &mut [f32], rate: f64, at: i64, accent: bool) {
 }
 
 const CLICK_MS: f64 = 40.0;
-/// How loud the music stays under the metronome's clicks.
 pub const MUSIC_UNDER_CLICKS: f32 = 0.7;
 
-/// One stretch of a map's timing: a red line's start, its beat length (ms) and beats to a bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Section {
     pub time: f64,
+    /// Beat length in ms.
     pub beat: f64,
     pub per_bar: u32,
 }
 
-/// Sections closer together than this (ms) are gimmick lines: a click on each would be a buzz.
 const MIN_CLICK_BEAT_MS: f64 = 60.0;
 
-/// Where the clicks fall in map time `from..to` (ms) for `sections` (sorted by time): a beat of
-/// each red line's grid, a bar's first accented, each line starting a bar of its own. The first
-/// section's grid goes on backwards before its line, as the editor's grid does.
+/// Returns `(time_ms, is_bar_downbeat)` for beats in `from..to` (ms) across sorted `sections`.
 pub fn clicks_between(sections: &[Section], from: f64, to: f64) -> Vec<(f64, bool)> {
     let mut out = Vec::new();
     for (i, s) in sections.iter().enumerate() {
@@ -501,10 +442,7 @@ pub fn clicks_between(sections: &[Section], from: f64, to: f64) -> Vec<(f64, boo
     out
 }
 
-/// Mixes the clicks of a map's `sections` into interleaved stereo `window` (starting at frame
-/// `first_frame` of the track), and scales the music under them by `music`. The track plays the
-/// map `speed` times as fast, `shift_ms` of map time behind its notes (see `OSU_TIMING_MS`), so
-/// the clicks follow the playback speed.
+/// Mixes beat clicks for `sections` into interleaved stereo `window` at `rate` Hz, scaled by `speed` and `music`.
 #[allow(clippy::too_many_arguments)]
 pub fn mix_section_clicks(
     window: &mut [f32],
@@ -536,7 +474,6 @@ mod tests {
 
     const RATE: f64 = 48_000.0;
 
-    /// A song of clicks on every beat, quieter ones between, and some noise under it.
     fn clicks(bpm: f64, offset_ms: f64, secs: f64, noise: f32) -> Vec<f32> {
         let frames = (secs * RATE) as usize;
         let mut out = vec![0.0f32; frames * 2];
@@ -584,7 +521,6 @@ mod tests {
             "{bpm} BPM found as {}",
             found.bpm
         );
-        // The grid, not which beat comes first: the offset is within the song's first beat.
         let period = 60_000.0 / bpm;
         let miss = (found.offset_ms - offset - ATTACK_LAG_MS).rem_euclid(period);
         assert!(
@@ -633,13 +569,11 @@ mod tests {
         let mut song = clicks(150.0, 300.0, 40.0, 0.0);
         song.extend(clicks(171.0, 90.0, 40.0, 0.0));
         let found = analyse(&song, RATE).expect("a tempo");
-        // Whichever half the search settled on, the other doesn't follow its grid.
         assert!(found.unsteady_at.is_some(), "{found:?}");
     }
 
     #[test]
     fn taps_give_a_tempo_and_a_beat() {
-        // 128 BPM, a little shaky, starting at 800 ms.
         let period = 60_000.0 / 128.0;
         let taps: Vec<f64> = (0..12)
             .map(|k| 800.0 + k as f64 * period + [3.0, -4.0, 2.0, 0.0, -2.0, 5.0][k % 6])
@@ -674,7 +608,6 @@ mod tests {
         assert!(loud(600.0) > 0.1, "the next one, 500 ms later");
         assert!(loud(100.0) > loud(600.0), "the bar's first is louder");
         assert!(loud(400.0) < 0.001, "nothing between beats");
-        // The music underneath is scaled.
         let mut music = vec![1.0f32; 2 * 100];
         mix_clicks(&mut music, RATE, 0, 120.0, 10_100.0, 4, 0.5);
         assert!(music.iter().all(|s| (*s - 0.5).abs() < 1e-6));
@@ -703,9 +636,7 @@ mod tests {
             ]
         );
         let accents: Vec<f64> = c.iter().filter(|x| x.1).map(|x| x.0).collect();
-        // The bar of 4 restarts at 0 and 2000; the red line at 2100 starts a bar of 3 of its own.
         assert_eq!(accents, vec![0.0, 2000.0, 2100.0, 2850.0]);
-        // Before the first line the grid goes on backwards.
         let c = clicks_between(&sections[..1], -1000.0, 600.0);
         let times: Vec<f64> = c.iter().map(|x| x.0).collect();
         assert_eq!(times, vec![-1000.0, -500.0, 0.0, 500.0]);
@@ -713,7 +644,6 @@ mod tests {
             c.iter().filter(|x| x.1).map(|x| x.0).collect::<Vec<_>>(),
             vec![0.0]
         );
-        // A gimmick line's 1 ms beat makes no buzz.
         let gimmick = [Section {
             time: 0.0,
             beat: 1.0,
@@ -733,13 +663,11 @@ mod tests {
             let f = (ms / 1000.0 * RATE) as usize;
             (f..f + 200).map(|i| w[2 * i].abs()).fold(0.0, f32::max)
         };
-        // At half speed the track is twice as long: the map's 500 ms beat is 1000 ms of track.
         let mut w = vec![0.0f32; 2 * 48_000 * 3];
         mix_section_clicks(&mut w, RATE, 0, &sections, 23.0, 0.5, 1.0);
         assert!(loud(&w, (100.0 + 23.0) / 0.5) > 0.1);
         assert!(loud(&w, (600.0 + 23.0) / 0.5) > 0.1);
         assert!(loud(&w, 600.0) < 0.001, "not at the full-speed spot");
-        // A window cut from the middle holds the same click, by its first frame.
         let first = (1.2 * RATE) as i64;
         let mut part = vec![0.0f32; 2 * 48_000];
         mix_section_clicks(&mut part, RATE, first, &sections, 23.0, 0.5, 1.0);

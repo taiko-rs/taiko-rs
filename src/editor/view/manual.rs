@@ -1,6 +1,3 @@
-//! The manual: Help > Manual opens a window over the editor with a chapter list on the left and
-//! the chapter's text on the right (`manual_text`). Wheel, arrows and PgUp / PgDn scroll it.
-
 use super::chrome::{DIM, wrap};
 use super::manual_text::{self, TryIt};
 use super::{Btn, Modal, View};
@@ -9,7 +6,6 @@ use crate::hit::Canvas;
 use crate::render::{accent, rgba};
 use crate::tko::recipes::Recipe;
 
-/// A button of the manual.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ManAct {
     Chapter(u8),
@@ -20,9 +16,8 @@ pub enum ManAct {
 #[derive(Default)]
 pub struct ManualUi {
     pub chapter: usize,
-    /// Lines scrolled off the top of the text.
+    /// Lines scrolled past the top.
     pub scroll: usize,
-    /// Lines the text has and the window shows, from the last draw (to clamp scrolling).
     lines: usize,
     shown: usize,
 }
@@ -31,7 +26,6 @@ const TEXT: f32 = 7.0;
 const LINE: f32 = 10.0;
 const LIST_W: f32 = 150.0;
 
-/// One drawn line of a chapter.
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
     Gap,
@@ -40,7 +34,6 @@ enum Row {
     Tip(String),
 }
 
-/// A chapter's body laid out for `width`: headings, bullets (with a hanging indent), tips.
 fn layout(body: &str, width: f32) -> Vec<Row> {
     let mut rows = Vec::new();
     for line in body.lines() {
@@ -70,7 +63,6 @@ fn layout(body: &str, width: f32) -> Vec<Row> {
     rows
 }
 
-/// The chapter's body with `{recipes}` written out from the recipe table.
 fn body_of(chapter: &manual_text::Chapter) -> String {
     if !chapter.body.contains("{recipes}") {
         return chapter.body.to_string();
@@ -83,7 +75,6 @@ fn body_of(chapter: &manual_text::Chapter) -> String {
 }
 
 impl View {
-    /// Help > Manual.
     pub(super) fn open_manual(&mut self) {
         self.modal = Some(Modal::Manual);
     }
@@ -137,14 +128,12 @@ impl View {
         }
     }
 
-    /// Scrolls the text by `lines` (negative: up).
     pub(super) fn manual_scroll(&mut self, lines: i32) {
         let m = &mut self.manual;
         let most = m.lines.saturating_sub(m.shown);
         m.scroll = (m.scroll as i64 + lines as i64).clamp(0, most as i64) as usize;
     }
 
-    /// A page of text, for PgUp / PgDn.
     pub(super) fn manual_page(&self) -> i32 {
         self.manual.shown.saturating_sub(2).max(1) as i32
     }
@@ -174,7 +163,6 @@ impl View {
         );
         let chapters = manual_text::chapters();
         let at = self.manual.chapter.min(chapters.len() - 1);
-        // The chapter list.
         let top = y + 32.0;
         for (i, ch) in chapters.iter().enumerate() {
             let r = [x + 8.0, top + i as f32 * 20.0, LIST_W - 8.0, 18.0];
@@ -186,7 +174,6 @@ impl View {
                 i == at,
             );
         }
-        // The text.
         let (tx, ty) = (x + LIST_W + 14.0, top);
         let (tw, th) = (w - LIST_W - 30.0, h - 32.0 - 34.0);
         c.rect(tx - 6.0, ty - 4.0, 1.0, th + 8.0, rgba(0x2a2a38, 1.0));
@@ -218,7 +205,6 @@ impl View {
             }
         }
         c.clip_since(start, tx, body_y - 2.0, tw, shown as f32 * LINE + 2.0);
-        // A thin scroll bar when the text is longer than the window.
         if rows.len() > shown {
             let (bx, bh) = (tx + tw - 2.0, shown as f32 * LINE);
             c.rect(bx, body_y, 2.0, bh, rgba(0x23232f, 1.0));
@@ -267,7 +253,6 @@ mod tests {
             assert!(!e.title.is_empty() && !r.title.is_empty());
             assert_ne!(e.title, r.title, "{} isn't translated", e.title);
             assert_eq!(e.try_it.map(|t| t.1), r.try_it.map(|t| t.1), "{}", e.title);
-            // The same headings and the same number of bullets: nothing left out of a translation.
             let count = |b: &str, p: &str| b.lines().filter(|l| l.starts_with(p)).count();
             for prefix in ["# ", "- ", "> "] {
                 assert_eq!(

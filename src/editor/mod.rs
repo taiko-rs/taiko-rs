@@ -1,9 +1,3 @@
-//! The map editor: charts edited as `.osu` files that play exactly as they do in osu!stable.
-//!
-//! `state` is what the editor does to a chart (placing, selecting, moving, copying, timing lines).
-//! `view` is the screen. `chart` holds the file and writes it back without touching what the editor doesn't model,
-//! `timing` is the snap grid and stable's millisecond rounding, `history` is undo and redo.
-
 pub mod chart;
 pub mod clips;
 pub mod collab;
@@ -30,15 +24,10 @@ pub mod wave;
 
 use std::path::{Path, PathBuf};
 
-/// A new difficulty next to `source`: the same timing, music, storyboard and settings, and no
-/// notes, or (`keep_notes`) a copy of it, notes and animations too, as osu!stable makes one.
-/// Returns the new file. A name that's taken gets a number.
 pub fn new_difficulty(source: &Path, keep_notes: bool) -> Result<PathBuf, String> {
     let mut chart = chart::Chart::read(source)?;
     if !keep_notes {
         chart.objects.clear();
-        // A .tko keeps its kind but not its animations: they were made for the notes that are
-        // gone.
         if chart.gimmick.is_some() {
             chart.gimmick = Some(Default::default());
         }
@@ -61,7 +50,6 @@ pub fn new_difficulty(source: &Path, keep_notes: bool) -> Result<PathBuf, String
     };
     let dir = source.parent().unwrap_or(Path::new("."));
     let stem = source.file_stem().and_then(|s| s.to_str()).unwrap_or("map");
-    // The file is named like the source with its [Version] swapped, the way osu! names them.
     let base = match stem.rfind(&format!("[{version}]")) {
         Some(at) => stem[..at].trim_end().to_string(),
         None => stem.to_string(),
@@ -73,7 +61,6 @@ pub fn new_difficulty(source: &Path, keep_notes: bool) -> Result<PathBuf, String
             continue;
         }
         chart.set_key("Metadata", "Version", &name(n));
-        // A new set of its own: the online ids belong to the source difficulty.
         chart.set_key("Metadata", "BeatmapID", "0");
         chart.save(&candidate, false)?;
         return Ok(candidate);

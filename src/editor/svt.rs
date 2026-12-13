@@ -1,34 +1,11 @@
-//! SVT: slider velocity and volume interpolated between a start and an end, onto the notes, the
-//! beat grid or the green lines that are already there.
-//!
-//! This is Dekovner's svt-linux (itself a port of jmagine's svt-rs, v1.0.3) working on the chart in
-//! memory instead of a file. What it keeps from the original:
-//!
-//! - Speeds are interpolated as *effective* speed (SV x BPM), so a ramp across a BPM change keeps
-//!   the scroll speed on its curve; each line is written back relative to the BPM in force there.
-//!   `ignore_bpm` reads the end's SV against the start's BPM instead.
-//! - A new line goes at `object + offset`, but never before the red line in force or the last
-//!   kiai change (a line there would change what the object plays with).
-//! - Objects are taken from `start - buffer` to `end + buffer`.
-//! - Lines closer together than `min_spacing` collapse to the first, and existing green lines
-//!   that close to a new one are replaced by it; every other line is left alone.
-//! - Volume is interpolated linearly alongside, rounded.
-//! - Flat modes add to or scale the green lines already in range instead of drawing a curve.
-//!
-//! The result is a [`Plan`], like every other tool's: the caller previews it, commits it as one
-//! undo step or drops it.
-
 use super::chart::TimingPoint;
 use super::sv_curves::{self, Curve, MAX_EXPONENT, MIN_EXPONENT, StepSv, SvSource};
 use super::timing;
 use super::tools::Plan;
 
-/// The most snap lines one segment may produce (a 1 ms beat would make millions).
 const MAX_SNAPS: usize = 20_000;
-/// The slider velocity osu! allows.
 const SV_RANGE: (f64, f64) = (0.01, 10.0);
 
-/// One end of a segment: where, the slider velocity there and the volume.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Endpoint {
     pub time: f64,
@@ -36,28 +13,21 @@ pub struct Endpoint {
     pub volume: i32,
 }
 
-/// What SVT calls a pair of timing points: the stretch it interpolates over.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Segment {
     pub start: Endpoint,
     pub end: Endpoint,
 }
 
-/// How the speed changes across a segment.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
-    /// Start to end along a curve (linear, geometric, `t^n`, sine...).
     Between(Curve),
-    /// Add this to each green line in range.
     Add(f64),
-    /// Multiply each green line in range by this.
     Scale(f64),
-    /// Fan out from the start by `end - start`, alternating side.
     Fan { curve: Curve, per_pair: bool },
 }
 
 impl Shape {
-    /// The shapes that act on the lines already there rather than on a target set.
     pub fn is_flat(&self) -> bool {
         matches!(self, Shape::Add(_) | Shape::Scale(_))
     }
@@ -68,20 +38,17 @@ pub struct SvtParams {
     pub shape: Shape,
     pub write_sv: bool,
     pub write_volume: bool,
-    /// Targets: the notes, the beat grid, the green lines already there.
     pub hits: bool,
     pub snaps: bool,
     pub lines: bool,
-    /// The grid is `numer / denom` of a beat.
     pub snap_numer: f64,
     pub snap_denom: f64,
-    /// New lines go this many ms from their object (negative: before).
+    /// Line placement offset in ms relative to each target object (negative = before).
     pub offset: i32,
-    /// Objects this far outside the segment are included, for ones not perfectly snapped.
+    /// Inclusion margin in ms outside segment bounds.
     pub buffer: i32,
     pub min_spacing: i32,
     pub ignore_bpm: bool,
-    /// Multiply the speed already there instead of replacing it.
     pub relative: bool,
 }
 
@@ -105,7 +72,6 @@ impl Default for SvtParams {
     }
 }
 
-/// A segment between two times, its ends read from the chart as it is.
 pub fn segment_between(points: &[TimingPoint], a: f64, b: f64) -> Segment {
     let end = |time: f64| Endpoint {
         time,
@@ -118,7 +84,6 @@ pub fn segment_between(points: &[TimingPoint], a: f64, b: f64) -> Segment {
     }
 }
 
-/// One segment for each neighbouring pair of `lines` (any order, equal times once).
 pub fn segments_from_lines(lines: &[&TimingPoint]) -> Vec<Segment> {
     let mut sorted: Vec<&TimingPoint> = lines.to_vec();
     sorted.sort_by(|a, b| a.time.total_cmp(&b.time));
@@ -139,8 +104,6 @@ pub fn segments_from_lines(lines: &[&TimingPoint]) -> Vec<Segment> {
         .collect()
 }
 
-/// The value of `curve` at `u` (0 at the start, 1 at the end; the buffer reaches a little past
-/// either) between `a` and `b`. Unlike `Curve::ease` it carries on outside 0..1 as SVT does.
 fn along(curve: &Curve, u: f64, a: f64, b: f64) -> f64 {
     match curve {
         Curve::Linear => a + (b - a) * u,
@@ -157,8 +120,6 @@ fn along(curve: &Curve, u: f64, a: f64, b: f64) -> f64 {
     }
 }
 
-/// The timing lines with what SVT's loop keeps as it walks them: the last red line and the last
-/// time kiai was switched, as of each one.
 struct Lines<'a> {
     points: &'a [TimingPoint],
     floor: Vec<f64>,
@@ -183,7 +144,6 @@ impl<'a> Lines<'a> {
         Lines { points, floor }
     }
 
-    /// The earliest a line for an object at `t` may go.
     fn floor_at(&self, t: f64) -> f64 {
         match self.points.partition_point(|p| p.time <= t) {
             0 => 0.0,
@@ -195,8 +155,6 @@ impl<'a> Lines<'a> {
         60_000.0 / timing::beat_length_at(self.points, t)
     }
 
-    /// Grid positions `numer / denom` of a beat apart inside each red line's section, within
-    /// `lo..=hi`. Positions before the first red line have no grid.
     fn snaps(&self, lo: i64, hi: i64, numer: f64, denom: f64) -> Vec<i64> {
         let reds: Vec<&TimingPoint> = self.points.iter().filter(|p| p.is_red()).collect();
         let mut out = Vec::new();
@@ -225,7 +183,6 @@ impl<'a> Lines<'a> {
     }
 }
 
-/// What `p` would write for `segments`, over the chart's `points` and notes at `note_times`.
 pub fn plan(
     points: &[TimingPoint],
     note_times: &[f64],
@@ -323,7 +280,6 @@ fn segment(
     let (s_raw, e_raw) = (seg.start.sv * s_bpm, seg.end.sv * e_bpm);
     let (lo, hi) = (st - i64::from(p.buffer), en + i64::from(p.buffer));
 
-    // Where to put lines: each is an object's time.
     let mut at: Vec<i64> = Vec::new();
     let greens = || {
         points
@@ -454,10 +410,8 @@ mod tests {
         pts.push(TimingPoint::red(1500.0, 240.0));
         let n = notes(1000, 2000, 500);
         let s = seg(&pts, 1000.0, 2000.0, (1.0, 2.0));
-        // 120 -> 480 effective: at 1500 it is 300, written against 240 BPM.
         let a = plan(&pts, &n, &[s], &SvtParams::default()).unwrap();
         assert!(near(svs(&a)[1], 300.0 / 240.0), "{:?}", svs(&a));
-        // Ignoring the end's BPM: 120 -> 240, 180 at the middle.
         let p = SvtParams {
             ignore_bpm: true,
             ..SvtParams::default()
@@ -480,9 +434,7 @@ mod tests {
             &SvtParams::default(),
         )
         .unwrap();
-        // 1000 - 1 would fall before the kiai line at 1000.
         assert_eq!(times(&plan), vec![1000.0, 1099.0]);
-        // At 0 nothing goes before the red line.
         let n = [0.0, 100.0];
         let pts = base();
         let at_zero = super::plan(
@@ -508,9 +460,7 @@ mod tests {
             &SvtParams::default(),
         )
         .unwrap();
-        // 999 stays, 1001 is 2 ms after it so goes, 1009 stays.
         assert_eq!(times(&plan), vec![999.0, 1009.0]);
-        // The green at 1008 is within 3 ms of 1009 and goes; the one at 1100 stays.
         let gone: Vec<f64> = plan.remove.iter().map(|g| g.time).collect();
         assert_eq!(gone, vec![1008.0]);
     }
@@ -532,7 +482,6 @@ mod tests {
         let vols: Vec<i32> = plan.timing.iter().map(|p| p.volume).collect();
         assert_eq!(vols, vec![100, 75, 50]);
         assert!(svs(&plan).iter().all(|v| near(*v, 1.0)));
-        // Nothing to write at all is an error, not an empty plan.
         let p = SvtParams {
             write_sv: false,
             ..SvtParams::default()
@@ -560,7 +509,6 @@ mod tests {
         };
         let b = plan(&pts, &[], &[s], &scale).unwrap();
         assert!(near(svs(&b)[0], 2.0) && near(svs(&b)[1], 3.0));
-        // The lines that were there are the ones replaced.
         assert_eq!(a.remove.len(), 2);
     }
 
@@ -579,7 +527,6 @@ mod tests {
         assert_eq!(segs[1].start.time, 2000.0);
         let n = notes(1000, 3000, 250);
         let plan = plan(&pts, &n, &segs, &SvtParams::default()).unwrap();
-        // The shared end is written once.
         assert_eq!(plan.timing.len(), 9);
         assert!(near(svs(&plan)[4], 2.0));
     }
@@ -598,7 +545,6 @@ mod tests {
             ..SvtParams::default()
         };
         let plan = plan(&pts, &[], &[s], &p).unwrap();
-        // 120 BPM: every 250 until 1000; 60 BPM: every 500 from 1000.
         assert_eq!(
             times(&plan),
             vec![0.0, 250.0, 500.0, 750.0, 1000.0, 1500.0, 2000.0]

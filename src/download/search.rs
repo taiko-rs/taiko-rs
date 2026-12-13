@@ -61,8 +61,6 @@ struct NekohaSearch {
     beatmapsets: Vec<ApiSet>,
 }
 
-/// Converts raw osu! API v2 beatmapset objects into taiko [`SetInfo`] entries and the raw count
-/// returned by the mirror (for pagination).
 fn collect_taiko_sets(sets: Vec<ApiSet>) -> (Vec<SetInfo>, usize) {
     let count = sets.len();
     let sets = sets
@@ -99,23 +97,17 @@ fn collect_taiko_sets(sets: Vec<ApiSet>) -> (Vec<SetInfo>, usize) {
     (sets, count)
 }
 
-/// Parses a v2 mirror's search response (a JSON array of osu! API v2 beatmapset objects): the
-/// sets with taiko difficulties, and how many sets the reply had.
 pub(super) fn parse_sets(json: &str) -> Result<(Vec<SetInfo>, usize), String> {
     let sets: Vec<ApiSet> =
         serde_json::from_str(json).map_err(|e| format!("unexpected reply: {e}"))?;
     Ok(collect_taiko_sets(sets))
 }
 
-/// Mirror.nekoha.moe's 1-based page of 100 holding our 50-set `page`, and where in it ours starts.
 pub(super) fn nekoha_page(page: usize) -> (usize, usize) {
     let offset = page * PAGE;
     (offset / NEKOHA_PAGE + 1, offset % NEKOHA_PAGE)
 }
 
-/// Our 50-set `page` from a search reply: the taiko sets, and how many sets the mirror listed in
-/// it (a full page means there may be more). A Nekoha reply is cut to the half that's ours; when
-/// it was full there may be more after it.
 pub(super) fn parse_page_for(
     json: &str,
     style: SearchStyle,
@@ -135,7 +127,6 @@ pub(super) fn parse_page_for(
                 .take(PAGE)
                 .collect();
             let (sets, count) = collect_taiko_sets(ours);
-            // Stands for the reply being full, in our page size.
             let count = if listed >= NEKOHA_PAGE { PAGE } else { count };
             Ok((sets, count))
         }
@@ -157,7 +148,6 @@ pub(super) fn parse_sets_for(
     }
 }
 
-/// osu! status integer -> mirror.nekoha.moe's status name.
 fn nekoha_status(status: i32) -> Option<&'static str> {
     match status {
         1 => Some("ranked"),
@@ -171,13 +161,9 @@ fn nekoha_status(status: i32) -> Option<&'static str> {
     }
 }
 
-/// Sets a search asks each v2 mirror for at a time.
 pub const PAGE: usize = 50;
-/// Sets `mirror.nekoha.moe/api/search` returns per page.
 const NEKOHA_PAGE: usize = 100;
 
-/// Page `page` of one status (or any) from the first mirror in `mirrors` that answers, ordered by
-/// `router`. Returns the matching taiko sets and whether that mirror may have another page.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn search_status_from(
     agent: &ureq::Agent,
@@ -195,8 +181,6 @@ pub(crate) fn search_status_from(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .ordered(&names, Instant::now());
-    // When genre or language filtering is active, prefer mirrors that support those query params
-    // server-side so the first page already returns matching sets.
     if !filter.is_any() {
         order.sort_by_key(|&idx| {
             !matches!(
@@ -246,8 +230,7 @@ pub(crate) fn search_status_from(
                 (req, PAGE, server_genre_lang)
             }
             SearchStyle::Nekoha => {
-                // Its pages are always 100 sets: ask for the one holding our 50-set page and
-                // keep that half, so the same `page` means the same sets on every mirror.
+                // Nekoha returns fixed 100-set pages; slice out the 50-set window matching V2 pagination.
                 let mut req = agent
                     .get(m.search)
                     .header("User-Agent", USER_AGENT)
@@ -284,8 +267,7 @@ pub(crate) fn search_status_from(
             });
         match result {
             Ok((mut sets, count)) => {
-                // An empty page proves little (a mirror ignoring a filter answers that too): it
-                // neither promotes the mirror nor clears its penalty.
+                // Empty pages don't promote/unpenalize a mirror because mirrors ignoring filters also return empty.
                 if count > 0 {
                     router
                         .lock()
@@ -309,7 +291,6 @@ pub(crate) fn search_status_from(
     Err(errors.join("; "))
 }
 
-/// Page `page` of one status (or any) from the first mirror that answers.
 fn search_status(
     agent: &ureq::Agent,
     query: &str,
@@ -332,8 +313,6 @@ fn search_status(
     )
 }
 
-/// A set's status on osu! ("ranked", "loved", "graveyard"...), from `mirrors` in `router` order;
-/// `setstatus::MISSING` when every mirror tried says it doesn't have the set.
 pub(crate) fn set_status_from(
     agent: &ureq::Agent,
     mirrors: &[Mirror],
@@ -351,8 +330,6 @@ pub(crate) fn set_status_from(
         .ordered(&names, Instant::now());
     let mut errors = Vec::new();
     let mut not_found = 0;
-    // Mirrors that couldn't say (timeouts, 5xx, odd replies): with one of those, "missing" isn't
-    // known. A mirror that refuses us (403) is no answer either way and doesn't count.
     let mut unsure = 0;
     for idx in order {
         let m = &mirrors[idx];
@@ -400,15 +377,13 @@ pub(crate) fn set_status_from(
             }
         }
     }
-    // Every mirror that could answer (the ones cooling down included) said it has no such set.
     if not_found > 0 && unsure == 0 {
         return Ok(crate::setstatus::MISSING.to_string());
     }
     Err(errors.join("; "))
 }
 
-/// A set's status on osu! ("ranked", "loved", "graveyard"...), from the mirrors; `setstatus::MISSING`
-/// when they all say they don't have the set.
+/// Returns the osu! status string or `setstatus::MISSING` if all mirrors return 404/410.
 pub fn set_status(set: u32) -> Result<String, String> {
     crate::offline::internet()?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -419,9 +394,7 @@ pub fn set_status(set: u32) -> Result<String, String> {
     set_status_from(&agent, &MIRRORS, router(), set)
 }
 
-/// Searches the mirrors for taiko sets matching `query` in `category`, ordered by `sort`
-/// (descending if `desc`): page `page` (from 0) of the results. Categories spanning several
-/// statuses are fetched per status and merged. Also says whether there may be another page.
+/// Searches mirrors for taiko sets; `page` is 0-based. Returns `(sets, has_more)`.
 pub fn search(
     query: &str,
     category: Category,
@@ -431,7 +404,6 @@ pub fn search(
     page: usize,
 ) -> Result<(Vec<SetInfo>, bool), String> {
     let agent = agent();
-    // With no text, "relevance" means newest ranked first, as on the website.
     let (sort, desc) = if sort == SortKey::Relevance && query.trim().is_empty() {
         (SortKey::Ranked, true)
     } else {
@@ -475,13 +447,7 @@ pub fn search(
     Ok((sets, more))
 }
 
-/// The sets loved on the server (`ids`, from its `LovedMaps`) that match `query`, ordered by
-/// `sort` (`Relevance`: newest set first). There is no mirror call for many sets at once, so
-/// each is asked for on its own, the sets shared out between the two mirrors and paced under
-/// their limits, and each answer is kept on disk for `LOVED_FRESH` (a set's details hardly
-/// change): only newly loved sets cost a request then. `progress` gets the list so far, and how
-/// many sets are done of how many, as they come. Sets no mirror has, or with no taiko
-/// difficulty, are left out; it fails only if none could be had.
+/// Fetches details for server-loved `ids`, invoking `progress(sets_so_far, done, total)` as batches finish.
 pub fn loved_here(
     ids: &[u32],
     query: &str,
@@ -491,7 +457,6 @@ pub fn loved_here(
 ) -> Result<Vec<SetInfo>, String> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    // Fetched sets by id (None: no taiko difficulty, so it's never asked again).
     static KNOWN: OnceLock<Mutex<HashMap<u32, Option<SetInfo>>>> = OnceLock::new();
     let known = KNOWN.get_or_init(Mutex::default);
     let listed = |known: &HashMap<u32, Option<SetInfo>>| {
@@ -504,11 +469,9 @@ pub fn loved_here(
         sort_sets(&mut sets, sort, desc);
         sets
     };
-    // One load at a time: a search typed while the list loads waits for it, then finds the
-    // sets known, instead of asking the mirrors for them all over again.
+    // Serialize loved_here loads so concurrent searches reuse the populated cache.
     static LOADING: Mutex<()> = Mutex::new(());
     let _loading = LOADING.lock().unwrap_or_else(|e| e.into_inner());
-    // Newest first, as the list starts out: what comes in mostly goes below what's shown.
     let mut missing: Vec<u32> = {
         let known = known.lock().unwrap();
         ids.iter()
@@ -531,7 +494,6 @@ pub fn loved_here(
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some(&id) = missing.get(i) else { break };
-                        // Spread across healthy mirrors first.
                         let result = loved_set(&agent, &lanes, i, id);
                         let mut known = known.lock().unwrap();
                         match result {
@@ -570,21 +532,14 @@ pub fn loved_here(
     Ok(sets)
 }
 
-/// Mirror requests the loved list has under way at once.
 const LOVED_WORKERS: usize = 4;
-/// Between two requests to the same mirror: osu.direct allows 120 a minute (after a burst of
-/// 25), catboy.best 1200 an hour, and the game asks them for other things meanwhile.
 const LOVED_PACE: Duration = Duration::from_millis(550);
-/// How long a set's details kept on disk are used without asking again.
 const LOVED_FRESH: Duration = Duration::from_secs(7 * 24 * 3600);
 
-/// Where the mirrors' answers about loved sets are kept, one file per set.
 fn loved_dir() -> PathBuf {
     covers_dir().with_file_name("loved-sets")
 }
 
-/// One loved set: from disk while fresh, else from the mirrors (and kept), else from disk however
-/// old. None: it has no taiko difficulty.
 fn loved_set(
     agent: &ureq::Agent,
     lanes: &[Lane],
@@ -612,8 +567,6 @@ fn loved_set(
     }
 }
 
-/// One mirror's share of the loved list: when its next request may go, and whether it has
-/// refused us (403) for the rest of this load.
 struct Lane {
     next: std::sync::Mutex<std::time::Instant>,
     refused: AtomicBool,
@@ -627,7 +580,6 @@ impl Lane {
         }
     }
 
-    /// Waits for this mirror's turn.
     fn wait_turn(&self) {
         let at = {
             let mut next = self.next.lock().unwrap();
@@ -638,17 +590,12 @@ impl Lane {
         std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
     }
 
-    /// Holds every request to this mirror back for `pause`.
     fn back_off(&self, pause: Duration) {
         let mut next = self.next.lock().unwrap();
         *next = (*next).max(std::time::Instant::now() + pause);
     }
 }
 
-/// A set's details from the first mirror that has them, starting at `first` within the router's
-/// healthy mirror order, each request in its mirror's turn (`lanes`). A "too many requests" holds
-/// that mirror back a while; a "forbidden" (catboy.best's guard sometimes turns us away) drops it
-/// for the rest of the load and marks it blocked in the shared mirror router.
 fn mirror_set(
     agent: &ureq::Agent,
     lanes: &[Lane],
@@ -682,7 +629,7 @@ fn mirror_set(
                     return Ok(body);
                 }
                 Err(ureq::Error::StatusCode(429)) if attempt < 2 => {
-                    // osu.direct's burst allowance comes back within 5 s.
+                    // osu.direct's burst allowance resets within 5 s.
                     lane.back_off(Duration::from_secs(5));
                 }
                 Err(e) => {
@@ -703,8 +650,6 @@ fn mirror_set(
     Err(errors.join("; "))
 }
 
-/// Whether every word of `query` is in the set's artist, title, mapper or a difficulty's name
-/// (or is its id), ignoring case.
 pub(super) fn matches_query(set: &SetInfo, query: &str) -> bool {
     let haystack = std::iter::once(set.artist.as_str())
         .chain([set.title.as_str(), set.creator.as_str()])
@@ -719,7 +664,6 @@ pub(super) fn matches_query(set: &SetInfo, query: &str) -> bool {
         .all(|word| word == id || haystack.contains(word))
 }
 
-/// Orders merged results (and does the sorts no mirror can do).
 pub fn sort_sets(sets: &mut [SetInfo], sort: SortKey, desc: bool) {
     use std::cmp::Ordering;
     let hardest = |s: &SetInfo| s.diffs.last().map(|d| d.stars).unwrap_or(0.0);
@@ -729,12 +673,10 @@ pub fn sort_sets(sets: &mut [SetInfo], sort: SortKey, desc: bool) {
             SortKey::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
             SortKey::Artist => a.artist.to_lowercase().cmp(&b.artist.to_lowercase()),
             SortKey::Difficulty => hardest(a).total_cmp(&hardest(b)),
-            // Custom sets: by when they were last sent.
             SortKey::Ranked if a.custom.is_some() && b.custom.is_some() => {
                 let at = |s: &SetInfo| s.custom.as_ref().map_or(0, |c| c.updated);
                 at(a).cmp(&at(b))
             }
-            // Unranked sets have no date: they go last either way.
             SortKey::Ranked => match (a.ranked_date.is_empty(), b.ranked_date.is_empty()) {
                 (false, false) => a.ranked_date.cmp(&b.ranked_date),
                 (x, y) => y.cmp(&x).reverse(),
@@ -749,8 +691,7 @@ pub fn sort_sets(sets: &mut [SetInfo], sort: SortKey, desc: bool) {
     }
 }
 
-/// One osu! set by its set ID, from the first mirror that answers (None: the mirror knows it,
-/// but it has no taiko difficulty — the mirrors agree, so the first answer is enough).
+/// Returns `Ok(None)` when the set exists on mirrors but has no taiko difficulties.
 pub fn set_by_id(id: u32) -> Result<Option<SetInfo>, String> {
     crate::offline::internet()?;
     let agent: ureq::Agent = ureq::Agent::config_builder()

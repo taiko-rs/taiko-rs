@@ -1,21 +1,15 @@
-//! The preview point: where song select plays the song from (`PreviewTime`). Set at the
-//! playhead from the Timing menu or Song setup, shown as a green P on the timeline.
-
 use super::chrome::DIM;
 use super::{Btn, Cmd, PREVIEW_COL, View, fmt_time};
 use crate::hit::Canvas;
 use crate::render::rgba;
 
 impl View {
-    /// Why the preview point can't change now, if it can't: a mapping session's ops carry Song
-    /// setup's other keys only (`mapping::KEYS`), which older servers and games hold to.
     fn preview_locked(&self) -> Option<&'static str> {
         self.collab.is_some().then_some(tr!(
             "the preview point can't change in a mapping session yet"
         ))
     }
 
-    /// Timing > Set preview point here.
     pub(super) fn set_preview_here(&mut self, t: f64) {
         if let Some(why) = self.preview_locked() {
             self.status = why.into();
@@ -31,7 +25,6 @@ impl View {
         };
     }
 
-    /// Timing > Clear preview point.
     pub(super) fn clear_preview(&mut self) {
         if let Some(why) = self.preview_locked() {
             self.status = why.into();
@@ -44,7 +37,6 @@ impl View {
         };
     }
 
-    /// Song setup's preview point row at `y`: the time, Set to playhead, Go to and Clear.
     pub(super) fn draw_preview_row(&mut self, c: &mut Canvas, x0: f32, y: f32, inner: f32) {
         let small = 6.5;
         c.text(

@@ -11,15 +11,12 @@ use super::mirrors::{
     record_mirror_success,
 };
 
-/// A difficulty in a set's folder, for an update: its beatmap ID, its [Version] and its file.
 pub struct LocalDiff {
     pub id: Option<u32>,
     pub version: String,
     pub path: PathBuf,
 }
 
-/// Runs `get` (which brings the new files) with `old` set aside, not deleted, until it worked;
-/// if it fails they're put back.
 pub(super) fn replacing<T>(
     old: &[PathBuf],
     get: impl FnOnce() -> Result<T, String>,
@@ -44,8 +41,6 @@ pub(super) fn replacing<T>(
 struct ApiSetMaps {
     #[serde(default)]
     beatmaps: Vec<ApiChecksum>,
-    /// When osu! last changed the set, as the mirror saw it (ISO 8601): which mirror's copy of
-    /// the set is the newest.
     #[serde(default)]
     last_updated: Option<String>,
 }
@@ -59,18 +54,15 @@ struct ApiChecksum {
     version: Option<String>,
 }
 
-/// A difficulty of a set as osu! has it now.
 #[derive(Clone)]
 pub struct OnlineDiff {
     pub md5: String,
-    /// Its [Version] (None: the mirror didn't say).
+    /// `None` when the mirror omitted it.
     pub version: Option<String>,
 }
 
 pub type OnlineSet = std::collections::HashMap<u32, OnlineDiff>;
 
-/// Where the mirrors describe osu! set `id` (name, URL of its JSON), in the router's priority
-/// order.
 pub(super) fn json_sources(id: u32) -> Vec<(&'static str, String)> {
     ordered_full_mirrors()
         .into_iter()
@@ -81,25 +73,18 @@ pub(super) fn json_sources(id: u32) -> Vec<(&'static str, String)> {
         .collect()
 }
 
-/// Each difficulty of set `id` as osu! has it now, by beatmap ID (from the first mirror that
-/// answers).
 pub fn set_checksums(id: u32) -> Result<OnlineSet, String> {
     crate::offline::internet()?;
     checksums_from(&json_sources(id), false)
 }
 
-/// `set_checksums`, from whichever mirror saw the newest version of the set: a mirror's
-/// description of a set can be years old (catboy.best still had one set as it was in 2019 after
-/// osu! updated and ranked it), so one that says a set here is out of date is checked against
-/// the others.
+/// Queries all mirrors and picks the newest `last_updated` copy (mirrors can serve stale cached
+/// set metadata).
 pub fn freshest_checksums(id: u32) -> Result<OnlineSet, String> {
     crate::offline::internet()?;
     checksums_from(&json_sources(id), true)
 }
 
-/// A set's difficulties from `sources` (name, JSON URL): the first that answers, or with
-/// `freshest` every one asked and the newest kept (`last_updated`; one that doesn't say counts
-/// as the oldest).
 pub(crate) fn checksums_from(
     sources: &[(&str, String)],
     freshest: bool,
@@ -152,7 +137,6 @@ pub(crate) fn checksums_from(
                 if !freshest {
                     return Ok(online);
                 }
-                // ISO 8601 times in UTC sort as text.
                 if best.as_ref().is_none_or(|(at, _)| set.last_updated > *at) {
                     best = Some((set.last_updated, online));
                 }
@@ -170,21 +154,16 @@ pub(crate) fn checksums_from(
         .ok_or_else(|| errors.join("; "))
 }
 
-/// What a downloaded set is checked against: the MD5s osu! has for its difficulties, asked of
-/// the mirrors (`sources`, JSON URLs) only once an archive needs checking.
 pub(crate) struct Check {
     sources: Vec<(&'static str, String)>,
     online: Option<OnlineSet>,
     asked: bool,
     freshest: bool,
-    /// Mirror bases asked in turn for individual `.osu` files (see [`osu_file_sources`]).
     files: Vec<String>,
-    /// What was unpacked is an older version of the set than osu! has (see [`fetch`]).
     pub(crate) older: bool,
 }
 
 impl Check {
-    /// `known`: the set's difficulties if they were asked for already (an update has).
     pub(crate) fn new(sources: Vec<(&'static str, String)>, known: Option<OnlineSet>) -> Self {
         let asked = known.is_some();
         Self {
@@ -197,14 +176,12 @@ impl Check {
         }
     }
 
-    /// Asks `base` for `.osu` files instead of live mirrors (tests).
     #[cfg(test)]
     pub(crate) fn with_osu_files(mut self, base: impl Into<String>) -> Self {
         self.files = vec![base.into()];
         self
     }
 
-    /// For osu! set `id`, from the mirrors.
     pub(super) fn set(id: u32) -> Self {
         Self::new(json_sources(id), None)
     }
@@ -217,7 +194,6 @@ impl Check {
         self.online.as_ref()
     }
 
-    /// Asks every mirror and keeps the newest description of the set (once).
     fn freshen(&mut self) {
         if !self.freshest {
             self.freshest = true;
@@ -227,16 +203,11 @@ impl Check {
         }
     }
 
-    /// How many of `md5s` (an archive's `.osu` files) are osu!'s; None when that can't be told.
     pub(super) fn matching(&mut self, md5s: &[String]) -> Option<usize> {
         let online = self.online()?;
         Some(md5s.iter().filter(|m| is_osus(m, online)).count())
     }
 
-    /// Whether an archive with these `.osu` files is the set as osu! has it now: every file is
-    /// one of osu!'s. When the first mirror's description says no, the others are asked too, in
-    /// case it's that description that's old. An archive with no `.osu`, or one that can't be
-    /// checked (no mirror describes the set), is taken as it is.
     pub(super) fn current(&mut self, md5s: &[String]) -> bool {
         if md5s.is_empty() || self.matching(md5s).is_none_or(|n| n == md5s.len()) {
             return true;
@@ -247,15 +218,12 @@ impl Check {
 }
 
 impl Check {
-    /// What makes an older archive of the set current (see [`Patch`]): osu!'s own files for the
-    /// difficulties it changed or added since, fetched from osu! (see [`osus_files`]).
     pub(super) fn patch(&mut self, archive: &Path) -> Result<Patch, String> {
         let bases = self.files.clone();
         let online = self.online().ok_or("no description of the set")?.clone();
         let file = std::fs::File::open(archive).map_err(|e| e.to_string())?;
         let mut zip =
             zip::ZipArchive::new(file).map_err(|e| format!("not a beatmap archive ({e})"))?;
-        // Every file of the archive (see `file_key`), and each `.osu`: name, key, MD5, header.
         let mut names = std::collections::HashSet::new();
         let mut osus: Vec<(String, String, String, crate::beatmap::Meta)> = Vec::new();
         for i in 0..zip.len() {
@@ -284,13 +252,10 @@ impl Check {
         let fetched = osus_files(&online, &have, &|f| names.contains(f), &bases)?;
         let mut patch = Patch::default();
         for (id, bytes) in fetched {
-            // The archive's old version of that difficulty makes way for it, under its name.
-            // Its [Version] as osu!'s file has it (a mirror's description can word it otherwise).
             let version = crate::beatmap::read_meta(&String::from_utf8_lossy(&bytes)).version;
             let old = osus.iter().find(|(_, key, md5, meta)| {
                 !is_osus(md5, &online)
                     && !patch.skip.contains(key)
-                    // By ID; one osu! doesn't know (a difficulty uploaded again) by its name.
                     && match meta.beatmap_id.filter(|b| online.contains_key(b)) {
                         Some(b) => b == id,
                         None => same_version(&version, &meta.version),
@@ -315,15 +280,12 @@ impl Check {
     }
 }
 
-/// An older archive of a set made current: its `.osu` files to leave out (old versions of
-/// difficulties osu! has changed since, by [`file_key`]) and osu!'s own files to put in.
 #[derive(Default)]
 pub(super) struct Patch {
     pub(super) skip: std::collections::HashSet<String>,
     pub(super) files: Vec<(String, Vec<u8>)>,
 }
 
-/// Mirror bases serving individual `.osu` files by beatmap ID, in adaptive health order.
 pub(super) fn osu_file_sources() -> Vec<String> {
     ordered_full_mirrors()
         .into_iter()
@@ -331,10 +293,8 @@ pub(super) fn osu_file_sources() -> Vec<String> {
         .collect()
 }
 
-/// With more difficulties to bring than this, the whole archive is the quicker way.
 const MAX_OSU_FILES: usize = 24;
 
-/// How the files of a set are compared: maps name theirs in any case and with either slash.
 pub(super) fn file_key(path: &str) -> String {
     path.trim()
         .replace('\\', "/")
@@ -342,7 +302,6 @@ pub(super) fn file_key(path: &str) -> String {
         .to_lowercase()
 }
 
-/// The files a difficulty needs next to it: its music and its background (see [`file_key`]).
 fn needed_files(meta: &crate::beatmap::Meta) -> Vec<String> {
     let audio = meta.audio_file.trim();
     let mut out = Vec::new();
@@ -358,23 +317,16 @@ fn needed_files(meta: &crate::beatmap::Meta) -> Vec<String> {
     out
 }
 
-/// Whether two [Version]s name the same difficulty.
 fn same_version(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
 
-/// The name osu! gives a difficulty's file: `Artist - Title (Creator) [Version].osu`.
 fn osu_file_name(bytes: &[u8]) -> String {
     let m = crate::beatmap::read_meta(&String::from_utf8_lossy(bytes));
     let name = format!("{} - {} ({}) [{}]", m.artist, m.title, m.creator, m.version);
     format!("{}.osu", safe_folder_name(&name))
 }
 
-/// Fetches the current `.osu` files for the difficulties of a set (`online`) that aren't among
-/// `have` (the MD5s of the `.osu` files at hand) from mirror `bases` (`base` + beatmap ID), in
-/// beatmap ID order. Each difficulty tries `bases` in order until one answers with the exact MD5
-/// in `online`. An error when too many difficulties changed, no mirror has the matching MD5, or a
-/// file needs music or a background that `present` (by [`file_key`]) says isn't there.
 fn osus_files(
     online: &OnlineSet,
     have: &std::collections::HashSet<String>,
@@ -440,7 +392,6 @@ fn osus_files(
     Ok(out)
 }
 
-/// Every file in a set's folder, by [`file_key`] (relative to it).
 fn folder_files(folder: &Path) -> std::collections::HashSet<String> {
     fn walk(dir: &Path, prefix: &str, depth: u32, out: &mut std::collections::HashSet<String>) {
         let Ok(read) = std::fs::read_dir(dir) else {
@@ -464,13 +415,6 @@ fn folder_files(folder: &Path) -> std::collections::HashSet<String> {
     out
 }
 
-/// Brings set folder `folder` up to date the way osu! does, without an archive: osu!'s current
-/// files (see [`osus_files`]) for the difficulties it changed or added, when the music and
-/// pictures they need are in the folder already. `own`: the set's own difficulties here (see
-/// [`is_own`]); an old one makes way for its new version, under its name, and so does the old
-/// file of a difficulty osu! has under a new ID now (uploaded again: same name, an ID osu!
-/// doesn't know). Home-made difficulties and edited copies stay as they are. An error (why)
-/// leaves the folder untouched.
 #[cfg(test)]
 pub(crate) fn update_from_osu(
     folder: &Path,
@@ -490,7 +434,6 @@ pub(crate) fn update_from_mirrors(
     let present = folder_files(folder);
     let mut have = std::collections::HashSet::new();
     let mut taken = std::collections::HashSet::new();
-    // Each `.osu` here that isn't osu!'s file: path, beatmap ID, [Version].
     let mut not_osus: Vec<(PathBuf, Option<u32>, String)> = Vec::new();
     for e in std::fs::read_dir(folder)
         .map_err(|e| e.to_string())?
@@ -512,18 +455,15 @@ pub(crate) fn update_from_mirrors(
         }
     }
     let fetched = osus_files(online, &have, &|f| present.contains(f), bases)?;
-    // Where each goes: over the old version of that difficulty, else a file of its own.
     let mut old = Vec::new();
     let mut writes = Vec::new();
     for (id, bytes) in fetched {
-        // Its [Version] as osu!'s file has it (a mirror's description can word it otherwise:
-        // osu.direct puts "[4K] " before a mania difficulty's).
+        // osu.direct prefixes mania [Version]s with "[4K] ", so read [Version] from the .osu itself.
         let version = crate::beatmap::read_meta(&String::from_utf8_lossy(&bytes)).version;
         let stale = not_osus.iter().find(|(path, file_id, file_version)| {
             !old.contains(path)
                 && (own.iter().any(|d| d.path == *path && d.id == Some(id))
-                    // An older version of that difficulty: same ID and name. A copy with a rate
-                    // baked in keeps the ID under another name, and stays.
+                    // Copies with a baked-in rate keep the original beatmap ID under another [Version].
                     || same_version(&version, file_version)
                         && file_id.is_some_and(|b| b == id || b > 0 && !online.contains_key(&b)))
         });
@@ -551,7 +491,6 @@ pub(crate) fn update_from_mirrors(
         Ok(())
     });
     if result.is_err() {
-        // The new files that were written before it went wrong (the old ones are back).
         for p in written.borrow().iter().filter(|p| !old.contains(p)) {
             let _ = std::fs::remove_file(p);
         }
@@ -559,7 +498,6 @@ pub(crate) fn update_from_mirrors(
     result
 }
 
-/// The MD5 of each `.osu` in an archive.
 pub(super) fn archive_md5s(archive: &Path) -> Result<Vec<String>, String> {
     let file = std::fs::File::open(archive).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("not a beatmap archive ({e})"))?;
@@ -584,10 +522,6 @@ pub(super) fn archive_md5s(archive: &Path) -> Result<Vec<String>, String> {
     Ok(md5s)
 }
 
-/// Whether a difficulty here (beatmap ID, [Version], the `.osu`'s MD5) is one of the set's own,
-/// as osu! has it now or an older version of it: its file is osu!'s, or its ID is in the set
-/// under the same name. A copy edited here (a rate baked in, OD changed) keeps the original's
-/// IDs but not its name or file, so it isn't, and an update leaves it alone.
 pub fn is_own(id: Option<u32>, version: &str, md5: &str, online: &OnlineSet) -> bool {
     is_osus(md5, online)
         || id
@@ -596,22 +530,16 @@ pub fn is_own(id: Option<u32>, version: &str, md5: &str, online: &OnlineSet) -> 
             .is_some_and(|v| v.trim().eq_ignore_ascii_case(version.trim()))
 }
 
-/// Whether osu! has a newer version of a set than the difficulties here (beatmap ID, [Version]
-/// and the `.osu`'s MD5 each): one of the set's own changed. Home-made difficulties and edited
-/// copies (see `is_own`) don't count, or a set with rates of its own would always look old.
 pub fn outdated(local: &[(Option<u32>, String, String)], online: &OnlineSet) -> bool {
     local
         .iter()
         .any(|(id, version, md5)| is_own(*id, version, md5, online) && !is_osus(md5, online))
 }
 
-/// Whether a `.osu` with this MD5 is one of the set's on osu! (any of its difficulties; an
-/// edited copy, OD changed or a rate baked in, isn't).
 pub fn is_osus(md5: &str, online: &OnlineSet) -> bool {
     online.values().any(|d| d.md5 == md5)
 }
 
-/// MD5 (RFC 1321) of `data` in lowercase hex: how osu! tells versions of a difficulty apart.
 pub fn md5_hex(data: &[u8]) -> String {
     const S: [u32; 64] = [
         7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,

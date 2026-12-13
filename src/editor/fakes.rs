@@ -1,13 +1,8 @@
-//! Fake notes in the editor (`.tko` maps): notes that are only drawn in the game, never judged.
-//! They are edited as notes with a flag (see `HitObject::fake`), so moving, copying and deleting
-//! them works as for any note, and they go into the gimmick when the map is saved.
-
 use super::chart::{HitObject, Taiko};
 use super::history::Command;
 use super::state::Editor;
 
 impl Editor {
-    /// The selected dons and kats.
     fn picked_hits(&self) -> Vec<HitObject> {
         self.selected()
             .into_iter()
@@ -15,8 +10,7 @@ impl Editor {
             .collect()
     }
 
-    /// Makes the selected dons and kats fakes, or real again when they all are. Returns how many
-    /// changed and whether they are fakes now.
+    /// Toggles fake state on selected dons/kats; returns `(changed_count, are_now_fake)`.
     pub fn toggle_fake(&mut self) -> Result<(usize, bool), String> {
         if !self.is_tko() {
             return Err("fake notes need a .tko map".into());
@@ -26,8 +20,6 @@ impl Editor {
             return Err("select dons or kats first".into());
         }
         let on = !notes.iter().all(|o| o.fake);
-        // A fake becomes a note only where no note is (one note to a millisecond; of fakes
-        // stacked on one, the first).
         let mut made_real: std::collections::HashSet<i64> = std::collections::HashSet::new();
         let before: Vec<HitObject> = notes
             .into_iter()
@@ -44,7 +36,6 @@ impl Editor {
             .map(|o| {
                 let mut o = o.clone();
                 o.fake = on;
-                // A note goes by its time; a new fake too, until it is given a group.
                 o.group = None;
                 o
             })
@@ -55,7 +46,7 @@ impl Editor {
         Ok((n, on))
     }
 
-    /// How many of the selected notes are drawn over every effect, and how many are selected.
+    /// Returns `(above_count, total_selected)`.
     pub fn above_picked(&self) -> (usize, usize) {
         let picked = self.selected();
         let above = self
@@ -64,9 +55,7 @@ impl Editor {
         (above, picked.len())
     }
 
-    /// Draws the selected notes over every effect (a blackout, a flash, effects on all the
-    /// notes), or not again when they all are; one undo step. Returns how many changed and
-    /// whether they are drawn over now.
+    /// Toggles drawing selected notes above effects; returns `(changed_count, are_now_above)`.
     pub fn toggle_above(&mut self) -> Result<(usize, bool), String> {
         if !self.is_tko() {
             return Err("notes over the effects need a .tko map".into());
@@ -89,8 +78,7 @@ impl Editor {
         Ok((n, on))
     }
 
-    /// Adds a fake copy of each selected don and kat `beats` beats later (earlier below 0), where
-    /// no note is yet. The copies become the selection. Returns how many.
+    /// Adds fake copies `beats` beats from each selected don/kat; returns count added.
     pub fn add_fake_copies(&mut self, beats: f64) -> Result<usize, String> {
         if !self.is_tko() {
             return Err("fake notes need a .tko map".into());
@@ -100,17 +88,14 @@ impl Editor {
             return Err("select dons or kats first".into());
         }
         let mut made: Vec<HitObject> = Vec::new();
-        // A copy flies with its note's group (its path, its moves), as a copy should.
         let mut gimmick = self.chart.gimmick.clone();
         for o in &notes {
             let t = (o.time + beats * self.beat_at(o.time)).round();
-            // A copy goes on no note (it would only hide behind it); fakes stack freely.
             if t < 0.0 || self.occupied(t, false, |_| false) {
                 continue;
             }
             let mut f = HitObject::hit(t, o.taiko() == Taiko::Kat, o.big());
             f.fake = true;
-            // A copy of a fake with a group of its own goes in that group the same way.
             if o.fake && o.group.is_some() {
                 f.group = o.group;
                 made.push(f);
@@ -183,15 +168,12 @@ mod tests {
         let first = e.selected()[0].time;
         let g = e.gimmick().unwrap();
         assert!(g.is_above(first));
-        // Saved with the map and read back.
         let text = e.chart.to_text().unwrap();
         let back = Chart::parse_tko(&text).unwrap();
         assert!(back.gimmick.as_ref().unwrap().is_above(first));
-        // Moved, they stay over the effects where they went.
         assert!(e.move_selected(10.0, false));
         let g = e.gimmick().unwrap();
         assert!(g.is_above(first + 10.0) && !g.is_above(first));
-        // Toggled again, they are under the effects; undo puts them back over.
         assert_eq!(e.toggle_above().unwrap(), (2, false));
         assert!(e.gimmick().unwrap().above.is_empty());
         assert!(e.undo());
@@ -209,19 +191,15 @@ mod tests {
         pick(&mut e, 2);
         assert_eq!(e.toggle_fake().unwrap(), (2, true));
         let text = e.chart.to_text().unwrap();
-        // Out of the hit objects, into the gimmick, and drawn by the game as fakes.
         let map = crate::beatmap::from_text(&text).unwrap();
         assert_eq!(map.notes.len(), real - 2);
         assert_eq!(map.fakes.len(), 2);
-        // At the speed a real note there has, on the game's clock like the notes.
         assert_eq!(map.fakes[0].velocity, map.notes[0].velocity);
         assert_eq!(map.fakes[0].time, 1000.0 + crate::beatmap::OSU_TIMING_MS);
-        // Read back, they are notes flagged fake again.
         let back = Chart::parse_tko(&text).unwrap();
         assert_eq!(back.objects.iter().filter(|o| o.fake).count(), 2);
         assert!(back.gimmick.as_ref().unwrap().fakes.is_empty());
         assert_eq!(back.to_text().unwrap(), text, "read and written unchanged");
-        // Toggled again they are real, and undo brings the fakes back.
         assert_eq!(e.toggle_fake().unwrap(), (2, false));
         assert_eq!(hits(&e.chart.to_text().unwrap()), real);
         assert!(e.undo());
@@ -237,7 +215,6 @@ mod tests {
         assert!(e.selected().iter().all(|o| o.fake));
         let map = crate::beatmap::from_text(&e.chart.to_text().unwrap()).unwrap();
         assert_eq!(map.fakes.len(), n);
-        // A plain .osu has nowhere to keep them.
         let mut plain = Editor::new(Chart::parse(MAP), std::path::PathBuf::from("a.osu"));
         pick(&mut plain, 1);
         assert!(plain.toggle_fake().is_err());
@@ -251,7 +228,6 @@ mod tests {
             .unwrap()
             .to_string()
             + "[HitObjects]\r\n";
-        // A note every half beat for 16 beats (a 500 ms beat), dons and kats in turn.
         for k in 0..32 {
             text += &format!(
                 "256,192,{},1,{},0:0:0:0:\r\n",
@@ -277,10 +253,8 @@ mod tests {
                 .is_some()
         );
         assert!(e.selection.is_empty());
-        // Half a beat after each note is another note here, so no fake fits.
         let map = crate::beatmap::from_text(&e.chart.to_text().unwrap()).unwrap();
         assert_eq!(map.notes.len(), 32);
-        // Without notes there is nothing to show it on.
         let mut empty = tko();
         assert!(empty.motion_example(20_000.0).is_err());
     }
@@ -289,17 +263,14 @@ mod tests {
     fn any_number_of_fakes_stack_on_one_millisecond_and_on_a_note() {
         let mut e = tko();
         let note = e.chart.objects[0].time;
-        // Five fakes on the first note's millisecond, all kept; a second note there is refused.
         for k in 0..5 {
             assert!(e.place_note(note, k % 2 == 1, true).is_some());
         }
         assert!(e.place_note(note, false, false).is_none());
         let on_it = |e: &Editor| e.chart.objects.iter().filter(|o| o.time == note).count();
         assert_eq!(on_it(&e), 6);
-        // Saved and read back, every one of them is still there.
         let back = Chart::parse_tko(&e.chart.to_text().unwrap()).unwrap();
         assert_eq!(back.objects.iter().filter(|o| o.time == note).count(), 6);
-        // Fakes dragged elsewhere and back onto the stack go; the note never onto another note.
         let fakes: Vec<u64> = e
             .chart
             .objects
@@ -320,7 +291,6 @@ mod tests {
             .clone();
         e.selection = [second.id].into();
         assert!(!e.move_selected(note - second.time, false));
-        // Fakes made notes: only one may stand where no note is.
         assert!(e.place_note(note + 7.0, false, true).is_some());
         assert!(e.place_note(note + 7.0, true, true).is_some());
         e.selection = e
@@ -347,7 +317,6 @@ mod tests {
         e.selection = [fake].into();
         assert!(e.move_selected(40.0, false));
         let g = &e.gimmick().unwrap().groups[0];
-        // The note keeps its group, and the fake that was in it by its time goes on in it.
         assert_eq!(g.notes, vec![note, note + 40.0]);
     }
 
@@ -377,7 +346,6 @@ mod tests {
         assert_eq!(groups(&e), 1);
         assert_eq!(e.add_fake_copies(0.5), Ok(1));
         assert_eq!(groups(&e), 2, "the copy joins the group");
-        // The copy and its place in the group are one undo step.
         assert!(e.undo());
         assert_eq!(groups(&e), 1);
         assert!(e.chart.objects.iter().all(|o| !o.fake));

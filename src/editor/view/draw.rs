@@ -15,8 +15,6 @@ use crate::render::{accent, rgba};
 use crate::video::FRAME_VW;
 
 impl View {
-    // ---- drawing ----
-
     pub fn draw(&mut self, c: &mut Canvas, scroll_speed: f64, autoplay: crate::autoplay::Settings) {
         self.width = c.width;
         self.layout = Layout::new(c.width, self.mode, self.windowed());
@@ -56,12 +54,10 @@ impl View {
         self.draw_overlays(c);
     }
 
-    /// Button `b`, looking like what it is for (`look::look_of`).
     pub(super) fn button(&mut self, c: &mut Canvas, r: [f32; 4], label: &str, b: Btn, on: bool) {
         self.styled(c, r, label, b, on, look::look_of(b));
     }
 
-    /// A row of buttons from `x`, each as wide as its text. Returns where it ended.
     pub(super) fn row(
         &mut self,
         c: &mut Canvas,
@@ -79,7 +75,6 @@ impl View {
         x
     }
 
-    /// Like `row`, but a button that would pass `x + w` starts a new line. Returns the next y.
     pub(super) fn wrap_row(
         &mut self,
         c: &mut Canvas,
@@ -113,7 +108,7 @@ impl View {
             // Editor preview shows the chart's own SV without the player's scroll_speed setting.
             g.draw_playfield(c, 1.0);
             c.width = full;
-            // Clips the playfield made for itself (a glitch's slices) move with its shapes.
+            // Transform clip rects (such as glitch slices) along with the playfield shapes.
             c.transform_since(start, [0.0, 0.0], fw / FRAME_VW, fx, fy);
             c.clip_since(start, fx, fy, fw, fh);
         } else {
@@ -139,7 +134,6 @@ impl View {
         );
     }
 
-    /// When the earliest selected note is, if any is selected.
     pub(super) fn first_selected_time(&self) -> Option<f64> {
         self.selected_objects()
             .iter()
@@ -156,7 +150,6 @@ impl View {
             .collect()
     }
 
-    /// Grid lines in view: (time, 0 sub-beat / 1 beat / 2 bar).
     pub(super) fn grid(&self) -> Vec<(f64, u8)> {
         timing::grid_lines(
             &self.ed.chart.timing,
@@ -167,7 +160,6 @@ impl View {
         )
     }
 
-    /// The tools, in a column beside the timeline.
     pub(super) fn draw_palette(&mut self, c: &mut Canvas) {
         let [x, y, w, h] = self.layout.palette;
         c.round_rect(
@@ -237,7 +229,6 @@ impl View {
         let lane_top = y + RULER + STRIP;
         let cy = self.lane_cy();
         let fcy = self.fake_cy();
-        // The music under the notes (song time is chart time plus osu!'s offset).
         if let (Some(wave), true) = (&self.wave, self.wave_on) {
             wave.draw(
                 c,
@@ -247,16 +238,12 @@ impl View {
                 0.55,
             );
         }
-        // The fakes' row: fakes stack here, by themselves or on a note's millisecond, instead of
-        // over the notes.
         if let Some((ft, fb)) = self.fake_row() {
             c.rect(x + 1.0, ft, w - 2.0, fb - ft, rgba(0x1c1428, 0.55));
             c.rect(x + 1.0, ft, w - 2.0, 1.0, rgba(0x8a5cc4, 0.45));
             c.text(x + 4.0, ft + 2.0, 5.0, rgba(0xb48ae0, 0.75), tr!("FAKES"));
         }
-        // The ruler.
         c.rect(x + 1.0, y + 1.0, w - 2.0, RULER - 1.0, rgba(0x1a1a26, 1.0));
-        // Kiai.
         let pts = &self.ed.chart.timing;
         let first = pts.partition_point(|p| p.time <= from).saturating_sub(1);
         let mut kiai_from: Option<f64> = None;
@@ -294,7 +281,6 @@ impl View {
                 );
             }
         }
-        // Grid: bars and beats reach into the ruler.
         for (t, kind) in self.grid() {
             let gx = self.x_of(t);
             let (alpha, top) = match kind {
@@ -302,10 +288,9 @@ impl View {
                 1 => (0.32, y + RULER - 4.0),
                 _ => (0.13, lane_top),
             };
-            // Centred on its time, as the notes are: from `gx` it sat half a pixel right of them.
+            // Offset -0.5 to center 1px gridlines on the same x as notes.
             c.rect(gx - 0.5, top, 1.0, y + h - top - 1.0, rgba(0xffffff, alpha));
         }
-        // Ruler labels.
         let label_every = {
             let mut e = 1000.0;
             while e / self.ms_per_px < 90.0 {
@@ -320,9 +305,7 @@ impl View {
             c.text(lx + 3.0, y + 3.0, 5.5, rgba(0x9a9ab0, 1.0), &fmt_time(lt));
             lt += label_every;
         }
-        // Timing lines, in a strip of their own under the ruler.
         self.draw_strip(c);
-        // Bookmarks.
         for b in &self.ed.bookmarks {
             if *b < from || *b > to {
                 continue;
@@ -337,7 +320,6 @@ impl View {
             );
             c.rect(bx - 0.5, y + 1.0, 6.0, 5.0, rgba(0x4f9dff, 1.0));
         }
-        // The preview point: a green line and a P flag on the ruler.
         if let Some(p) = self.ed.preview_time().filter(|p| *p >= from && *p <= to) {
             let px = self.x_of(p);
             c.rect(
@@ -350,7 +332,6 @@ impl View {
             c.rect(px - 0.5, y + 1.0, 8.0, 7.0, rgba(PREVIEW_COL, 1.0));
             c.text(px + 1.5, y + 2.0, 5.5, rgba(0x0b1a10, 1.0), "P");
         }
-        // Effect marks (.tko).
         let marks: Vec<f64> = self
             .ed
             .gimmick()
@@ -376,7 +357,6 @@ impl View {
                 &format!("{}", i + 1),
             );
         }
-        // Notes.
         let objs = &self.ed.chart.objects;
         let first = objs.partition_point(|o| o.time < from - 60_000.0);
         let hovered = if inside(self.layout.timeline, self.mouse.0, self.mouse.1)
@@ -387,7 +367,6 @@ impl View {
         } else {
             None
         };
-        // While a box is being dragged, what it covers shows as selected already.
         let boxed = match self.drag {
             Drag::Box {
                 from,
@@ -410,7 +389,6 @@ impl View {
             _ => None,
         };
         let gimmick = self.ed.gimmick();
-        // How many fakes share each millisecond in sight, for the count over a stack.
         let mut stacks: std::collections::HashMap<i64, Vec<u64>> = std::collections::HashMap::new();
         for o in objs[first..]
             .iter()
@@ -459,8 +437,6 @@ impl View {
                     };
                     c.capsule([ox, ex], cy, r * 0.8, rgba(col, 0.9), outline, lw);
                     c.circle(ox, cy, r, rgba(col, 1.0), outline, lw);
-                    // The handle that stretches it: faint on every long note, bright when
-                    // selected or when the pointer is on it (or dragging it).
                     let grabbed = tail_hot == Some(o.id);
                     let (w, a) = if grabbed {
                         (5.0, 1.0)
@@ -473,12 +449,10 @@ impl View {
                     c.rect(ex - w / 2.0, cy - r * 0.8, w, r * 1.6, rgba(col, a));
                 }
                 _ if o.fake => {
-                    // A fake: hollow, in its colour, with an F in it; a stack shows its count.
                     let col = if o.taiko() == Taiko::Kat { KAT } else { DON };
                     c.circle(ox, cy, r, rgba(col, 0.25), outline, lw);
                     c.ring(ox, cy, r - 1.5, rgba(col, 1.0), 1.5);
                     c.text_centered(ox, cy - 2.5, 5.0, rgba(0xffffff, 0.9), "F");
-                    // Which one of the stack is picked (2/3), else how many it has (x3).
                     let key = o.time as i64;
                     if let Some(list) = stacks.get(&key)
                         && list.len() > 1
@@ -497,7 +471,6 @@ impl View {
                     c.circle(ox, cy, r, rgba(col, 1.0), outline, lw);
                 }
             }
-            // Drawn over every effect: a white dot over it.
             if gimmick.is_some_and(|g| g.is_above(o.time)) {
                 c.circle(
                     ox,
@@ -509,7 +482,6 @@ impl View {
                 );
             }
         }
-        // The ghost of what a click would place.
         let (mx, my) = self.mouse;
         let in_lane = inside(self.layout.timeline, mx, my) && my > y + RULER + STRIP;
         let fake_ghost = self.in_fake_row(my);
@@ -583,7 +555,6 @@ impl View {
         {
             let (xa, xb) = (self.x_of(from), self.x_of(to));
             let (a, b) = (xa.min(xb).max(x), xa.max(xb).min(x + w));
-            // The rows it covers: the notes', the fakes' or both.
             let (real, fake) = self.box_kinds(y0, self.mouse.1);
             let split = self.fake_row().map_or(y + h - 1.0, |r| r.0);
             let top = if real { lane_top } else { split };
@@ -613,14 +584,10 @@ impl View {
                 &tr!("{} ({beats:.2} beats)", fmt_time(to); beats),
             );
         }
-        // The group the Motion page shapes, under its notes.
         self.draw_group_on_timeline(c, x, y + h);
-        // The others in a mapping session.
         self.draw_collab_timeline(c, [x, y, w, h], cy);
-        // The playhead.
         let px = self.x_of(self.ed.time);
         c.rect(px - 0.75, y + 1.0, 1.5, h - 2.0, rgba(0xffffff, 1.0));
-        // Why we can't place notes here, in plain sight over the lane (and the playhead).
         self.draw_rights_card(c, [x, y, w, h]);
         c.clip_since(start, x, y, w, h);
         self.tips.push((
@@ -632,7 +599,6 @@ impl View {
         ));
     }
 
-    /// A drumroll or denden being drawn out: where it starts, and whether it's a denden.
     pub(super) fn placing(&self) -> Option<(f64, bool)> {
         match self.drag {
             Drag::Place { start, swell, .. } => Some((start, swell)),
@@ -640,7 +606,6 @@ impl View {
         }
     }
 
-    /// The SV graph's vertical range: log scale, wide enough for what's in view.
     pub(super) fn graph_range(&self) -> (f64, f64) {
         if let Some(r) = self.g_frozen {
             return r;
@@ -663,7 +628,6 @@ impl View {
         (lo / 1.15, hi * 1.15)
     }
 
-    /// The part of the graph values are drawn in: the top strip holds its buttons and hint.
     pub(in crate::editor) fn plot(&self) -> (f32, f32) {
         let [_, y, _, h] = self.layout.graph;
         (y + h - 4.0, h - 22.0)
@@ -705,7 +669,6 @@ impl View {
         } else {
             GREEN_LINE
         };
-        // 1.0x and the round multiples, or the quarters of the volume.
         let marks: &[f64] = if volume {
             &[25.0, 50.0, 75.0]
         } else {
@@ -729,7 +692,6 @@ impl View {
                 c.text(x + 3.0, ly - 8.0, 6.0, rgba(0x6a6a80, 1.0), &label);
             }
         }
-        // The value as the game reads it: a step at each line.
         let (from, to) = (self.view_start, self.view_end());
         let pts = &self.ed.chart.timing;
         let first = pts.partition_point(|p| p.time <= from).saturating_sub(1);
@@ -769,7 +731,6 @@ impl View {
             1.5,
             rgba(line_col, 0.9),
         );
-        // The lines themselves.
         let picked: std::collections::HashSet<u64> = self.selected_lines().into_iter().collect();
         for p in pts[first..].iter().take_while(|p| p.time <= to) {
             if p.time < from {

@@ -1,7 +1,3 @@
-//! What the editor does to a chart: placing, selecting, moving and copying notes, and editing
-//! timing lines. Every change is one `Command` through the history, so it can be undone, and
-//! every time it writes is a whole millisecond the way stable's editor writes it.
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -13,55 +9,36 @@ use super::timing;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
     Select,
-    /// A don or a kat (see `Editor::kat`).
     Note,
     Roll,
-    /// A swell, which stable calls a spinner or denden.
     Swell,
 }
 
 pub struct Editor {
     pub chart: Chart,
     pub history: History,
-    /// Where the chart saves to.
     pub path: PathBuf,
-    /// Selected hit objects, by id.
     pub selection: BTreeSet<u64>,
-    /// The playhead (map ms).
+    /// Playhead position in map ms.
     pub time: f64,
-    /// Beat division the grid and placement snap to.
+    /// Beat division denominator for grid and placement snapping.
     pub snap: u32,
     pub tool: Tool,
-    /// Place the finisher version of a note.
     pub big: bool,
-    /// The next note placed is a kat (a don otherwise).
     pub kat: bool,
-    /// Bookmarked moments (map ms, sorted), kept in the file's `[Editor]` section like stable's.
+    /// Sorted bookmarked moments in map ms.
     pub bookmarks: Vec<f64>,
-    /// The background picture changed since the last save (it isn't an undo step: the picture
-    /// is copied into the folder at once).
     background_changed: bool,
     clipboard: Vec<HitObject>,
-    /// Timing lines copied, with their times relative to the first.
     line_clipboard: Vec<TimingPoint>,
-    /// The gimmick tools' settings.
     pub gimmick: GimmickConfig,
-    /// The timing the gimmick tools read BPM and SV from: the chart as it was before any gimmick
-    /// (taken at first use; see `Editor::reset_base`).
+    /// Timing before any gimmick was applied (captured on first use; see `Editor::reset_base`).
     pub base: Option<Vec<TimingPoint>>,
-    /// Read the chart's SV as the curves it was drawn with (ramps between notes) rather than as
-    /// osu! steps, for the anti-barline wall.
     pub sv_curves: bool,
-    /// A change to a red line's time or BPM carries the notes and green lines of its section
-    /// along (stable's "Move already placed notes when changing the offset/BPM").
     pub follow_timing: bool,
-    /// The file name (without extension) the metadata gave when the file was opened or last
-    /// renamed: a save moves the file once the names in it make a different one.
     pub(super) named: String,
 }
 
-/// The file name (without extension) `chart`'s metadata gives a difficulty, as a new map is
-/// named: the artist and title in their own script, the romanised ones when those are empty.
 pub(super) fn named_by(chart: &Chart) -> String {
     let get = |key: &str| {
         chart
@@ -78,7 +55,6 @@ pub(super) fn named_by(chart: &Chart) -> String {
     )
 }
 
-/// Whether `a` and `b` are one file (a name differing only in case, on a system that ignores it).
 fn same_file(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
@@ -86,9 +62,6 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// The name the picture at `from` takes in the map's folder `dir`: its own (without the commas
-/// and quotes the background event can't hold), unless another file has it; then `name 2.png`
-/// and so on. A file with the same bytes (or `from` itself) is used as it is.
 fn folder_name_for(from: &Path, dir: &Path) -> Result<String, String> {
     let file = from
         .file_name()
@@ -154,9 +127,7 @@ impl Editor {
         self.history.modified() || self.background_changed
     }
 
-    /// Writes the chart to its file. When the artist, title, mapper or difficulty name changed
-    /// since the file was opened, the file then takes the name they give (`path` follows).
-    /// `Ok(Some(why))`: saved, but the file kept its old name.
+    /// Saves the chart and renames the file if metadata changed; `Ok(Some(reason))` if saved under the old name.
     pub fn save(&mut self) -> Result<Option<String>, String> {
         self.chart.save(&self.path, true)?;
         self.history.mark_saved();
@@ -164,7 +135,6 @@ impl Editor {
         Ok(self.follow_name().err())
     }
 
-    /// Moves the saved file to the name its metadata gives, once that changed.
     fn follow_name(&mut self) -> Result<(), String> {
         let named = named_by(&self.chart);
         if named == self.named {
@@ -190,7 +160,6 @@ impl Editor {
         }
         std::fs::rename(&self.path, &target)
             .map_err(|e| format!("can't rename the file to {file}: {e}"))?;
-        // Keep the backup beside the renamed chart.
         let (bak, new_bak) = (
             super::chart::backup_of(&self.path),
             super::chart::backup_of(&target),
@@ -203,10 +172,7 @@ impl Editor {
         Ok(())
     }
 
-    // ---- the preview point ----
-
-    /// Where song select plays the song from (`[General] PreviewTime`, ms); `None` when it isn't
-    /// set (osu! writes -1, and the game picks a point itself).
+    /// `[General] PreviewTime` in ms, or `None` if unset (`-1` in `.osu`).
     pub fn preview_time(&self) -> Option<f64> {
         self.chart
             .get_key("General", "PreviewTime")
@@ -214,8 +180,7 @@ impl Editor {
             .filter(|t| t.is_finite() && *t >= 0.0)
     }
 
-    /// Sets the preview point to `t` (a whole ms, as osu! writes it), or clears it (`None`):
-    /// one undo step. False when nothing changed.
+    /// Sets preview time to `t` ms (rounded) or clears it (`None` -> `-1`); returns `false` if unchanged.
     pub fn set_preview(&mut self, t: Option<f64>) -> bool {
         let after = match t {
             Some(t) if t.is_finite() => (t.max(0.0).round() as i64).to_string(),
@@ -244,16 +209,11 @@ impl Editor {
         true
     }
 
-    // ---- the background picture ----
-
-    /// The background picture's file name, if the map has one.
     pub fn background(&self) -> Option<String> {
         self.chart.background()
     }
 
-    /// Copies the picture at `from` into the map's folder and makes it the background. A file of
-    /// that name already there with other contents is kept: the copy gets a name of its own.
-    /// Returns the name it has in the folder.
+    /// Copies `from` into the map's folder (deduplicating the filename) and sets it as the background; returns the folder filename.
     pub fn set_background_from(&mut self, from: &Path) -> Result<String, String> {
         let dir = self
             .path
@@ -272,7 +232,6 @@ impl Editor {
         Ok(name)
     }
 
-    /// Takes the background away (the picture stays in the folder). False when there was none.
     pub fn clear_background(&mut self) -> bool {
         if self.chart.background().is_none() {
             return false;
@@ -282,9 +241,6 @@ impl Editor {
         true
     }
 
-    // ---- bookmarks ----
-
-    /// Re-reads `self.bookmarks` from `[Editor] Bookmarks` on `self.chart`.
     pub fn sync_bookmarks(&mut self) {
         self.bookmarks = parse_bookmarks(&self.chart);
     }
@@ -305,7 +261,6 @@ impl Editor {
         self.sync_bookmarks();
     }
 
-    /// Bookmarks the moment `t`; false when it already is.
     pub fn add_bookmark(&mut self, t: f64) -> bool {
         let t = t.round();
         if self.bookmarks.contains(&t) {
@@ -318,7 +273,6 @@ impl Editor {
         true
     }
 
-    /// Removes the bookmark nearest `t` within `reach` ms.
     pub fn remove_bookmark(&mut self, t: f64, reach: f64) -> bool {
         let near = self
             .bookmarks
@@ -342,9 +296,6 @@ impl Editor {
         self.bookmarks.iter().find(|b| **b > t + 1.0).copied()
     }
 
-    // ---- the grid ----
-
-    /// The millisecond a click at `t` lands on with the current snap.
     pub fn snapped(&self, t: f64) -> f64 {
         timing::snapped_ms(&self.chart.timing, t, self.snap) as f64
     }
@@ -353,10 +304,8 @@ impl Editor {
         self.chart.slider_multiplier()
     }
 
-    /// Where an object ends, by the timing in force at its start.
     pub fn end_of(&self, o: &HitObject) -> f64 {
-        // Only rolls and swells have a length; skipping the timing lookups for the rest keeps this
-        // cheap enough to call for every note on every frame.
+        // Skip timing lookups for circles so per-frame calls stay cheap.
         if !matches!(o.taiko(), Taiko::Roll | Taiko::Swell) {
             return o.time;
         }
@@ -367,11 +316,7 @@ impl Editor {
         )
     }
 
-    // ---- placing ----
-
-    /// Whether something already stands where an object of the kind `fake` says would go on
-    /// `t`'s millisecond, other than those `skip` names. Only notes block: a millisecond holds
-    /// one note, and any number of fakes on top of it or by themselves.
+    /// True if a real note occupies `t`'s ms (ignoring `skip`); fake notes always return `false`.
     pub fn occupied(&self, t: f64, fake: bool, skip: impl Fn(u64) -> bool) -> bool {
         if fake {
             return false;
@@ -383,14 +328,11 @@ impl Editor {
             .any(|o| !o.fake && !skip(o.id))
     }
 
-    /// Puts a don or kat at `t` (made whole by the caller's snap). Nothing is put where a note
-    /// already stands.
     pub fn place_hit(&mut self, t: f64, kat: bool) -> Option<u64> {
         self.place_note(t, kat, false)
     }
 
-    /// Puts a don or kat (`fake`: a fake one, only in a `.tko` map) at `t`, made whole. A note
-    /// doesn't go where a note stands; a fake goes anywhere, as many to a millisecond as wanted.
+    /// Places a real or fake note (`.tko` only for fake) at `t` ms; returns `None` if invalid or occupied.
     pub fn place_note(&mut self, t: f64, kat: bool, fake: bool) -> Option<u64> {
         let t = t.round();
         if t < 0.0 || (fake && !self.is_tko()) || self.occupied(t, fake, |_| false) {
@@ -401,7 +343,7 @@ impl Editor {
         Some(self.run_insert(o))
     }
 
-    /// Puts a drumroll from `start` to `end` (made whole), at the velocity in force at its start.
+    /// Places a drumroll from `start` to `end` ms using the SV at `start`; returns `None` if invalid or occupied.
     pub fn place_roll(&mut self, start: f64, end: f64) -> Option<u64> {
         let (start, end) = (start.round(), end.round());
         if start < 0.0 || end <= start || self.occupied(start, false, |_| false) {
@@ -428,18 +370,12 @@ impl Editor {
     fn run_insert(&mut self, o: HitObject) -> u64 {
         self.history
             .run(&mut self.chart, Command::InsertObjects(vec![o]));
-        // The one just made took the last id handed out (in a mapping session others' ids can
-        // be higher).
+        // In a mapping session other clients' assigned ids can be higher.
         let id = self.chart.next_id() - 1;
         self.selection = BTreeSet::from([id]);
         id
     }
 
-    // ---- sounds ----
-
-    /// Toggles a hitsound bit (whistle, finish, clap) on the selected notes: all of them get it
-    /// unless they all have it already. With nothing selected it flips what the next note placed
-    /// gets instead. Returns whether the bit ended up on.
     pub fn toggle_sound(&mut self, bit: i32) -> bool {
         let before: Vec<HitObject> = self
             .selected()
@@ -466,8 +402,6 @@ impl Editor {
         on
     }
 
-    /// Flips what the next note placed gets: big for the finish bit, kat for the others. Returns
-    /// whether it ended up on.
     pub fn toggle_next_sound(&mut self, bit: i32) -> bool {
         if bit == super::chart::SOUND_FINISH {
             self.big = !self.big;
@@ -478,10 +412,6 @@ impl Editor {
         }
     }
 
-    /// Makes the selected notes kats, or dons when they all are kats already. In the file a kat
-    /// is a whistle or a clap (they look and play the same): a kat keeps the one it has, a new
-    /// one gets a whistle, and a don loses both. Drumrolls and dendens are left alone. With no
-    /// note selected it flips what the next note placed is. Returns whether they ended up kats.
     pub fn toggle_kat(&mut self) -> bool {
         use super::chart::{SOUND_CLAP, SOUND_WHISTLE};
         let notes: Vec<HitObject> = self
@@ -512,9 +442,6 @@ impl Editor {
         on
     }
 
-    /// Gives the note `id` the look of what the next note placed gets (kat or don, big or not).
-    /// Returns whether it changed: drumrolls and dendens are left alone, and so is a note that
-    /// already looks like that (a clap kat stays a clap kat).
     pub fn recolour(&mut self, id: u64) -> bool {
         use super::chart::{SOUND_CLAP, SOUND_FINISH, SOUND_WHISTLE};
         let Some(o) = self.chart.object(id).cloned() else {
@@ -542,8 +469,6 @@ impl Editor {
         true
     }
 
-    // ---- selecting ----
-
     pub fn select_all(&mut self) {
         self.selection = self.chart.objects.iter().map(|o| o.id).collect();
     }
@@ -552,14 +477,11 @@ impl Editor {
         self.selection.clear();
     }
 
-    /// Selects what starts in `from..=to`; `add` keeps what was selected.
     #[cfg(test)]
     pub fn select_range(&mut self, from: f64, to: f64, add: bool) {
         self.select_range_of(from, to, add, true, true);
     }
 
-    /// Selects the notes (`notes`) and the fakes (`fakes`) starting in `from..=to`; `add` keeps
-    /// what was selected.
     pub fn select_range_of(&mut self, from: f64, to: f64, add: bool, notes: bool, fakes: bool) {
         let (from, to) = (from.min(to), from.max(to));
         if !add {
@@ -590,8 +512,6 @@ impl Editor {
             .collect()
     }
 
-    // ---- changing what's selected ----
-
     pub fn delete_selected(&mut self) -> usize {
         let gone = self.selected();
         let n = gone.len();
@@ -603,8 +523,7 @@ impl Editor {
         n
     }
 
-    /// Moves the selection `delta` ms (made whole), refusing to push anything before 0.
-    /// `drag`: the step of a drag still going on, folded into one undo.
+    /// Moves selected objects by `delta` ms (rounded; rejects `< 0` ms or real-note collisions); `drag` coalesces undo.
     pub fn move_selected(&mut self, delta: f64, drag: bool) -> bool {
         let before = self.selected();
         let delta = delta.round();
@@ -613,8 +532,6 @@ impl Editor {
             return false;
         }
         let after: Vec<HitObject> = before.iter().map(|o| o.shifted(delta)).collect();
-        // A note never onto another note's millisecond, as placing and pasting refuse it too
-        // (fakes go anywhere).
         if after
             .iter()
             .any(|o| self.occupied(o.time, o.fake, |id| self.selection.contains(&id)))
@@ -625,10 +542,7 @@ impl Editor {
         true
     }
 
-    /// Puts each selected object on the nearest line of the grid it is already on (the coarsest
-    /// division that fits), the way stable's editor writes it. An object on no grid within a
-    /// couple of milliseconds was put there on purpose and stays; so does one that would land on
-    /// another's millisecond. Returns how many moved.
+    /// Resnaps selected objects onto their coarsest matching grid line, returning how many moved.
     pub fn resnap_selected(&mut self) -> usize {
         let before = self.selected();
         let mut taken: std::collections::HashSet<(i64, bool)> = self
@@ -659,7 +573,6 @@ impl Editor {
         n
     }
 
-    /// Makes the selected notes kat (`Some(true)`) or don, and big or small.
     #[cfg(test)]
     pub fn retype_selected(&mut self, kat: Option<bool>, big: Option<bool>) {
         let before: Vec<HitObject> = self
@@ -671,7 +584,6 @@ impl Editor {
             .iter()
             .map(|o| {
                 let mut o = o.clone();
-                // Kat is a whistle or a clap, don neither (the finisher bit is kept apart).
                 if let Some(kat) = kat {
                     o.sound &= !(super::chart::SOUND_WHISTLE | super::chart::SOUND_CLAP);
                     if kat {
@@ -692,7 +604,6 @@ impl Editor {
         }
     }
 
-    /// Flips each selected note between don and kat.
     pub fn flip_selected(&mut self) {
         let before: Vec<HitObject> = self
             .selected()
@@ -716,12 +627,11 @@ impl Editor {
         }
     }
 
-    /// Gives a roll or swell a new end (made whole).
+    /// Sets a roll or swell's end time in ms (clamped to at least one snap step and before the next note).
     pub fn set_end(&mut self, id: u64, end: f64, drag: bool) -> bool {
         let Some(before) = self.chart.object(id).cloned() else {
             return false;
         };
-        // At least one snap step long, and never over the next note.
         let step = timing::step(&self.chart.timing, before.time, true, self.snap);
         let mut end = end.round().max(step.round());
         if let Some(next) = self
@@ -764,7 +674,6 @@ impl Editor {
         self.history.end_drag();
     }
 
-    /// Moves the selection one snap division along the grid (`J`/`K` in stable).
     pub fn nudge_selected(&mut self, forward: bool) -> bool {
         let Some(first) = self.selected().first().map(|o| o.time) else {
             return false;
@@ -773,8 +682,7 @@ impl Editor {
         self.move_selected(to - first, false)
     }
 
-    /// Copies the selection to start one measure after its last object (`Ctrl+D`). The copies
-    /// become the selection. Returns how many were made.
+    /// Clones the selection one measure after its end, selecting and returning the count of copies.
     pub fn clone_selected(&mut self) -> usize {
         let list = self.selected();
         let (Some(first), Some(last)) = (list.first(), list.last()) else {
@@ -796,7 +704,7 @@ impl Editor {
         n
     }
 
-    /// Mirrors the selection in time inside the span it covers (`Ctrl+G`).
+    /// Mirrors selected objects in time within their span, returning the count changed.
     pub fn reverse_selected(&mut self) -> Result<usize, String> {
         let before = self.selected();
         if before.len() < 2 {
@@ -825,14 +733,11 @@ impl Editor {
         Ok(n)
     }
 
-    // ---- clipboard ----
-
     pub fn copy(&mut self) -> usize {
         let mut list = self.selected();
         let Some(first) = list.first().map(|o| o.time) else {
             return 0;
         };
-        // Kept relative to the first, so it can land anywhere.
         list = list.iter().map(|o| o.shifted(-first)).collect();
         self.clipboard = list;
         self.clipboard.len()
@@ -844,15 +749,13 @@ impl Editor {
         n
     }
 
-    /// Pastes the clipboard with its first note at `t` (made whole), skipping any note that would
-    /// land on one already there. The pasted notes become the selection.
+    /// Pastes the clipboard starting at `t` ms, skipping collisions and returning the count pasted.
     pub fn paste(&mut self, t: f64) -> usize {
         let t = t.round();
         let mut made: Vec<HitObject> = Vec::new();
         for o in &self.clipboard {
             let mut n = o.shifted(t);
             n.id = 0;
-            // A plain .osu has nowhere to keep fakes: they come in as notes.
             n.fake &= self.chart.gimmick.is_some();
             if n.time >= 0.0
                 && !self.occupied(n.time, n.fake, |_| false)
@@ -867,14 +770,11 @@ impl Editor {
         let n = made.len();
         self.history
             .run(&mut self.chart, Command::InsertObjects(made));
-        // The newest ids are the pasted ones.
         let mut ids: Vec<u64> = self.chart.objects.iter().map(|o| o.id).collect();
         ids.sort_unstable();
         self.selection = ids[ids.len() - n..].iter().copied().collect();
         n
     }
-
-    // ---- timing lines ----
 
     pub fn add_red(&mut self, t: f64, bpm: f64) -> Result<u64, String> {
         if !bpm.is_finite() || bpm <= 0.0 {
@@ -890,7 +790,6 @@ impl Editor {
         self.run_timing(p)
     }
 
-    /// A green line at `t`, taking its hitsound settings and kiai from the line in force.
     pub fn add_green(&mut self, t: f64, sv: f64) -> Result<u64, String> {
         if !sv.is_finite() || sv <= 0.0 {
             return Err("slider velocity must be positive".into());
@@ -907,13 +806,11 @@ impl Editor {
     }
 
     fn run_timing(&mut self, p: TimingPoint) -> Result<u64, String> {
-        // Checked now so a bad line is taken back rather than discovered at save.
         self.history.run_checked(
             &mut self.chart,
             Command::InsertTiming(vec![p]),
             Chart::validate,
         )?;
-        // The new line took the last id handed out.
         Ok(self.chart.next_id() - 1)
     }
 
@@ -938,7 +835,6 @@ impl Editor {
         Ok(())
     }
 
-    /// Removes a line, keeping at least one red one.
     pub fn delete_timing(&mut self, id: u64) -> Result<(), String> {
         let p = self.chart.timing_point(id).cloned().ok_or("no such line")?;
         if p.is_red() && self.chart.timing.iter().filter(|q| q.is_red()).count() == 1 {
@@ -949,8 +845,7 @@ impl Editor {
         Ok(())
     }
 
-    /// Edits several timing lines as one undo step (`drag`: a step of a drag still going on).
-    /// `change` is told each line before it is changed. A line it makes invalid refuses the lot.
+    /// Edits timing points `ids` as one undo step (`drag` coalesces); aborts all if any becomes invalid.
     pub fn edit_timings(
         &mut self,
         ids: &[u64],
@@ -984,7 +879,7 @@ impl Editor {
         Ok(())
     }
 
-    /// Removes timing lines as one step, never the last red one.
+    /// Removes timing points `ids` as one undo step (refuses removing the last red line) and returns the count removed.
     pub fn delete_timings(&mut self, ids: &[u64]) -> Result<usize, String> {
         let gone: Vec<TimingPoint> = self
             .chart
@@ -1024,13 +919,11 @@ impl Editor {
         self.line_clipboard.len()
     }
 
-    /// Whether lines were copied to paste.
     pub fn has_copied_lines(&self) -> bool {
         !self.line_clipboard.is_empty()
     }
 
-    /// Puts the copied lines down with the first at `t`; a line that would share a time with one
-    /// already there is skipped. Returns how many went in.
+    /// Pastes copied timing lines starting at `t` ms, skipping same-type timestamps and returning the count pasted.
     pub fn paste_lines(&mut self, t: f64) -> Result<usize, String> {
         let t = t.round();
         let mut made: Vec<TimingPoint> = Vec::new();
@@ -1059,7 +952,7 @@ impl Editor {
         Ok(n)
     }
 
-    /// Removes the line starting at `t` (within a millisecond); the last one there when two share it.
+    /// Removes the last timing line within 1 ms of `t`.
     pub fn delete_timing_at(&mut self, t: f64) -> Result<(), String> {
         let id = self
             .chart
@@ -1124,10 +1017,8 @@ mod tests {
     #[test]
     fn a_click_lands_on_the_millisecond_stable_would_write() {
         let mut e = editor();
-        // 1/4 of a 500 ms beat is 125 ms; a click near 1126 snaps to 1125.
         e.snap = 4;
         assert_eq!(e.snapped(1126.0), 1125.0);
-        // On a beat length that isn't a whole number of ms, the grid position truncates down.
         let mut e = Editor::new(
             Chart::parse(
                 "osu file format v14\n[TimingPoints]\n0,315.789,4,1,0,100,1,0\n[HitObjects]\n256,192,500,1,0\n",
@@ -1157,14 +1048,12 @@ mod tests {
     #[test]
     fn a_placed_roll_lasts_exactly_as_long_as_it_was_dragged() {
         let mut e = editor();
-        // From 5000, under the 2x SV in force from 4000.
         for end in [5100.0, 5250.0, 5777.0, 7000.0] {
             let id = e.place_roll(5000.0, end).unwrap();
             let o = e.chart.object(id).unwrap().clone();
             assert_eq!(e.end_of(&o), end, "length {:?}", o.length());
             e.undo();
         }
-        // And the game agrees: it reads the saved chart back with the same end.
         let id = e.place_roll(5000.0, 6000.0).unwrap();
         let map = crate::beatmap::parse_raw(&e.chart.to_text().unwrap());
         let roll = map.notes.iter().find(|n| n.time == 5000.0).unwrap();
@@ -1230,7 +1119,6 @@ mod tests {
         e.select_range(1000.0, 2000.0, false);
         e.retype_selected(Some(true), None);
         assert!(e.chart.objects[..3].iter().all(|o| o.taiko() == Taiko::Kat));
-        // The finisher bit on the third stays.
         assert!(e.chart.objects[2].big() && !e.chart.objects[0].big());
         e.retype_selected(None, Some(true));
         assert!(e.chart.objects[..3].iter().all(|o| o.big()));
@@ -1248,7 +1136,6 @@ mod tests {
         assert_eq!(e.paste(3000.0), 3);
         assert_eq!(e.selection.len(), 3);
         assert_eq!(times(&e)[3..6], [2500.0, 3000.0, 3500.0].map(|t| t));
-        // 4000 is where the first paste's last note already stands: that one is skipped.
         assert_eq!(e.paste(4000.0), 2);
         assert_eq!(e.paste(4000.0), 0);
         let kinds: Vec<Taiko> = e
@@ -1352,7 +1239,6 @@ mod tests {
             PathBuf::from("t"),
         );
         e.chart.objects.clear();
-        // 120 BPM from 1000: a gridline every 125 ms at 1/4. 1251 is a ms off, 1380 is nowhere.
         e.chart.insert_object(HitObject::hit(1251.0, false, false));
         e.chart.insert_object(HitObject::hit(1380.0, true, false));
         e.chart.insert_object(HitObject::hit(1500.0, false, false));
@@ -1370,11 +1256,9 @@ mod tests {
     fn a_sound_toggles_on_the_selection_or_on_the_next_note() {
         use super::super::chart::{SOUND_FINISH, SOUND_WHISTLE};
         let mut e = editor();
-        // Nothing selected: the next note.
         assert!(e.toggle_sound(SOUND_WHISTLE) && e.kat);
         assert!(e.toggle_sound(SOUND_FINISH) && e.big);
         assert!(!e.toggle_sound(SOUND_WHISTLE) && !e.kat);
-        // A selection where only some have it: all get it, then none.
         e.selection = e.chart.objects.iter().take(2).map(|o| o.id).collect();
         let had = e.chart.objects[1].sound & SOUND_WHISTLE != 0;
         assert!(e.toggle_sound(SOUND_WHISTLE));
@@ -1406,7 +1290,6 @@ mod tests {
             .map(|o| o.id)
             .collect();
         assert_eq!(circles.len(), 3);
-        // A clap kat, a whistle kat and a don.
         for (id, sound) in circles.iter().zip([SOUND_CLAP, SOUND_WHISTLE, 0]) {
             let o = e.chart.objects.iter_mut().find(|o| o.id == *id).unwrap();
             o.sound = sound;
@@ -1418,15 +1301,12 @@ mod tests {
                 .collect()
         };
         e.selection = circles.iter().copied().collect();
-        // Not all are kats: the don becomes one, and the kats keep the sound they had.
         assert!(e.toggle_kat());
         assert_eq!(look(&e), [SOUND_CLAP, SOUND_WHISTLE, SOUND_WHISTLE]);
-        // All are kats: all become dons, the clap one too.
         assert!(!e.toggle_kat());
         assert_eq!(look(&e), [0, 0, 0]);
         assert!(e.undo());
         assert_eq!(look(&e), [SOUND_CLAP, SOUND_WHISTLE, SOUND_WHISTLE]);
-        // With nothing selected it is the note in hand.
         e.selection.clear();
         assert!(e.toggle_kat() && e.kat);
     }
@@ -1476,7 +1356,6 @@ mod tests {
         assert_eq!(e.reverse_selected().unwrap(), before.len());
         let after = times(&e);
         assert_eq!(after.len(), before.len());
-        // The first note is now where the last one ended, and the kinds are in the opposite order.
         let rev: Vec<_> = e.chart.objects.iter().map(|o| o.taiko()).collect();
         assert_eq!(rev, kinds.iter().rev().copied().collect::<Vec<_>>());
         assert!(e.undo());
@@ -1497,7 +1376,6 @@ mod tests {
         e.selection = e.chart.objects.iter().take(2).map(|o| o.id).collect();
         assert_eq!(e.clone_selected(), 2);
         assert_eq!(e.chart.objects.len(), n + 2);
-        // 1500 + a 4/4 measure of 500 ms beats = 3500, a first at 1000 + that gap.
         let t = times(&e);
         assert!(t.contains(&3500.0), "{t:?}");
         assert_eq!(e.selection.len(), 2, "the copies are selected");
@@ -1514,7 +1392,6 @@ mod tests {
         assert_eq!(e.chart.objects[0].time, 1125.0);
         assert!(e.nudge_selected(false));
         assert_eq!(e.chart.objects[0].time, 1000.0);
-        // The green line at 4000.
         assert!(e.delete_timing_at(4000.0).is_ok());
         assert!(e.delete_timing_at(4000.0).is_err());
         assert_eq!(e.chart.timing.len(), 1);

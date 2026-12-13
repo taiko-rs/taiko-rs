@@ -1,6 +1,3 @@
-//! What is drawn over the editor: tooltips, the "unsaved changes" question, the shortcut sheet, the
-//! first-run tour.
-
 use std::time::Duration;
 
 use super::chrome::{DIM, WARN, wrap};
@@ -8,8 +5,6 @@ use super::cmd::{BINDS, Cmd, Mode};
 use super::{Btn, Layout, Modal, View, inside};
 use crate::hit::Canvas;
 use crate::render::{accent, rgba};
-
-// ---- the tour ----
 
 #[derive(Clone, Copy)]
 enum At {
@@ -173,7 +168,7 @@ fn steps() -> [Step; 14] {
 }
 
 impl View {
-    /// True once, when the tour has been finished or skipped (the screen then remembers that).
+    /// Returns `true` once when the tour finishes or is skipped.
     pub fn take_tour_ended(&mut self) -> bool {
         std::mem::take(&mut self.tour_ended)
     }
@@ -204,8 +199,6 @@ impl View {
         }
     }
 
-    // ---- tooltips ----
-
     pub(super) fn draw_tip(&mut self, c: &mut Canvas) {
         if self.menu.is_some()
             || self.modal.is_some()
@@ -220,7 +213,7 @@ impl View {
             return;
         }
         let (mx, my) = self.mouse;
-        // Over the session's window, only its own tips: never those of what it covers.
+        // Restrict hit testing to the session panel's own tips when hovering over it.
         let from = if self.over_session_panel() {
             self.panel_tips_from.min(self.tips.len())
         } else {
@@ -260,9 +253,6 @@ impl View {
         }
     }
 
-    // ---- overlays ----
-
-    /// Everything that goes over the screen, in the order it stacks.
     pub(super) fn draw_overlays(&mut self, c: &mut Canvas) {
         self.draw_menu_drop(c);
         self.draw_session_window(c);
@@ -314,8 +304,6 @@ impl View {
         c.rect(0.0, 0.0, c.width, 480.0, rgba(0x000000, 0.62));
     }
 
-    // ---- the question on leaving ----
-
     fn draw_question(&mut self, c: &mut Canvas) {
         self.scrim(c);
         let choices = [
@@ -324,7 +312,6 @@ impl View {
             (tr!("Keep editing"), Cmd::Stay, false),
         ];
         let widths = choices.map(|(label, _, _)| Canvas::text_width(7.0, label) + 14.0);
-        // As wide as its buttons need: a fixed width let the last one stick out of the box.
         let row: f32 = widths.iter().sum::<f32>() + 6.0 * (widths.len() - 1) as f32;
         let (w, h) = ((row + 28.0).max(330.0), 100.0);
         let (x, y) = ((c.width - w) / 2.0, 170.0);
@@ -360,8 +347,6 @@ impl View {
             bx += bw + 6.0;
         }
     }
-
-    // ---- the shortcut sheet ----
 
     fn draw_sheet(&mut self, c: &mut Canvas) {
         self.scrim(c);
@@ -421,11 +406,8 @@ impl View {
         let colw = (w - 28.0) / cols as f32;
         let top = y + 44.0;
         let room = y + h - 8.0 - top;
-        // Columns filled by height, wrapped lines and all, at the largest size that fits the
-        // sheet: counting rows let a column of long descriptions run out of the bottom.
         let fit = |size: f32| {
             let k = size / 6.5;
-            // The key column is as wide as the longest key name in the sheet.
             let label_w = rows
                 .iter()
                 .filter_map(|r| match r {
@@ -439,13 +421,11 @@ impl View {
                 Row::Head(_) => 11.0 * k + if first { 0.0 } else { 4.0 * k },
                 Row::Key(_, t) => wrap(size, text_w, t).len() as f32 * 9.0 * k + k,
             };
-            // Where each column starts.
             let mut starts = vec![0];
             let mut used = 0.0;
             for (i, r) in rows.iter().enumerate() {
                 let first = *starts.last().unwrap() == i;
                 let mut need = height(r, first);
-                // A heading goes with the row under it.
                 if matches!(r, Row::Head(_)) {
                     need += rows.get(i + 1).map_or(0.0, |n| height(n, false));
                 }
@@ -491,8 +471,6 @@ impl View {
         }
     }
 
-    // ---- the tour ----
-
     fn draw_tour(&mut self, c: &mut Canvas) {
         let Some(i) = self.tour else { return };
         let steps = steps();
@@ -523,7 +501,6 @@ impl View {
                 );
             }
         }
-        // The card, on the side of the target that has the room.
         let cw = 300.0;
         let body = wrap(7.0, cw - 28.0, step.text);
         let ch = 62.0 + body.len() as f32 * 10.0;

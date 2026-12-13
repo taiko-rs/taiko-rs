@@ -1,13 +1,9 @@
-//! Effect clips in the editor: adding, changing and removing them (each one undo step), and the
-//! shelf of ready-made effects a click drops onto the timeline.
-
 use super::chart::Taiko;
 use super::state::Editor;
 use crate::tko::clips::{self, Clip, CopyProp, LANE_SHAPES, Motion, Notes, Target, When};
 use crate::tko::gimmick::{FieldProp, NoteProp, PropGroup};
 use crate::tko::track::Ease;
 
-/// What a clip can move, in the order the editor offers them.
 pub fn targets() -> Vec<Target> {
     let mut out: Vec<Target> = FieldProp::ALL.iter().map(|p| Target::Field(*p)).collect();
     out.insert(4, Target::Shake);
@@ -17,8 +13,6 @@ pub fn targets() -> Vec<Target> {
     out
 }
 
-/// A target as the editor's lists hold it: of all the notes, of the first copy (the group of
-/// notes or the copy is picked apart).
 pub fn listed(t: Target) -> Target {
     match t {
         Target::Notes(_, p) => Target::Notes(None, p),
@@ -27,8 +21,6 @@ pub fn listed(t: Target) -> Target {
     }
 }
 
-/// What a clip can move, in the columns of the editor's menu: a heading, its colour, and the
-/// targets under it (all of `targets`, each once).
 pub fn target_columns() -> Vec<(&'static str, u32, Vec<Target>)> {
     let field = |g: PropGroup| -> Vec<Target> {
         FieldProp::ALL
@@ -72,8 +64,6 @@ pub fn target_columns() -> Vec<(&'static str, u32, Vec<Target>)> {
     ]
 }
 
-/// The amount a clip keeps when what it moves changes from `from` to `to`: the same number of
-/// steps, so a big zoom becomes a big turn rather than a default.
 pub fn rescale_amount(amount: f64, from: Option<Target>, to: Target) -> f64 {
     let Some(from) = from else {
         return amount_step(to) * 10.0;
@@ -83,7 +73,6 @@ pub fn rescale_amount(amount: f64, from: Option<Target>, to: Target) -> f64 {
     (v.clamp(-cap, cap) * 1000.0).round() / 1000.0
 }
 
-/// A clip's target for people.
 pub fn target_label(t: Target) -> String {
     match t {
         Target::Layer => tr!("Text / picture").into(),
@@ -164,7 +153,6 @@ pub fn target_label(t: Target) -> String {
     }
 }
 
-/// What a target is about, for its tooltip.
 pub fn target_about(t: Target) -> &'static str {
     match t {
         Target::Layer => tr!(
@@ -185,8 +173,6 @@ pub fn target_about(t: Target) -> &'static str {
     }
 }
 
-/// The colour of a target's clips: moves blue, looks pink, clones violet, shakes orange, notes
-/// green.
 pub fn target_colour(t: Target) -> u32 {
     match t {
         Target::Layer => 0xE8E8F0,
@@ -202,7 +188,6 @@ pub fn target_colour(t: Target) -> u32 {
     }
 }
 
-/// How much one step of the amount is, for a target.
 pub fn amount_step(t: Target) -> f64 {
     let span = match t {
         Target::Field(p) => p.range().1 - p.range().0,
@@ -214,7 +199,6 @@ pub fn amount_step(t: Target) -> f64 {
     10f64.powf((span / 100.0).log10().floor()).clamp(0.01, 10.0)
 }
 
-/// A clip in words: what, and how often ("Zoom, every 2 beats").
 pub fn describe(c: &Clip) -> String {
     let what = match c.layer.as_deref().map(|l| &l.show) {
         Some(clips::Show::Text { text }) => format!("\u{201c}{text}\u{201d}"),
@@ -236,26 +220,22 @@ pub fn describe(c: &Clip) -> String {
     }
 }
 
-/// A number without trailing zeros.
 pub fn trim(v: f64) -> String {
     let s = format!("{v:.3}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-/// The length of a beat at `t` by the red lines `reds` (ascending): the last one at or before
-/// it, else the first.
+/// Beat length in ms at `t` from ascending `(time, beat_length)` red lines (defaults to 500.0).
 pub fn beat_in(reds: &[(f64, f64)], t: f64) -> f64 {
     let at = reds.partition_point(|r| r.0 <= t);
     reds.get(at.saturating_sub(1)).map_or(500.0, |r| r.1)
 }
 
-/// A ready-made effect on the shelf.
 pub struct Preset {
     pub name: &'static str,
-    /// The shelf's tab it is on.
     pub shelf: Shelf,
     pub about: &'static str,
-    /// The clips it is, for a stretch `start..end` that is `beats` beats long.
+    /// Generates clips for `start..end` spanning `beats` beats.
     pub make: fn(f64, f64, f64) -> Vec<Clip>,
 }
 
@@ -266,7 +246,6 @@ fn c(t: Target, start: f64, end: f64, amount: f64) -> Clip {
     }
 }
 
-/// A clip on copy `k` of the playfield.
 fn cp(k: usize, p: CopyProp, start: f64, end: f64, amount: f64) -> Clip {
     c(Target::Copy(k, p), start, end, amount)
 }
@@ -301,20 +280,13 @@ const SLICES: Target = Target::Field(FieldProp::Slices);
 const SLICE_Y: Target = Target::Field(FieldProp::SliceY);
 const SLICE_X: Target = Target::Field(FieldProp::SliceX);
 
-/// The tabs of the shelf, by what the effects in them do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shelf {
-    /// The whole playfield moves: pulses, turns, zooms, shakes.
     Move,
-    /// The lane bends into a shape.
     Lane,
-    /// The notes themselves.
     Notes,
-    /// Flashes, colours, echoes and glitches.
     Look,
-    /// Copies of the playfield moved on their own, and the picture cut in pieces.
     Copies,
-    /// Words and pictures on screen.
     Text,
 }
 
@@ -339,7 +311,6 @@ impl Shelf {
         }
     }
 
-    /// What its effects do, in a line.
     pub fn about(self) -> &'static str {
         match self {
             Shelf::Move => tr!("The whole playfield moves: pulses, turns, zooms, shakes."),
@@ -353,7 +324,6 @@ impl Shelf {
         }
     }
 
-    /// The colour its tab wears: that of what its effects move.
     pub fn colour(self) -> u32 {
         match self {
             Shelf::Move => 0x5BA8FF,
@@ -365,7 +335,6 @@ impl Shelf {
         }
     }
 
-    /// The shelf's effects in this tab, by their index in `PRESETS`.
     pub fn presets(self) -> Vec<usize> {
         (0..PRESETS.len())
             .filter(|&i| PRESETS[i].shelf == self)
@@ -907,7 +876,6 @@ pub const PRESETS: &[Preset] = &[
             vec![c]
         },
     },
-    // ---- added later: kept at the end so the older ones keep their place ----
     Preset {
         name: "Heartbeat",
         shelf: Shelf::Move,
@@ -1066,7 +1034,6 @@ pub const PRESETS: &[Preset] = &[
                     1.0,
                     Ease::Linear,
                 ),
-                // The trail goes straight back (its default steps it to the side).
                 c(Target::Field(FieldProp::EchoX), s, e, 30.0),
                 c(Target::Field(FieldProp::EchoZoom), s, e, -0.1),
                 c(Target::Field(FieldProp::EchoFade), s, e, 0.25),
@@ -1235,7 +1202,6 @@ pub const PRESETS: &[Preset] = &[
 ];
 
 impl Preset {
-    /// Translated preset name for UI display.
     pub fn label(&self) -> &'static str {
         match self.name {
             "Beat pulse" => tr!("Beat pulse"),
@@ -1305,7 +1271,6 @@ impl Preset {
         }
     }
 
-    /// Translated preset description for UI display.
     pub fn description(&self) -> &'static str {
         match self.name {
             "Beat pulse" => tr!("The playfield breathes: a small zoom kick on every beat."),
@@ -1466,7 +1431,6 @@ fn text(t: &str) -> clips::Show {
     clips::Show::Text { text: t.into() }
 }
 
-/// A picture to be filled in with one from the map's folder when it is dropped.
 fn picture() -> clips::Show {
     clips::Show::Picture {
         file: String::new(),
@@ -1482,7 +1446,7 @@ impl Editor {
         self.clips().iter().find(|c| c.id == id)
     }
 
-    /// The red lines: when, and how long a beat is from there (for `beat_in`).
+    /// `(time, beat_length)` in ms for each red line.
     pub fn reds(&self) -> Vec<(f64, f64)> {
         self.chart
             .timing
@@ -1492,18 +1456,15 @@ impl Editor {
             .collect()
     }
 
-    /// The length of a beat (ms) at `t`, by the red line in force there.
+    /// Beat length in ms at `t`.
     pub fn beat_at(&self, t: f64) -> f64 {
         beat_in(&self.reds(), t)
     }
 
-    /// Adds `new` as one undo step; returns their ids.
     pub fn add_clips(&mut self, new: Vec<Clip>) -> Vec<u32> {
         self.add_clips_as(new, false)
     }
 
-    /// Adds `new` (`drag`: as the first step of a drag still going on, so moving them after
-    /// is the same undo step); returns their ids.
     pub fn add_clips_as(&mut self, mut new: Vec<Clip>, drag: bool) -> Vec<u32> {
         let mut next = self.clips().iter().map(|c| c.id).max().unwrap_or(0);
         for c in &mut new {
@@ -1518,7 +1479,6 @@ impl Editor {
         }
     }
 
-    /// Changes clip `id` (`drag`: folded into the drag going on).
     pub fn set_clip(&mut self, id: u32, drag: bool, f: impl FnOnce(&mut Clip)) -> bool {
         self.edit_gimmick(drag, |g| {
             if let Some(c) = g.clips.iter_mut().find(|c| c.id == id) {
@@ -1531,13 +1491,10 @@ impl Editor {
         self.edit_gimmick(false, |g| g.clips.retain(|c| c.id != id))
     }
 
-    /// Deletes clips `ids` in one undo step.
     pub fn delete_clips(&mut self, ids: &[u32]) -> bool {
         self.edit_gimmick(false, |g| g.clips.retain(|c| !ids.contains(&c.id)))
     }
 
-    /// Whether blocks at `places` (start, end, row), moved by `drow` rows, stay on the rows and
-    /// meet no other block on theirs (blocks `skip` aside; touching ends are fine).
     fn rows_free(&self, places: &[(f64, f64, u8)], drow: i32, skip: &[u32]) -> bool {
         places.iter().all(|&(start, end, row)| {
             let r = row as i32 + drow;
@@ -1551,17 +1508,13 @@ impl Editor {
         })
     }
 
-    /// The row shift nearest `drow` that leaves blocks at `places` on rows of their own: `drow`
-    /// itself when nothing is in the way, else the closest free one (below first). None when
-    /// no shift fits.
+    /// Nearest row offset to `drow` where `(start, end, row)` fit without overlapping clips outside `skip`, or `None`.
     pub fn free_rows(&self, places: &[(f64, f64, u8)], drow: i32, skip: &[u32]) -> Option<i32> {
         (0..clips::LANES as i32 * 2)
             .flat_map(|d| [drow + d, drow - d])
             .find(|&d| self.rows_free(places, d, skip))
     }
 
-    /// Adds `new` where each one has its row to itself, moving them all up or down together as
-    /// little as it takes (`drag`: the first step of a drag still going on).
     pub fn add_clips_free(&mut self, mut new: Vec<Clip>, drag: bool) -> Vec<u32> {
         let places: Vec<(f64, f64, u8)> = new.iter().map(|c| (c.start, c.end, c.lane)).collect();
         if let Some(d) = self.free_rows(&places, 0, &[]) {
@@ -1572,9 +1525,7 @@ impl Editor {
         self.add_clips_as(new, drag)
     }
 
-    /// The earliest a block may start: where play starts, before the song when the first note
-    /// comes early or the map has an audio lead-in (`beatmap::play_start`), so the playfield can
-    /// be set before the song begins. 0 otherwise.
+    /// Earliest allowed clip start in ms (`beatmap::play_start`, or 0).
     pub fn clip_floor(&self) -> f64 {
         let first = self
             .chart
@@ -1592,8 +1543,7 @@ impl Editor {
         crate::beatmap::play_start(first, lead_in.max(0.0))
     }
 
-    /// The stretch block `id` can grow into on its row, up to the blocks either side, and back no
-    /// further than `clip_floor`.
+    /// `(min_start, max_end)` bounds in ms for resizing clip `id` on its row.
     pub fn clip_room(&self, id: u32) -> (f64, f64) {
         let floor = self.clip_floor();
         let Some(me) = self.clip(id) else {
@@ -1614,8 +1564,6 @@ impl Editor {
         })
     }
 
-    /// Blocks copied before (`copied`), laid down from `at` on with their spacing and rows kept,
-    /// moved to free rows if those are taken; one undo step. Returns the new ids in order.
     pub fn paste_clips(&mut self, copied: &[Clip], at: f64) -> Vec<u32> {
         let first = copied.iter().map(|c| c.start).fold(f64::INFINITY, f64::min);
         if !first.is_finite() {
@@ -1634,8 +1582,6 @@ impl Editor {
         self.add_clips_free(new, false)
     }
 
-    /// Copies of clips `ids` right after the stretch they cover together, on the same rows (or
-    /// the nearest free ones), in one undo step; returns the copies' ids.
     pub fn duplicate_clips(&mut self, ids: &[u32]) -> Vec<u32> {
         let picked: Vec<Clip> = self
             .clips()
@@ -1663,8 +1609,7 @@ impl Editor {
         self.add_clips_free(copies, false)
     }
 
-    /// Moves clips by `dt` ms and `drows` rows from where `from` (id, start, end, row) had them,
-    /// kept on the timeline and the rows (`drag`: folded into the drag going on).
+    /// Moves clips from `(id, start, end, row)` by `dt` ms and `drows` rows.
     pub fn move_clips(
         &mut self,
         from: &[(u32, f64, f64, u8)],
@@ -1677,7 +1622,6 @@ impl Editor {
         let low = from.iter().map(|f| f.3 as i32).min().unwrap_or(0);
         let high = from.iter().map(|f| f.3 as i32).max().unwrap_or(0);
         let drows = drows.clamp(-low, clips::LANES as i32 - 1 - high);
-        // Over another block, they go to the nearest rows that are free there.
         let ids: Vec<u32> = from.iter().map(|f| f.0).collect();
         let places: Vec<(f64, f64, u8)> = from
             .iter()
@@ -1695,9 +1639,7 @@ impl Editor {
         })
     }
 
-    /// Moves the start (or the `end`) of blocks `from` (id, start, end, row as the drag began)
-    /// by `d` ms, as one undo step or part of the drag going on. Each stays a snap step long at
-    /// least and stops at the blocks either side of it on its row, as one block resized alone.
+    /// Resizes clips from `(id, start, end, row)` at start or `end` by `d` ms.
     pub fn resize_clips(
         &mut self,
         from: &[(u32, f64, f64, u8)],
@@ -1728,8 +1670,7 @@ impl Editor {
         })
     }
 
-    /// The moments clip `c` acts at that the chart alone decides (beats and notes; hits and
-    /// misses only happen in play). `reds`: from `reds`.
+    /// Timestamps in ms for beats/notes inside clip `c`; empty for hits/misses.
     pub fn clip_moments(&self, c: &Clip, reds: &[(f64, f64)]) -> Vec<f64> {
         match c.when {
             When::Beats { every } => {
@@ -1739,7 +1680,6 @@ impl Editor {
                 [self.chart.objects.partition_point(|o| o.time < c.start)..]
                 .iter()
                 .take_while(|o| o.time < c.end)
-                // The game acts on real notes only.
                 .filter(|o| !o.fake)
                 .filter(|o| match notes {
                     Notes::All => true,
@@ -1754,7 +1694,7 @@ impl Editor {
         }
     }
 
-    /// The kiai stretch around `t`, if it is in one.
+    /// `(start, end)` in ms of the kiai section containing `t`, if any.
     pub fn kiai_around(&self, t: f64) -> Option<(f64, f64)> {
         let mut from: Option<f64> = None;
         for p in &self.chart.timing {
@@ -1796,7 +1736,6 @@ mod tests {
         for p in PRESETS {
             let mut clips = (p.make)(1000.0, 9000.0, 16.0);
             assert!(!clips.is_empty(), "{}", p.name);
-            // A picture is picked from the map's folder when it is dropped.
             for c in &mut clips {
                 if let Some(l) = c.layer.as_deref_mut()
                     && let clips::Show::Picture { file } = &mut l.show
@@ -1814,7 +1753,6 @@ mod tests {
                 p.name
             );
             for c in &clips {
-                // Text and pictures show something even without an amount.
                 assert!(
                     c.amount != 0.0 || c.layer.is_some(),
                     "{} does nothing",
@@ -1863,7 +1801,6 @@ mod tests {
             e.undo() && e.clip(id).unwrap().amount == 0.06,
             "then the change"
         );
-        // A plain .osu has no clips to add to.
         let mut plain = Editor::new(Chart::parse(MAP), std::path::PathBuf::from("a.osu"));
         assert!(
             plain
@@ -1884,16 +1821,12 @@ mod tests {
             ids.iter().map(|&k| e.clip(k).unwrap().lane).collect()
         };
         let a = e.add_clips(vec![block(0, 1000.0, 3000.0)])[0];
-        // Over block a: the next row down.
         let b = e.add_clips_free(vec![block(0, 2000.0, 4000.0)], false)[0];
         assert_eq!(rows(&e, &[b]), [1]);
-        // After it, end to end: the same row.
         let after = e.add_clips_free(vec![block(0, 3000.0, 3500.0)], false)[0];
         assert_eq!(rows(&e, &[after]), [0]);
         assert!(e.undo());
 
-        // Pasted at 2500 with their spacing; rows 0 and 2 are taken there, so they go down as
-        // one until both are free.
         let copied = vec![block(0, 0.0, 1000.0), block(2, 500.0, 1500.0)];
         let pasted = e.paste_clips(&copied, 2500.0);
         let at: Vec<(f64, f64)> = pasted
@@ -1906,15 +1839,12 @@ mod tests {
         assert!(pasted.iter().all(|&k| e.clip(k).is_none()));
         assert!(e.paste_clips(&[], 0.0).is_empty());
 
-        // Moved onto block a: the nearest free row there instead.
         let from = [(b, 2000.0, 4000.0, 1)];
         assert!(e.move_clips(&from, -1000.0, -1, false));
         let moved = e.clip(b).unwrap();
         assert_eq!((moved.start, moved.lane), (1000.0, 1));
-        // An end grows only up to the next block on its row.
         let c = e.add_clips(vec![block(0, 5000.0, 6000.0)])[0];
         assert_eq!(e.clip_room(c), (3000.0, f64::INFINITY));
-        // Back to where play starts: 2 s before the first note at 1000.
         assert_eq!(e.clip_room(a), (-1000.0, 5000.0));
     }
 
@@ -1922,7 +1852,6 @@ mod tests {
     fn blocks_can_start_before_the_song_as_early_as_play_does() {
         use crate::tko::gimmick::FieldProp;
         let mut e = tko();
-        // The first note at 1000: play starts 2 s before it.
         assert_eq!(e.clip_floor(), -1000.0);
         let id = e.add_clips(vec![Clip::new(
             clips::Target::Field(FieldProp::Zoom),
@@ -1936,15 +1865,12 @@ mod tests {
             (-1000.0, 1000.0),
             "no earlier than play starts"
         );
-        // An audio lead-in starts play earlier still.
         e.chart.set_key("General", "AudioLeadIn", "3000");
         assert_eq!(e.clip_floor(), -3000.0);
         assert_eq!(e.clip_room(id).0, -3000.0);
-        // A map whose first note is late starts at the song: nothing before 0.
         e.chart.set_key("General", "AudioLeadIn", "0");
         e.chart.objects.retain(|o| o.time >= 9000.0);
         assert_eq!(e.clip_floor(), 0.0);
-        // The runtime keeps a block before 0 as it is.
         let mut kept = vec![Clip::new(
             clips::Target::Field(FieldProp::Zoom),
             -800.0,

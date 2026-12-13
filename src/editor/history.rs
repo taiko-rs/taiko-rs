@@ -1,10 +1,3 @@
-//! Undo and redo: every change to the chart is a `Command` that knows how to apply and revert
-//! itself, so what the editor does and what it undoes can't drift apart.
-//!
-//! Edits store the objects before and after (by id), which covers every kind of change (moving,
-//! retyping, resizing a roll, editing a line) with one command and makes a drag that merges into
-//! a single step trivial.
-
 use super::chart::{Chart, HitObject, TimingPoint};
 
 #[derive(Clone, Debug)]
@@ -21,20 +14,16 @@ pub enum Command {
         before: Vec<TimingPoint>,
         after: Vec<TimingPoint>,
     },
-    /// The `.tko` gimmick changed (keyframes, groups): the whole of it before and after.
     Gimmick {
         before: Box<crate::tko::gimmick::Gimmick>,
         after: Box<crate::tko::gimmick::Gimmick>,
     },
-    /// A `Key:Value` line of the file's other sections (Song setup's metadata and difficulty):
-    /// `None` is no such line.
     SetKey {
         section: &'static str,
         key: &'static str,
         before: Option<String>,
         after: Option<String>,
     },
-    /// One step made of several (a gimmick tool writes many lines and notes at once).
     Composite(Vec<Command>),
 }
 
@@ -58,7 +47,6 @@ fn remove_objects(c: &mut Chart, list: &[HitObject]) {
 }
 
 fn set_objects(c: &mut Chart, list: &[HitObject]) {
-    // Moved notes: (from, to). Groups hold their notes by time, so they go along.
     let mut moved: Vec<(f64, f64, bool)> = Vec::new();
     for o in list {
         if let Some(at) = c.objects.iter().position(|q| q.id == o.id) {
@@ -71,8 +59,6 @@ fn set_objects(c: &mut Chart, list: &[HitObject]) {
     if !moved.is_empty()
         && let Some(g) = c.gimmick.as_mut()
     {
-        // A note (or fake) that shared the millisecond and stayed keeps its groups there: the
-        // one that left takes a copy of the time instead of it.
         let ids: std::collections::HashSet<u64> = list.iter().map(|o| o.id).collect();
         for m in &mut moved {
             m.2 = c
@@ -86,9 +72,6 @@ fn set_objects(c: &mut Chart, list: &[HitObject]) {
     c.dirty = true;
 }
 
-/// Each group's note at a `from` time is at its `to` now, all at once (so notes swapping places
-/// swap groups too), and so is each note drawn over the effects. With `stays` something else is
-/// still at `from`, so `to` is added beside it rather than taking its place.
 fn move_group_notes(g: &mut crate::tko::gimmick::Gimmick, moved: &[(f64, f64, bool)]) {
     let follow = |list: &mut Vec<f64>| {
         let mut added = Vec::new();
@@ -104,7 +87,7 @@ fn move_group_notes(g: &mut crate::tko::gimmick::Gimmick, moved: &[(f64, f64, bo
             }
         }
         list.extend(added);
-        // No dedup: two notes stacked on one ms and undone must both come back.
+        // Keep duplicates so stacked notes restore separately on undo.
         if changed {
             list.sort_by(f64::total_cmp);
         }
@@ -112,7 +95,6 @@ fn move_group_notes(g: &mut crate::tko::gimmick::Gimmick, moved: &[(f64, f64, bo
     for gr in &mut g.groups {
         follow(&mut gr.notes);
     }
-    // Notes drawn over every effect stay so.
     follow(&mut g.above);
 }
 
@@ -183,8 +165,6 @@ impl Command {
         }
     }
 
-    /// Gives every new object and point the id it keeps from now on, so reverting the insert
-    /// finds exactly what it put there.
     fn assign_ids(&mut self, c: &mut Chart) {
         match self {
             Command::InsertObjects(l) => {
@@ -202,8 +182,6 @@ impl Command {
         }
     }
 
-    /// The command a drag step folds into: the same things edited again, so the whole drag is
-    /// one undo.
     pub(super) fn merged(&self, later: &Command) -> Option<Command> {
         match (self, later) {
             (
@@ -234,8 +212,6 @@ impl Command {
                     after: after.clone(),
                 })
             }
-            // A step that moves lines and the notes following them: each part folds in, taking
-            // what the later step touched for the first time too.
             (Command::Composite(a), Command::Composite(b)) if a.len() == b.len() => a
                 .iter()
                 .zip(b)
@@ -248,7 +224,6 @@ impl Command {
 }
 
 impl Command {
-    /// The command that takes this one back.
     pub fn inverted(&self) -> Command {
         match self {
             Command::InsertObjects(l) => Command::RemoveObjects(l.clone()),
@@ -284,8 +259,6 @@ impl Command {
         }
     }
 
-    /// `self` then `later` as one edit of the same kind, whatever each touched: every thing as it
-    /// was before the first of them that touched it, and as the last one left it.
     fn folded(&self, later: &Command) -> Option<Command> {
         fn fold<T: Clone>(
             before: &[T],
@@ -347,20 +320,10 @@ fn same_ids(a: impl Iterator<Item = u64>, b: impl Iterator<Item = u64>) -> bool 
 pub struct History {
     done: Vec<Command>,
     undone: Vec<Command>,
-    /// Length of `done` when the chart was last saved (None: that state was undone away).
     saved: Option<usize>,
-    /// The last command may still take a drag step.
     open: bool,
-    /// Counts every change to the chart (and every undo and redo), so a cache of something
-    /// derived from the chart knows when it is out of date.
     rev: u64,
-    /// In a mapping session (`super::collab`): every change made here, in order, until the
-    /// session takes it to send. Undo and redo then only take back this player's own steps, as
-    /// far as nobody changed them since.
     outbox: Option<Vec<Command>>,
-    /// Steps were made while sharing: others changed the chart around them, so after the
-    /// session too they are undone and redone only where the chart is still as they left it.
-    /// Taken back blindly, by id, an undo could hit another player's note.
     guarded: bool,
 }
 
@@ -372,13 +335,10 @@ impl History {
         }
     }
 
-    /// Applies `cmd` as its own undo step.
     pub fn run(&mut self, chart: &mut Chart, cmd: Command) {
         self.push(chart, cmd, false);
     }
 
-    /// Applies `cmd`, folding it into the previous step if that was a drag of the same things
-    /// still going on (`end_drag` closes it).
     pub fn run_drag(&mut self, chart: &mut Chart, cmd: Command) {
         self.push(chart, cmd, true);
     }
@@ -387,34 +347,27 @@ impl History {
         self.open = false;
     }
 
-    /// Changes whenever the chart does.
     pub fn rev(&self) -> u64 {
         self.rev
     }
 
-    /// The chart changed by others (a mapping session's edits from the other players).
     pub fn touch(&mut self) {
         self.rev += 1;
     }
 
-    /// The changes made here aren't shared any more (the session ended).
     pub fn stop_sharing(&mut self) {
         self.outbox = None;
     }
 
-    /// From now on the changes made here are shared (see `outbox`).
     pub fn share(&mut self) {
         self.outbox.get_or_insert_with(Vec::new);
         self.guarded = true;
     }
 
-    /// The changes made since the last call, in order (none outside a session).
     pub fn take_outgoing(&mut self) -> Vec<Command> {
         self.outbox.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
-    /// Applies `cmd` and keeps it only if `check` passes on the chart it makes; otherwise takes
-    /// it back and leaves the history as it was, the redo steps too.
     pub fn run_checked(
         &mut self,
         chart: &mut Chart,
@@ -437,7 +390,6 @@ impl History {
         self.record(cmd, drag);
     }
 
-    /// Keeps `cmd`, applied already, as the newest step.
     fn record(&mut self, cmd: Command, drag: bool) {
         self.rev += 1;
         if let Some(out) = &mut self.outbox {
@@ -445,7 +397,6 @@ impl History {
         }
         if !self.undone.is_empty() {
             self.undone.clear();
-            // The saved state was among the redo steps: it can't be reached by undoing now.
             if self.saved.is_some_and(|s| s > self.done.len()) {
                 self.saved = None;
             }
@@ -490,11 +441,6 @@ impl History {
         true
     }
 
-    /// Undo (`back`) or redo in a session, or of steps made in one: the step is taken back
-    /// (or made again) only where the chart still is as it left it (or found it), since others
-    /// edit it too. A step nothing is left of is passed over for the one before it, and dropped:
-    /// a step the server refused (a note outside our part) is gone already, and kept as a redo
-    /// step it would come back on Ctrl+Y, only to be refused again.
     fn step_shared(&mut self, chart: &mut Chart, back: bool) -> bool {
         loop {
             let from = if back {
@@ -507,7 +453,6 @@ impl History {
             };
             let wanted = if back { cmd.inverted() } else { cmd.clone() };
             let Some(made) = super::collab::apply_guarded(&wanted, chart) else {
-                // The saved state was at or past this step: it can't be reached any more.
                 if back && self.saved.is_some_and(|s| s > self.done.len()) {
                     self.saved = None;
                 }
@@ -537,12 +482,11 @@ impl History {
     }
 
     pub fn mark_saved(&mut self) {
-        // A drag going on past the save is a step of its own, or it would look saved.
+        // Close open drag so post-save steps don't merge into the saved command.
         self.open = false;
         self.saved = Some(self.done.len());
     }
 
-    /// Changed since the last save.
     pub fn modified(&self) -> bool {
         self.saved != Some(self.done.len())
     }
@@ -595,7 +539,6 @@ mod tests {
         assert!(h.undo(&mut c));
         assert_eq!(c.object(id).unwrap().time, 1000.0);
         assert!(!h.can_undo(), "the whole drag was one step");
-        // Back where it started, the object writes its own original line again.
         assert!(
             c.to_text()
                 .unwrap()

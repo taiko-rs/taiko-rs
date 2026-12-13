@@ -1,35 +1,24 @@
-//! Song setup, like osu!stable's: the map's metadata and its difficulty settings (HP drain,
-//! overall difficulty, the base slider velocity), each change one undo step.
-
 use super::chart::fmt_num;
 use super::history::Command;
 use super::state::Editor;
 
-/// One setting of the map, a `Key:Value` line of `[Metadata]` or `[Difficulty]`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
-    /// Romanised (plain Latin letters), as osu! lists it.
     Artist,
-    /// In its own script.
     ArtistUnicode,
     Title,
     TitleUnicode,
     Creator,
-    /// The difficulty's name.
     Version,
     Source,
-    /// Who mapped the osu! map this one is an edit of (`custom::BASED_ON_KEY`): what lets an
-    /// edit of an osu! map be sent to taiko.rs.
     BasedOn,
     Tags,
     Hp,
     Od,
-    /// `SliderMultiplier`: how fast notes scroll at 1x, and what drumroll lengths are read by.
+    /// `SliderMultiplier`: scroll speed multiplier and drumroll length scale.
     BaseSv,
 }
 
-/// Rolls written shorter than this are fake sliders (`stars::TINY_SLIDER_LENGTH`): their lengths
-/// are a gimmick's, never a duration to keep.
 const TINY: f64 = 0.1;
 
 impl Key {
@@ -41,7 +30,6 @@ impl Key {
         }
     }
 
-    /// The key as the file writes it.
     pub fn name(self) -> &'static str {
         match self {
             Key::Artist => "Artist",
@@ -80,7 +68,6 @@ impl Key {
         !matches!(self, Key::Hp | Key::Od | Key::BaseSv)
     }
 
-    /// The most characters a text can have.
     pub fn max_len(self) -> usize {
         match self {
             Key::Tags => 400,
@@ -89,7 +76,6 @@ impl Key {
         }
     }
 
-    /// Lowest, highest and the value osu! reads when the line is missing.
     fn range(self) -> (f64, f64, f64) {
         match self {
             Key::BaseSv => (0.4, 3.6, 1.4),
@@ -97,20 +83,17 @@ impl Key {
         }
     }
 
-    /// One press of - or +.
     pub fn step(self) -> f64 {
         if self == Key::BaseSv { 0.1 } else { 0.5 }
     }
 }
 
-/// `v` kept in range and rounded to what the file is worth writing.
 fn tidy(k: Key, v: f64) -> f64 {
     let (lo, hi, _) = k.range();
     (v.clamp(lo, hi) * 100.0).round() / 100.0
 }
 
 impl Editor {
-    /// The osu! set the map names (`BeatmapSetID` above 0): it came from osu!.
     pub fn osu_set(&self) -> Option<u32> {
         self.chart
             .get_key("Metadata", "BeatmapSetID")
@@ -118,8 +101,6 @@ impl Editor {
             .filter(|id| *id > 0)
     }
 
-    /// The setting as it is now ("" for an empty text; a number missing from the file reads as
-    /// osu!'s default).
     pub fn setting(&self, k: Key) -> String {
         if k.is_text() {
             return self
@@ -140,7 +121,6 @@ impl Editor {
         }
     }
 
-    /// Sets `k` to `value` (typed): one undo step. False when nothing changed.
     pub fn set_setting(&mut self, k: Key, value: &str) -> Result<bool, String> {
         if k.is_text() {
             let v: String = value
@@ -158,13 +138,11 @@ impl Editor {
         Ok(self.set_number(k, v))
     }
 
-    /// Moves a number by `steps` presses.
     pub fn step_setting(&mut self, k: Key, steps: f64) -> bool {
         if k.is_text() {
             return false;
         }
         let now = self.setting_number(k);
-        // Off the grid of this step (typed in), the first press lands on it.
         let step = k.step() * steps.abs();
         let next = if steps > 0.0 {
             ((now + 1e-9) / step).floor() * step + step
@@ -188,9 +166,6 @@ impl Editor {
             }
         };
         put(self, k, &v);
-        // The romanised name and the one in its own script go together while they are the same
-        // (or one is empty), as osu!stable fills them: typing one fills the other too. Only
-        // plain Latin letters go in a romanised one.
         let pair = match k {
             Key::Artist => Some(Key::ArtistUnicode),
             Key::ArtistUnicode => Some(Key::Artist),
@@ -231,10 +206,7 @@ impl Editor {
             before,
             after: Some(fmt_num(v)),
         }];
-        // Drumrolls are written in osu!pixels, which the base SV turns into time: they are
-        // rewritten to last as long as they did.
         if k == Key::BaseSv && now > 0.0 {
-            // From what the game read, which isn't held to the range the field shows.
             let was = self.chart.slider_multiplier();
             let was = if was.is_finite() && was > 0.0 {
                 was
@@ -309,7 +281,6 @@ mod tests {
         ed.set_setting(Key::BaseSv, "1.4").unwrap();
         ed.step_setting(Key::BaseSv, 1.0);
         assert_eq!(ed.setting(Key::BaseSv), "1.5");
-        // Fine steps keep going (a fifth of a step for OD, a tenth for SV).
         ed.set_setting(Key::Od, "5").unwrap();
         ed.step_setting(Key::Od, 0.2);
         ed.step_setting(Key::Od, 0.2);
@@ -350,7 +321,6 @@ mod tests {
             crate::custom::MAX_ORIGINAL_MAPPER
         );
         ed.set_setting(Key::BasedOn, " Original Mapper ").unwrap();
-        // What the upload reads from the saved file.
         assert_eq!(
             crate::custom::edit_of(&ed.chart.to_text().unwrap()),
             (Some(123), Some("Original Mapper".to_string()))
@@ -376,10 +346,8 @@ mod tests {
         ed.set_setting(Key::ArtistUnicode, "").unwrap();
         ed.set_setting(Key::Artist, "Camellia").unwrap();
         assert_eq!(ed.setting(Key::ArtistUnicode), "Camellia");
-        // Not plain Latin: the romanised one stays.
         ed.set_setting(Key::ArtistUnicode, "かめりあ").unwrap();
         assert_eq!(ed.setting(Key::Artist), "Camellia");
-        // Now they differ: each goes on its own.
         ed.set_setting(Key::Artist, "Kamelia").unwrap();
         assert_eq!(ed.setting(Key::ArtistUnicode), "かめりあ");
         ed.history.undo(&mut ed.chart);
@@ -407,7 +375,6 @@ mod tests {
         assert_eq!(ends(&ed), before);
     }
 
-    /// A folder of its own with the test map in it as `file`, opened.
     fn on_disk(test: &str, file: &str) -> (std::path::PathBuf, Editor) {
         let dir = std::env::temp_dir().join(format!("taiko-rs-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -420,7 +387,6 @@ mod tests {
     #[test]
     fn renaming_the_map_renames_its_file_and_its_backup() {
         let (dir, mut ed) = on_disk("rename-file", "old.osu");
-        // Other edits keep the file's own name, however it was named.
         ed.set_setting(Key::Od, "7").unwrap();
         assert_eq!(ed.save().unwrap(), None);
         assert_eq!(ed.path, dir.join("old.osu"));

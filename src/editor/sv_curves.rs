@@ -1,29 +1,17 @@
-//! Slider-velocity curves: the easing functions Generate SV writes, and reading a chart's own
-//! green lines back as the curves they were drawn with.
-//!
-//! Ported (by logic) from KatsuDonEditor's `chart/sv_curves.py` (MIT, used with the author's
-//! permission). Gimmick structures are red lines and every red line resets SV to 1.0x, so the
-//! chart's speed has to be written back after each one; `SvModel` says what that speed is at any
-//! millisecond, following a ramp where the mapper drew one instead of a staircase.
-
 use super::chart::TimingPoint;
 use super::timing::sv_at;
 
-/// The range of `Curve::Exp`'s exponent.
 pub const MIN_EXPONENT: f64 = 0.1;
 pub const MAX_EXPONENT: f64 = 10.0;
 
-/// A growth function for Generate SV and the oscillating series.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Curve {
     Linear,
-    /// `t^n`: below 1 it starts fast and settles (a slowdown), above 1 it starts slow.
     Exp(f64),
-    /// Fast at the start, slow at the end (TaikoEditor's naming, the inverse of easings.net).
+    /// Inverse of easings.net naming: fast at start, slow at end.
     SinIn,
     SinOut,
     Sin,
-    /// A geometric sweep: reads as an even acceleration whatever the range.
     TrueExp,
 }
 
@@ -50,8 +38,7 @@ impl Curve {
         }
     }
 
-    /// 0..1 progress -> 0..1 eased position. `initial`/`final_` are the endpoints that are
-    /// interpolated between; only `TrueExp` reads them.
+    /// Maps `t` in `0.0..=1.0` to `0.0..=1.0`; `initial`/`final_` are used only by `TrueExp`.
     pub fn ease(&self, t: f64, initial: Option<f64>, final_: Option<f64>) -> f64 {
         let t = t.clamp(0.0, 1.0);
         match self {
@@ -65,8 +52,6 @@ impl Curve {
     }
 }
 
-/// `initial * (final / initial)^t`, expressed as a 0..1 share. Linear where there is no
-/// geometric reading: equal ends, a zero start, a sign change.
 fn true_exp(t: f64, initial: Option<f64>, final_: Option<f64>) -> f64 {
     let (Some(a), Some(b)) = (initial, final_) else {
         return t;
@@ -82,9 +67,7 @@ fn true_exp(t: f64, initial: Option<f64>, final_: Option<f64>) -> f64 {
     if eased.is_finite() { eased } else { t }
 }
 
-/// `count` SV values fanning out from `base`, alternating side. Index 0 is the base and
-/// `difference` is the total amplitude the last point reaches. Per point the amplitude advances on
-/// every value; per pair once per up/down pair, so each pair is symmetric about the base.
+/// Alternating SV values around `base` reaching `base ± difference` at the end.
 pub fn oscillating_series(
     base: f64,
     difference: f64,
@@ -109,7 +92,6 @@ pub fn oscillating_series(
     values
 }
 
-/// SV values from `from` to `to` over `count` points (both ends included) along `curve`.
 #[cfg(test)]
 pub fn sweep(from: f64, to: f64, count: usize, curve: &Curve) -> Vec<f64> {
     match count {
@@ -124,7 +106,6 @@ pub fn sweep(from: f64, to: f64, count: usize, curve: &Curve) -> Vec<f64> {
     }
 }
 
-/// How far a green line may sit off a curve and still be on it.
 fn tolerance(value: f64) -> f64 {
     (0.002 * value.abs()).max(5e-4)
 }
@@ -134,7 +115,7 @@ pub struct Anchor {
     pub time: f64,
     pub value: f64,
     pub source_time: f64,
-    /// Changes at every red line: nothing is interpolated across an SV reset.
+    /// Increments at each red line; interpolation never crosses groups.
     pub group: usize,
 }
 
@@ -144,7 +125,6 @@ pub enum RunKind {
     Curve(Curve),
 }
 
-/// A stretch of anchors one curve passes through.
 #[derive(Clone, Debug)]
 pub struct Run {
     pub start: Anchor,
@@ -169,8 +149,6 @@ impl Run {
     }
 }
 
-/// The green lines governing `start..=end`, each at the note it is for: the last green line before
-/// a note with no note between them is that note's (mappers place it a few ms early).
 pub fn anchors(points: &[TimingPoint], note_times: &[f64], start: f64, end: f64) -> Vec<Anchor> {
     let mut notes: Vec<f64> = note_times.to_vec();
     notes.sort_by(f64::total_cmp);
@@ -235,7 +213,6 @@ fn residual(anchors: &[Anchor], curve: &Curve, stop_at_miss: bool) -> f64 {
     worst
 }
 
-/// Generate SV's typed "Exp x": the exponent that explains the run, kept only if it fits.
 fn fitted_exponent(anchors: &[Anchor]) -> Option<Curve> {
     let (first, last) = (&anchors[0], &anchors[anchors.len() - 1]);
     let span = last.time - first.time;
@@ -263,8 +240,6 @@ fn fitted_exponent(anchors: &[Anchor]) -> Option<Curve> {
     (residual(anchors, &curve, false) <= 0.0).then_some(curve)
 }
 
-/// What these anchors lie on. Two anchors are always a run: a step in barline mode, a ramp in
-/// anti-barline mode.
 fn fit(anchors: &[Anchor], anti: bool) -> Option<RunKind> {
     match anchors.len() {
         0 | 1 => return None,
@@ -315,8 +290,6 @@ fn monotone_reach(group: &[Anchor], start: usize) -> usize {
     end
 }
 
-/// The curves through `found`, each as long as one curve will reach, per group; consecutive runs
-/// share their turning point as Generate SV writes them.
 pub fn detect_runs(found: &[Anchor], anti: bool) -> Vec<Run> {
     let mut groups: Vec<(usize, Vec<Anchor>)> = Vec::new();
     for a in found {
@@ -350,12 +323,10 @@ pub fn detect_runs(found: &[Anchor], anti: bool) -> Vec<Run> {
     runs
 }
 
-/// What gimmick builders ask for the chart's speed at a time.
 pub trait SvSource {
     fn value_at(&self, time: f64) -> f64;
 }
 
-/// The chart read the way osu! reads it: a step at each green line.
 pub struct StepSv<'a>(pub &'a [TimingPoint]);
 
 impl SvSource for StepSv<'_> {
@@ -364,9 +335,6 @@ impl SvSource for StepSv<'_> {
     }
 }
 
-/// The chart's SV as a function of time. At every note exactly the value osu! reads there; between
-/// two neighbouring notes a ramp only if a green line sits in that gap, along the run's curve;
-/// every other gap holds the step.
 pub struct SvModel {
     runs: Vec<Run>,
     original: Vec<TimingPoint>,
@@ -471,7 +439,6 @@ mod tests {
 
     #[test]
     fn sin_in_is_fast_at_the_start() {
-        // TaikoEditor's naming, the inverse of easings.net.
         assert!(Curve::SinIn.ease(0.25, None, None) > 0.3);
         assert!(Curve::SinOut.ease(0.25, None, None) < 0.1);
     }
@@ -484,7 +451,6 @@ mod tests {
             "midpoint of 1 -> 10 is sqrt(10), got {}",
             v[1]
         );
-        // No geometric reading: linear.
         assert!(close(Curve::TrueExp.ease(0.5, Some(0.0), Some(2.0)), 0.5));
         assert!(close(Curve::TrueExp.ease(0.5, Some(-1.0), Some(2.0)), 0.5));
     }
@@ -555,13 +521,10 @@ mod tests {
         let pts = chart(&sv);
         let notes = [1000.0, 1100.0];
         let model = SvModel::build(&pts, &notes, 1000.0, 1100.0, true);
-        // At a note: exactly what osu! reads (step).
         assert!(close(model.value_at(1000.0), 1.0));
         assert!(close(model.value_at(1100.0), 2.0));
-        // Between two notes where a green line sits: a ramp.
         let mid = model.value_at(1050.0);
         assert!(mid > 1.0 && mid < 2.0, "ramp expected, got {mid}");
-        // Outside any run: the step.
         assert!(close(model.value_at(5000.0), 2.0));
         assert!(close(StepSv(&pts).value_at(1050.0), 1.0));
     }
