@@ -628,7 +628,7 @@ spins so frames stay evenly spaced.
 | `src/library.rs` | Songs folder / `.osz` and `.rsz` scanning |
 | `src/logo.rs` | the logo: window icon, top bar |
 | `src/skin.rs` | osu! skins: listing, `.osk` unpacking, skin parts and where each comes from, the image atlas, fonts, hitsounds |
-| `src/preview.rs` | song select preview: music, autoplay, background, difficulty timeline |
+| `src/preview/` | song select preview: music, autoplay, background, difficulty timeline |
 | `src/discord.rs` | Discord Rich Presence over the local IPC socket / pipe |
 | `src/download/` | mirror search, `.osz` downloads (osu.direct, mirror.nekoha.moe, mirror.hinamizawa.ai, catboy.best), previews/covers, and archive packing/unpacking |
 | `src/browse.rs` | the Download tab (osu! mirrors, or the taiko.rs website's custom maps) |
