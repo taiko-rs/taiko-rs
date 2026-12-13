@@ -8,5 +8,7 @@ pub(super) const DEF: ModDef = ModDef {
     shuffle_cost: None,
     in_defense: false,
     setup_tab: Some(4),
+    od_override: true,
+    unranked: true,
     ..ModDef::DEFAULT
 };

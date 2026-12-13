@@ -76,16 +76,16 @@ pub fn load_played(
     seed: u64,
     half_rule: crate::mods::HalfRule,
 ) -> Option<Beatmap> {
-    use crate::mods::Mod;
     let mut map = load(map)?;
-    let (half, swap, random) = (
-        mods.has(Mod::Half),
-        mods.has(Mod::Swap),
-        mods.has(Mod::Random),
-    );
-    if !(half || swap || random) {
+    let pipeline = crate::mods::ModPipeline::build(mods);
+    if !pipeline.affects_star_notes() {
         return Some(map);
     }
+    let (half, swap, random) = (
+        pipeline.has_half(),
+        pipeline.has_swap(),
+        pipeline.has_random(),
+    );
     map.convert_mut(GameMode::Taiko, &Default::default()).ok()?;
     const RIM: u8 = 2 | 8;
     let keep = if half {
@@ -178,7 +178,7 @@ pub fn star_rating_played(
     half_rule: crate::mods::HalfRule,
 ) -> Option<f64> {
     let map = load_played(map, mods, seed, half_rule)?;
-    let difficulty = if mods.has(crate::mods::Mod::Relax) {
+    let difficulty = if mods.relax() {
         Difficulty::new().mods(mod_bits(mods))
     } else {
         Difficulty::new().mods(crate::pp::formula_mods(mods, scroll_speed))

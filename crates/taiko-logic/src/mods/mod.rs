@@ -131,6 +131,11 @@ registry! {
     }
 }
 
+mod pipeline;
+pub(crate) use pipeline::SpeedBake;
+use pipeline::{MapHook, ModRule, ScalarHook, ScrollTime};
+pub use pipeline::{ModPipeline, ScrollCurve};
+
 use Mod::*;
 
 const COUNT: usize = REGISTRY.len();
@@ -204,6 +209,19 @@ struct ModDef {
     in_defense: bool,
     in_rework: bool,
     setup_tab: Option<u8>,
+    rate_override: Option<(f64, bool)>,
+    wind_factor: Option<f64>,
+    od_override: bool,
+    od_hook: Option<ScalarHook>,
+    hp_hook: Option<ScalarHook>,
+    scroll_mult: Option<f64>,
+    unranked: bool,
+    rules: u32,
+    map_hooks: u32,
+    speed_bake: u32,
+    scroll_time: u8,
+    scroll_curve: Option<ScrollCurve>,
+    rail_shape: Option<crate::sim::RailShape>,
 }
 
 impl ModDef {
@@ -219,6 +237,19 @@ impl ModDef {
         in_defense: true,
         in_rework: false,
         setup_tab: None,
+        rate_override: None,
+        wind_factor: None,
+        od_override: false,
+        od_hook: None,
+        hp_hook: None,
+        scroll_mult: None,
+        unranked: false,
+        rules: 0,
+        map_hooks: 0,
+        speed_bake: 0,
+        scroll_time: 0,
+        scroll_curve: None,
+        rail_shape: None,
     };
 }
 
@@ -561,19 +592,15 @@ impl Mods {
         self.iter().map(|m| m.multiplier()).product()
     }
 
+    #[inline]
+    pub fn pipeline(self) -> ModPipeline {
+        ModPipeline::build(self)
+    }
+
     /// Speed and pitch the mod forces: DT/NC 1.5x, HT/DC 0.75x (keep pitch or not).
+    #[inline]
     pub fn rate_override(self) -> Option<(f64, bool)> {
-        if self.has(DoubleTime) {
-            Some((1.5, true))
-        } else if self.has(Nightcore) {
-            Some((1.5, false))
-        } else if self.has(HalfTime) {
-            Some((0.75, true))
-        } else if self.has(Daycore) {
-            Some((0.75, false))
-        } else {
-            None
-        }
+        ModPipeline::rate_override_for(self)
     }
 
     /// The speed a play runs at, from the selected speed (`rate`, `keep_pitch`) and the mods.
@@ -583,14 +610,9 @@ impl Mods {
     }
 
     /// Wind Up / Down: the factor the speed reaches by the last note.
+    #[inline]
     pub fn wind(self) -> Option<f64> {
-        if self.has(WindUp) {
-            Some(1.5)
-        } else if self.has(WindDown) {
-            Some(0.75)
-        } else {
-            None
-        }
+        ModPipeline::wind_for(self)
     }
 
     /// OD after EZ / HR / Precise, or OD Override's default instead of all of them
@@ -603,50 +625,27 @@ impl Mods {
     /// OD after EZ / HR / Precise, or `override_od` for OD Override instead of all of them.
     #[inline]
     pub fn od_with(self, od: f64, override_od: f64) -> f64 {
-        if self.has(OdOverride) {
-            return crate::od_override::clamped(override_od);
-        }
-        let mut od = od;
-        if self.has(Easy) {
-            od *= 0.5;
-        }
-        if self.has(HardRock) {
-            od = (od * 1.4).min(10.0);
-        }
-        if self.has(Precise) {
-            od = (od + 2.0).min(10.0);
-        }
-        od
+        ModPipeline::od_with_for(self, od, override_od)
     }
 
     /// HP drain after EZ / HR.
+    #[inline]
     pub fn hp(self, hp: f64) -> f64 {
-        if self.has(Easy) {
-            hp * 0.5
-        } else if self.has(HardRock) {
-            (hp * 1.4).min(10.0)
-        } else {
-            hp
-        }
+        ModPipeline::hp_for(self, hp)
     }
 
     /// Scroll speed factor of EZ / HR (osu!lazer's taiko slider multipliers).
     #[inline]
     pub fn scroll(self) -> f64 {
-        if self.has(Easy) {
-            0.8
-        } else if self.has(HardRock) {
-            1.4 * 4.0 / 3.0
-        } else {
-            1.0
-        }
+        ModPipeline::scroll_mult_for(self)
     }
 
     /// Mods that make a play's score not count (no local score, replay or leaderboard row).
     /// Relax counts, on boards and a pp total of its own (`relax`). OD Override's value isn't in
     /// the mods, so a saved play couldn't be judged again, and OD 0 would be free accuracy.
+    #[inline]
     pub fn unranked(self) -> bool {
-        self.has(Autoplay) || self.has(OdOverride)
+        self.0 & pipeline::UNRANKED_MASK != 0
     }
 
     /// Whether a play gets no pp while some of its mods are being reworked (`ModDef::in_rework`).
@@ -661,8 +660,9 @@ impl Mods {
     }
 
     /// Whether a play goes on the Relax boards instead of the usual ones.
+    #[inline]
     pub fn relax(self) -> bool {
-        self.has(Relax)
+        ModPipeline::relax_for(self)
     }
 }
 

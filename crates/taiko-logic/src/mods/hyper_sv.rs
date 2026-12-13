@@ -1,6 +1,6 @@
 use super::{
     Mod::{AntiSv, ConstantSpeed},
-    ModDef,
+    ModDef, SpeedBake,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -10,5 +10,6 @@ pub(super) const DEF: ModDef = ModDef {
     multiplier: 1.06,
     shuffle_cost: Some(2),
     conflicts: &[AntiSv, ConstantSpeed],
+    speed_bake: SpeedBake::HYPER_SV,
     ..ModDef::DEFAULT
 };

@@ -5,7 +5,7 @@ use std::time::Instant;
 use super::{Crumb, DefenseRun, Game, Judge, NoteState, Song, Sound, Stats, Tower, Windows};
 use crate::beatmap::Beatmap;
 use crate::difficulty::Graph;
-use crate::mods::{HalfRule, Mods};
+use crate::mods::{HalfRule, ModPipeline, Mods};
 use crate::multiverse::{self, Universe};
 use crate::shapeshift;
 use crate::tact;
@@ -37,6 +37,11 @@ impl Game {
     #[inline]
     pub fn mods(&self) -> Mods {
         self.mods
+    }
+
+    #[inline]
+    pub fn pipeline(&self) -> ModPipeline {
+        self.pipeline
     }
 
     #[inline]

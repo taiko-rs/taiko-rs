@@ -1,4 +1,4 @@
-use super::{Mod::Random, ModDef};
+use super::{MapHook, Mod::Random, ModDef};
 
 pub(super) const DEF: ModDef = ModDef {
     acronym: "SW",
@@ -7,5 +7,6 @@ pub(super) const DEF: ModDef = ModDef {
     multiplier: 1.0,
     shuffle_cost: Some(1),
     conflicts: &[Random],
+    map_hooks: MapHook::SWAP,
     ..ModDef::DEFAULT
 };

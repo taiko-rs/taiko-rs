@@ -1,6 +1,6 @@
 use super::{
     Mod::{Crossfire, Crumble},
-    ModDef,
+    ModDef, ModRule,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -10,5 +10,6 @@ pub(super) const DEF: ModDef = ModDef {
     multiplier: 1.02,
     shuffle_cost: Some(1),
     conflicts: &[Crumble, Crossfire],
+    rules: ModRule::CRACKED,
     ..ModDef::DEFAULT
 };
