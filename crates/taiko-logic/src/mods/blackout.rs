@@ -1,5 +1,3 @@
-//! The Blackout mod (BO).
-
 use super::{
     Mod::{Multiverse, Radar},
     ModDef,

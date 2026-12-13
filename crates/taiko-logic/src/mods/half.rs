@@ -1,5 +1,3 @@
-//! The Half Notes mod (HA).
-
 use super::ModDef;
 
 pub(super) const DEF: ModDef = ModDef {

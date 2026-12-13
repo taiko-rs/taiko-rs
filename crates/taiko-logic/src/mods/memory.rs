@@ -1,5 +1,3 @@
-//! The Memory mod (MM).
-
 use super::{
     Mod::{Hidden, Radar, Sudden},
     ModDef,

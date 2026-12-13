@@ -1,35 +1,20 @@
-//! Multiverse's universes: each of its playfields with note colours, a note shape, a scroll speed
-//! and visual mods of its own, set up by the player (M in the mod select) and kept in the config,
-//! along with presets of whole setups. They only change how a playfield is drawn: every universe
-//! plays the same map, judged the same. Also the note colours of a play without Multiverse.
-
 use crate::mods::{Mod, Mods};
 
-/// How many universes (playfields) there are at most (the default).
 pub const COUNT: usize = 8;
-/// Minimum active playfields allowed in Multiverse customization.
 pub const MIN_COUNT: usize = 2;
 
-/// Clamps a requested playfield count to the supported `MIN_COUNT..=COUNT` range.
 #[inline]
 pub fn clamp_count(n: usize) -> usize {
     n.clamp(MIN_COUNT, COUNT)
 }
 
-/// Gameplay pacing and motion balance for a Multiverse play with `count` active playfields.
-/// Fewer playfields are easier to track visually, so switches come faster, the call window
-/// tightens (staying >= 1.25 beats so every switch remains readable), and unfocused playfields
-/// orbit more briskly. At the default `COUNT` (8) every value matches the original behaviour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Balance {
     pub count: usize,
-    /// Bars between focus switches outside kiai (2 for 6..=8 fields, 1 for 2..=5).
     pub switch_bars: usize,
-    /// In kiai with 2..=3 fields, also switch mid-bar when half a bar is at least 1.5 beats.
     pub kiai_half_bar: bool,
-    /// Telegraph lead time in beats before a switch (2.0 at 8 fields down to 1.25 at 2).
+    /// Telegraph lead time before a switch (beats).
     pub call_beats: f64,
-    /// Multiplier for unfocused playfield orbit radius and angular speed (1.0 at 8 fields).
     pub orbit_scale: f32,
 }
 
@@ -46,15 +31,14 @@ pub fn balance(count: usize) -> Balance {
     }
 }
 
-/// Which active playfield (`0..count`) starts in focus. At 8 fields this is `4` (`FIRST_FOCUS`).
+/// Initial focused playfield index in `0..count`.
 #[inline]
 pub fn first_focus(count: usize) -> usize {
     let count = clamp_count(count);
     if count == COUNT { 4 } else { count / 2 }
 }
 
-/// Note colours: (name, don, kat). Dons are always the darker of the two, as in the classic
-/// colours, so they tell apart by brightness too.
+/// `(name, don_rgb, kat_rgb)`.
 pub const PALETTES: [(&str, u32, u32); 10] = [
     ("classic", crate::sim::DON, crate::sim::KAT),
     ("neon", 0xff3fb4, 0x2fe0ff),
@@ -68,18 +52,15 @@ pub const PALETTES: [(&str, u32, u32); 10] = [
     ("swapped", 0x2f6f96, 0xff7a5c),
 ];
 
-/// `Colours::palette` for the player's own colours (after the palettes).
+/// `Colours::palette` index selecting `custom`.
 pub const CUSTOM: usize = PALETTES.len();
 
-/// Grey with no colour in it: notes out of focus (and Colorless).
 const GREY: u32 = 0x8c8ca6;
 
-/// Note colours: one of `PALETTES`, or the player's own (`custom`, kept while a palette is
-/// picked, so going back to it finds them again).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Colours {
     pub palette: usize,
-    /// Don, kat.
+    /// `[don_rgb, kat_rgb]`.
     pub custom: [u32; 2],
 }
 
@@ -104,8 +85,6 @@ impl Colours {
         PALETTES.get(self.palette).map_or("custom", |p| p.0)
     }
 
-    /// Dons and kats alike, out of focus: grey with a hint of the colours (but not which is
-    /// which).
     #[inline]
     pub fn idle(self) -> u32 {
         if self.palette == 0 {
@@ -115,7 +94,6 @@ impl Colours {
         }
     }
 
-    /// The next (`dir` 1) or previous palette; the player's own come after the last.
     #[inline]
     pub fn step(self, dir: i32) -> Colours {
         Colours {
@@ -124,7 +102,6 @@ impl Colours {
         }
     }
 
-    /// The player's own colours, picked.
     pub fn own(don: u32, kat: u32) -> Colours {
         Colours {
             palette: CUSTOM,
@@ -132,7 +109,6 @@ impl Colours {
         }
     }
 
-    /// "neon", "custom #ff4020/#40a0ff", or a palette and the own colours kept behind it.
     pub fn format(self) -> String {
         if self.palette != CUSTOM && self.custom == Colours::CLASSIC.custom {
             return self.name().to_string();
@@ -145,7 +121,6 @@ impl Colours {
         )
     }
 
-    /// Takes one word of `format`'s form; false if it isn't about colours.
     fn read(&mut self, word: &str) -> bool {
         if word.eq_ignore_ascii_case("custom") {
             self.palette = CUSTOM;
@@ -159,7 +134,6 @@ impl Colours {
         true
     }
 
-    /// `format`'s form (the config's `note_colours`).
     #[inline]
     pub fn parse(s: &str) -> Colours {
         let mut out = Colours::CLASSIC;
@@ -170,7 +144,6 @@ impl Colours {
     }
 }
 
-/// A colour typed as "#ff4020" or "ff4020".
 pub fn parse_hex(s: &str) -> Option<u32> {
     let h = s.trim().trim_start_matches('#');
     (h.len() == 6)
@@ -178,7 +151,6 @@ pub fn parse_hex(s: &str) -> Option<u32> {
         .flatten()
 }
 
-/// Two colours, don then kat: "#ff4020 #40a0ff", "ff4020/40a0ff", "ff4020, 40a0ff"...
 pub fn parse_pair(s: &str) -> Option<[u32; 2]> {
     let parts: Vec<&str> = s
         .split(|c: char| c.is_whitespace() || c == '/' || c == ',')
@@ -220,12 +192,9 @@ impl Shape {
     }
 }
 
-/// Scroll speeds, times the player's own.
 pub const SPEEDS: [f64; 5] = [0.75, 0.9, 1.0, 1.25, 1.5];
 const NORMAL_SPEED: usize = 2;
 
-/// The mods a universe can have: those that only change how notes are drawn and move, worked
-/// out as each playfield is drawn (nothing about them is set up when the play starts).
 pub const MODS: [Mod; 10] = [
     Mod::Hidden,
     Mod::Sudden,
@@ -248,7 +217,6 @@ pub struct Universe {
 }
 
 impl Universe {
-    /// The usual playfield (and every playfield without Multiverse, in the player's colours).
     pub const CLASSIC: Universe = Universe {
         colours: Colours::CLASSIC,
         shape: Shape::Round,
@@ -276,7 +244,6 @@ impl Universe {
         SPEEDS[self.speed]
     }
 
-    /// "neon diamond 1.25x HD,SK" (the config's form; own colours as "custom #rrggbb/#rrggbb").
     fn format(&self) -> String {
         let mods = if self.mods.is_empty() {
             "-".to_string()
@@ -291,7 +258,6 @@ impl Universe {
         )
     }
 
-    /// Reads `format`'s form; what isn't understood stays as in `base`.
     fn parse(s: &str, base: Universe) -> Universe {
         let mut u = base;
         for word in s.split_whitespace() {
@@ -318,7 +284,6 @@ impl Universe {
     }
 }
 
-/// Just the mods a universe can have (`MODS`).
 fn only_universe_mods(mods: Mods) -> Mods {
     let mut out = Mods::NONE;
     for m in mods.iter().filter(|m| MODS.contains(m)) {
@@ -327,8 +292,6 @@ fn only_universe_mods(mods: Mods) -> Mods {
     out
 }
 
-/// The universes a Multiverse play starts with: each its own look, a few with a twist. The one
-/// with the focus first is the usual playfield.
 pub fn defaults() -> [Universe; COUNT] {
     let u = |palette, shape, speed, mods: &str| Universe {
         colours: Colours {
@@ -351,13 +314,10 @@ pub fn defaults() -> [Universe; COUNT] {
     ]
 }
 
-/// Every universe the usual playfield (Multiverse as it first was).
 pub fn classic() -> [Universe; COUNT] {
     [Universe::CLASSIC; COUNT]
 }
 
-/// Random universes, each a different look, about half with a mod. The first focus stays the
-/// usual playfield, to get into the map.
 pub fn shuffle(seed: u64, first_focus: usize) -> [Universe; COUNT] {
     let mut rng = seed | 1;
     let mut next = |n: usize| {
@@ -391,7 +351,6 @@ pub fn shuffle(seed: u64, first_focus: usize) -> [Universe; COUNT] {
     })
 }
 
-/// The universes as the config keeps them: `; ` between them.
 pub fn format(all: &[Universe; COUNT]) -> String {
     all.iter()
         .map(Universe::format)
@@ -410,7 +369,6 @@ pub fn parse(s: &str) -> [Universe; COUNT] {
     })
 }
 
-/// A setup of all the universes saved under a name by the player.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preset {
     pub name: String,
@@ -418,7 +376,6 @@ pub struct Preset {
 }
 
 impl Preset {
-    /// "name: universes" (a config `multiverse_preset` line).
     pub fn format(&self) -> String {
         format!("{}: {}", self.name, format(&self.universes))
     }
@@ -434,7 +391,6 @@ impl Preset {
     }
 }
 
-/// A preset name as typed, without what the config uses to separate things.
 pub fn clean_name(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_control() && !matches!(c, ':' | ';'))
@@ -445,8 +401,6 @@ pub fn clean_name(s: &str) -> String {
         .collect()
 }
 
-/// Every preset in the order the setup lists them: the built-in ones (named `builtin`: what
-/// they are called is up to whoever shows them), then the player's.
 pub fn presets(
     own: &[Preset],
     builtin: [&str; BUILTIN_PRESETS],
@@ -462,20 +416,15 @@ pub fn presets(
 }
 pub const BUILTIN_PRESETS: usize = 2;
 
-/// Text being typed in the setup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Typing {
-    /// The selected universe's own colours, don then kat.
     Colours(String),
-    /// A name to save the universes under.
     Name(String),
 }
 
-/// What a key or click in the setup asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     None,
-    /// The universes or the presets changed (save them).
     Changed,
     Close,
 }
@@ -486,7 +435,6 @@ mod tests {
 
     #[test]
     fn dons_are_darker_than_kats_in_every_palette() {
-        // How bright a colour looks (0-255), by the eye's weighting of red, green and blue.
         let brightness = |hex: u32| {
             let ch = |s: u32| ((hex >> s) & 0xff) as f32;
             0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
@@ -505,7 +453,6 @@ mod tests {
     fn universes_round_trip_through_the_config() {
         let mut own = defaults();
         own[2].colours = Colours::own(0x123456, 0xabcdef);
-        // A palette picked with own colours kept behind it.
         own[3].colours = Colours {
             palette: 1,
             custom: [0x111111, 0xeeeeee],
@@ -513,8 +460,6 @@ mod tests {
         for all in [defaults(), classic(), shuffle(12345, 4), own] {
             assert_eq!(parse(&format(&all)), all);
         }
-        // Missing or garbled universes fall back to the defaults; a mod a universe can't have
-        // is left out.
         let all = parse("neon square 1.5x HD,HR; ???");
         assert_eq!(
             all[0],

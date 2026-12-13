@@ -1,6 +1,3 @@
-//! Shapeshift's setup: how often the lane takes another shape, how long it takes to morph into
-//! it, and the order the shapes come in (shuffled for each map, or the player's own).
-
 pub const KEYS: [&str; 7] = [
     "zigzag", "uturn", "spiral", "loop", "elbow", "straight", "meadow",
 ];
@@ -41,17 +38,14 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Bars a shape lasts.
     pub fn bars(&self) -> usize {
         EVERY[self.every.min(EVERY.len() - 1)]
     }
 
-    /// Bars the morph takes: never more than half of a shape's.
     pub fn morph_bars(&self) -> f64 {
         MORPH[self.morph.min(MORPH.len() - 1)].min(self.bars() as f64 / 2.0)
     }
 
-    /// The shapes switched on, in order (all of them if none are).
     fn used(&self) -> Vec<u8> {
         let on: Vec<u8> = self.shapes.iter().filter(|s| s.1).map(|s| s.0).collect();
         if on.is_empty() {
@@ -71,7 +65,6 @@ impl Config {
         while out.len() < sections {
             let mut deck = used.clone();
             if self.shuffle {
-                // Fisher-Yates, a fresh order every round of the shapes.
                 for i in (1..deck.len()).rev() {
                     let j = (mix(seed ^ mix(round * 31 + i as u64)) % (i as u64 + 1)) as usize;
                     deck.swap(i, j);
@@ -140,8 +133,7 @@ impl Config {
                             shapes.push((k as u8, on));
                         }
                     }
-                    // Any left out go at the end, off: a setup saved (or a lobby host's sent) before
-                    // a shape was added plays as it did.
+                    // Append missing shapes disabled so presets saved before new shapes keep behavior.
                     for k in 0..KEYS.len() as u8 {
                         if !shapes.iter().any(|s| s.0 == k) {
                             shapes.push((k, false));
@@ -156,7 +148,6 @@ impl Config {
     }
 }
 
-/// splitmix64's finaliser.
 fn mix(mut x: u64) -> u64 {
     x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
     x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -180,7 +171,6 @@ mod tests {
         c.shapes[1].1 = false;
         assert_eq!(Config::parse(&c.format()), c);
         assert_eq!(Config::parse(""), Config::default());
-        // Unknown words and shapes are skipped; missing shapes come back at the end, off.
         let p = Config::parse("every=7 shapes=loop,-blob,-zigzag");
         assert_eq!(p.every, Config::default().every);
         assert_eq!(p.shapes[..3], [(3, true), (0, false), (1, false)]);
@@ -199,11 +189,9 @@ mod tests {
         assert_eq!(a, c.sequence(40, 1), "the same map plays the same way");
         assert_ne!(a, c.sequence(40, 2));
         assert!(a.windows(2).all(|p| p[0] != p[1]), "{a:?}");
-        // Every shape comes once per round.
         let mut round: Vec<u8> = a[..7].to_vec();
         round.sort();
         assert_eq!(round, [0, 1, 2, 3, 4, 5, 6]);
-        // In order: the player's order, without the shapes left out.
         let mut fixed = Config {
             shuffle: false,
             ..c
@@ -211,7 +199,6 @@ mod tests {
         fixed.shapes.swap(0, 5);
         fixed.shapes[2].1 = false;
         assert_eq!(fixed.sequence(7, 9), [5, 1, 3, 4, 0, 6, 5]);
-        // Only one shape on: it stays.
         let mut one = c;
         for s in one.shapes.iter_mut().skip(1) {
             s.1 = false;

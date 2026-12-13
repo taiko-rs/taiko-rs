@@ -1,13 +1,3 @@
-//! Mods: osu!'s (EZ, HR, HD, FL, DT...), lazer's taiko extras and taiko.rs's own (scroll speed
-//! tricks, SV experiments, visual tricks, note paths, playfield moves and copies). A set of them
-//! is a bit mask; each has a two-letter acronym used in the config, replays and multiplayer.
-//!
-//! Each mod has a file of its own here with its definition (`DEF`: acronym, name, score
-//! multiplier, conflicts...), and a line in the registry below. Adding a mod is a new file and
-//! a new line; nothing else lists the mods.
-
-/// Ties each mod to its number and its file, column by column as the mod select shows them, and
-/// makes `Mod`, `ALL`, `GROUPS` and `REMOVED` of it.
 macro_rules! registry {
     (
         $($title:literal $colour:literal { $($m:ident = $bit:literal => $file:ident,)* })*
@@ -16,9 +6,7 @@ macro_rules! registry {
         $($(mod $file;)*)*
         $(mod $rfile;)*
 
-        /// Every mod, column by column as the mod select shows them. A mod's number is its bit in
-        /// `Mods`: presets, favourites and plays keep these, so a number never changes and a new
-        /// mod takes the next one (the build fails on a gap or a number used twice).
+        /// Bit indices persisted in `Mods`; never reorder or reuse removed numbers.
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         #[repr(u8)]
         pub enum Mod {
@@ -26,7 +14,6 @@ macro_rules! registry {
             $($rm = $rbit,)*
         }
 
-        /// Each mod's definition, in the registry's order.
         const REGISTRY: &[(Mod, &ModDef)] = &[
             $($((Mod::$m, &$file::DEF),)*)*
             $((Mod::$rm, &$rfile::DEF),)*
@@ -146,10 +133,8 @@ registry! {
 
 use Mod::*;
 
-/// How many mods there are.
 const COUNT: usize = REGISTRY.len();
 
-/// Every mod by its number (`Mod::bit`), as the mod select's keyboard and the lists of mods go.
 pub const ALL: [Mod; COUNT] = {
     let mut all = [Mod::Easy; COUNT];
     let mut set = [false; COUNT];
@@ -160,7 +145,6 @@ pub const ALL: [Mod; COUNT] = {
             (m as usize) < COUNT,
             "mods are numbered from 0 without gaps"
         );
-        // The enum already refuses a number used twice; this keeps the table honest too.
         assert!(!set[m as usize], "two mods share a number");
         set[m as usize] = true;
         all[m as usize] = m;
@@ -169,7 +153,6 @@ pub const ALL: [Mod; COUNT] = {
     all
 };
 
-/// Each mod's definition by its number.
 const DEFS: [&ModDef; COUNT] = {
     let mut defs = [&ModDef::DEFAULT; COUNT];
     let mut i = 0;
@@ -180,7 +163,6 @@ const DEFS: [&ModDef; COUNT] = {
     defs
 };
 
-/// The bits of the mods whose definition says so.
 macro_rules! mask {
     ($def:ident => $test:expr) => {{
         let mut bits = 0u128;
@@ -196,13 +178,9 @@ macro_rules! mask {
     }};
 }
 
-/// Mods that change the song's speed: everyone in a lobby plays the host's (`ModDef::lobby_wide`).
 const LOBBY_WIDE: u128 = mask!(d => d.lobby_wide);
-/// Mods a Defense match can't have (`ModDef::in_defense`).
 const DEFENSE_BANNED: u128 = mask!(d => !d.in_defense);
-/// Mods being reworked: a play with one gets no pp for now (`ModDef::in_rework`).
 const REWORK: u128 = mask!(d => d.in_rework);
-/// Mods taken out of the game (`REMOVED`).
 const REMOVED_BITS: u128 = {
     let mut bits = 0u128;
     let mut i = 0;
@@ -213,41 +191,22 @@ const REMOVED_BITS: u128 = {
     bits
 };
 
-/// What a mod is: its file's `DEF`. Everything here is data the mod select, the shuffle, lobbies
-/// and scores read through `Mod`'s methods.
 struct ModDef {
-    /// Two letters, in the config, replays, labels and multiplayer.
     acronym: &'static str,
     name: &'static str,
-    /// The mod select's line about it.
     description: &'static str,
-    /// Score multiplier: osu!'s for its mods, and on the same scale for taiko.rs's own by how
-    /// much harder they make a map to read or play (HR's 1.06 is "clearly harder", DT's 1.12
-    /// "a lot"). Mods that help score below 1; ones that only look different stay at 1.
     multiplier: f64,
-    /// How much harder it makes a map to play, for the shuffle (`Mods::shuffle`): easier mods
-    /// count against the rest. `None`: never shuffled in (nobody plays, the play just ends
-    /// early, or there's nothing left to read).
     shuffle_cost: Option<i32>,
-    /// Mods it can't be combined with (both ways: each lists the other).
+    // Must be symmetric: every listed conflict must list this mod back.
     conflicts: &'static [Mod],
-    /// It hides or disguises notes: the shuffle takes one of those at a time.
     obscures: bool,
-    /// It changes the song's speed: a lobby's host picks it for everyone, so the song stays in
-    /// step for all. The rest each player picks for themselves.
     lobby_wide: bool,
-    /// It can be on in a Defense match. A team shares its lives and gold, so nothing may play
-    /// for a player, spare a player the misses or end one player's run alone.
     in_defense: bool,
-    /// It is being reworked: it stays in the game, but a play with it gets no pp for now
-    /// (`Mods::in_rework`).
     in_rework: bool,
-    /// It has settings of its own: its tab in the mod customization (tabs go by this number).
     setup_tab: Option<u8>,
 }
 
 impl ModDef {
-    /// What a definition leaves out: no conflicts, none of the flags.
     const DEFAULT: ModDef = ModDef {
         acronym: "",
         name: "",
@@ -284,9 +243,7 @@ impl HalfRule {
     }
 }
 
-/// How far from a stream's grid still counts as on it, in ms (`.osu` times are whole ms).
 const GRID_TOLERANCE: f64 = 3.0;
-/// Notes closer than this are a stream whatever the beat says (a map with a made-up BPM), in ms.
 const ALWAYS_THINNED: f64 = 100.0;
 
 /// Which of the notes at `times` (ascending; dons and kats) Half keeps. `beat_at`: the beat a
@@ -315,8 +272,6 @@ pub fn half_keeps(times: &[f64], rule: HalfRule, beat_at: &dyn Fn(f64) -> (f64, 
         let steps = (beat / spacing).round() as i64;
         if spacing < beat * 0.98 || spacing < ALWAYS_THINNED {
             let step = beat / steps.max(1) as f64;
-            // The notes' places on the stream's grid, if they're on it (a grid too fine to tell
-            // isn't one).
             let places: Option<Vec<i64>> = times[start..=end]
                 .iter()
                 .map(|t| {
@@ -335,13 +290,12 @@ pub fn half_keeps(times: &[f64], rule: HalfRule, beat_at: &dyn Fn(f64) -> (f64, 
                 };
             }
         }
-        // The note between two streams is in both.
+        // The note between two streams belongs to both.
         start = end;
     }
     keep
 }
 
-/// The tabs of the mod customization: the mods with settings that are on (only those show).
 pub fn customizable(mods: Mods) -> Vec<Mod> {
     let mut tabs: Vec<(u8, Mod)> = mods
         .iter()
@@ -366,7 +320,6 @@ pub fn step(index: usize, dx: i32, dy: i32) -> usize {
 }
 
 impl Mod {
-    /// Its definition (its file's `DEF`).
     #[inline]
     fn def(self) -> &'static ModDef {
         DEFS[self as usize]
@@ -384,27 +337,22 @@ impl Mod {
         self.def().description
     }
 
-    /// Score multiplier (`ModDef::multiplier`).
     pub fn multiplier(self) -> f64 {
         self.def().multiplier
     }
 
-    /// Mods this one can't be combined with.
     fn conflicts(self) -> &'static [Mod] {
         self.def().conflicts
     }
 
-    /// How much harder this mod makes a map to play, for the shuffle (`ModDef::shuffle_cost`).
     fn shuffle_cost(self) -> Option<i32> {
         self.def().shuffle_cost
     }
 
-    /// Mods that hide or disguise notes: one of them at a time is plenty.
     fn obscures(self) -> bool {
         self.def().obscures
     }
 
-    /// Mods that change where and how fast notes travel.
     fn moves_notes(self) -> bool {
         GROUPS
             .iter()
@@ -412,7 +360,6 @@ impl Mod {
             .any(|g| g.2.contains(&self))
     }
 
-    /// The mod's bit in `Mods`: its number.
     #[inline]
     fn bit(self) -> u128 {
         1 << self as u8
@@ -435,7 +382,6 @@ impl Mod {
     }
 }
 
-/// A set of mods.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Mods(u128);
 
@@ -556,7 +502,6 @@ impl Mods {
     /// different mod select columns, at most one hides notes and at most three move them. A heavy
     /// set gets No Fail on top. `seed` picks the set.
     pub fn shuffle(seed: u64) -> Mods {
-        // xorshift64*, like the song select's F2.
         let mut rng = seed | 1;
         let mut next = |n: usize| {
             rng ^= rng >> 12;
@@ -572,7 +517,6 @@ impl Mods {
         }
         let (mut out, mut cost, mut count) = (Mods::NONE, 0, 0);
         for g in columns {
-            // Making it easier is the exception, not half the shuffles.
             if count == want || (g == 0 && next(2) == 0) {
                 continue;
             }
@@ -605,12 +549,10 @@ impl Mods {
         out
     }
 
-    /// "HD,HR" (config, replays).
     pub fn to_config(self) -> String {
         self.list().join(",")
     }
 
-    /// "HDHR", or "" without mods.
     pub fn label(self) -> String {
         self.iter().map(|m| m.acronym()).collect()
     }
@@ -805,10 +747,8 @@ impl Speed {
     }
 }
 
-/// How many mod presets the player can keep (1-9 apply them in the mod select).
 pub const MAX_PRESETS: usize = 9;
 
-/// A saved set of mods and the song speed to go with it (the mod select's PRESETS row).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preset {
     pub name: String,
@@ -840,7 +780,6 @@ impl Preset {
         format!("{}|{}|{}", self.rate, self.mods.to_config(), self.name)
     }
 
-    /// What the mod select shows for it: its mods, and the speed when it isn't 1x.
     pub fn summary(&self) -> String {
         let mut parts: Vec<String> = self
             .mods
@@ -859,8 +798,6 @@ impl Preset {
 
 #[cfg(test)]
 mod tests {
-    /// A mod's bit is its place in `ALL` (saved presets and scores keep these bits), and every
-    /// mod has a bit of its own.
     #[test]
     fn each_mod_s_bit_is_its_place_in_the_list() {
         use super::{ALL, Mods};
@@ -873,7 +810,6 @@ mod tests {
         }
     }
 
-    /// The numbers (bits) of the mods, in order: what presets, favourites and plays saved.
     #[test]
     fn mod_numbers_never_change() {
         let by_number: Vec<&str> = super::ALL.iter().map(|m| m.acronym()).collect();
@@ -905,7 +841,6 @@ mod tests {
 
     use super::*;
 
-    /// Half of notes at these divisions of a 500 ms beat: the numbers of the ones it keeps.
     fn kept(beats: &[f64]) -> Vec<f64> {
         let times: Vec<f64> = beats.iter().map(|b| (b * 500.0_f64).round()).collect();
         let keep = half_keeps(&times, HalfRule::OnTheBeat, &|_| (0.0, 500.0));
@@ -926,9 +861,7 @@ mod tests {
         let sixths: Vec<f64> = (0..=6).map(|k| k as f64 / 6.0).collect();
         let thirds: Vec<f64> = (0..=3).map(|k| k as f64 * 2.0 / 6.0).collect();
         assert_eq!(kept(&sixths), thirds);
-        // A triplet goes to the beat.
         assert_eq!(kept(&[0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]), [0.0, 1.0]);
-        // Whatever the length of the stream, the beat stays.
         let odd: Vec<f64> = (0..=4)
             .map(|k| 1.0 + k as f64 / 4.0)
             .chain([3.0, 3.25, 3.5])
@@ -939,13 +872,11 @@ mod tests {
     #[test]
     fn half_leaves_notes_a_beat_apart_alone() {
         assert_eq!(kept(&[0.0, 1.0, 2.0, 3.0, 5.0]), [0.0, 1.0, 2.0, 3.0, 5.0]);
-        // A stream off the beat, all on one division, keeps every other one.
         assert_eq!(kept(&[0.25, 0.75, 1.25, 1.75]), [0.25, 1.25]);
     }
 
     #[test]
     fn half_thins_a_stream_with_no_grid_to_go_by() {
-        // A made-up BPM: 1 ms apart, 30 ms apart a beat of 30 ms.
         let times: Vec<f64> = (0..100).map(|k| k as f64).collect();
         let keep = half_keeps(&times, HalfRule::OnTheBeat, &|_| (0.0, 60.0));
         assert_eq!(keep.iter().filter(|k| **k).count(), 50);
@@ -962,7 +893,6 @@ mod tests {
             [true, false, true, false, true]
         );
         assert_eq!(HalfRule::of_pp_version(1), HalfRule::EveryOther);
-        // That the server's pp version cuts on the beat: the client's mods_tests.
     }
 
     #[test]
@@ -970,7 +900,6 @@ mod tests {
         let host = Mods::parse("DT,HD,HR");
         assert_eq!(host.shared(), Mods::parse("DT"));
         assert_eq!(host.free(), Mods::parse("HD,HR"));
-        // A player's game: the host's speed, their own others (not the host's).
         let mine = Mods::parse("HT,EZ,FL");
         assert_eq!(host.shared().plus(mine.free()), Mods::parse("DT,EZ,FL"));
         assert!(
@@ -1016,7 +945,6 @@ mod tests {
                 m.shuffle_cost()
             );
         }
-        // A heavy custom set adds up, but stays in reach of osu!'s HDHRDTFL (x1.42).
         let set = Mods::parse("CH,EV,SS,SU,ST");
         assert!(
             (1.3..1.5).contains(&set.multiplier()),
@@ -1027,7 +955,6 @@ mod tests {
 
     #[test]
     fn favourites_keep_conflicting_mods_and_round_trip() {
-        // Easy and Hard Rock conflict, but both can be favourites.
         let favs = Mods::NONE
             .flip(Mod::Easy)
             .flip(Mod::HardRock)
@@ -1050,7 +977,6 @@ mod tests {
         let m = Mods::parse("hd, HR,xx");
         assert!(m.has(Hidden) && m.has(HardRock));
         assert_eq!(Mods::parse(&m.to_config()), m);
-        // Every mod is in one column of the mod select, but those taken out of the game.
         let columns: Vec<Mod> = GROUPS.iter().flat_map(|g| g.2.iter().copied()).collect();
         assert_eq!(columns.len() + REMOVED.len(), ALL.len());
         assert!(REMOVED.iter().all(|m| !columns.contains(m)));
@@ -1067,7 +993,6 @@ mod tests {
                     c.acronym()
                 );
             }
-            // That its description fits the mod select: the client's mods_tests.
         }
     }
 
@@ -1103,7 +1028,6 @@ mod tests {
         m.toggle(HalfTime);
         assert!(m.has(HalfTime) && !m.has(DoubleTime));
         assert_eq!(m.speed(1.2, true), (0.75, true));
-        // DT plays at 1.5x whatever speed was picked: the two never multiply (nor their pp).
         assert_eq!(Mods::parse("DT").speed(2.0, true), (1.5, true));
         assert_eq!(Mods::parse("NC").speed(1.2, true), (1.5, false));
         m.toggle(WindUp);
@@ -1147,7 +1071,6 @@ mod tests {
             }
             seen = Mods(seen.0 | m.0);
         }
-        // Every mod that can come up does, and the rest (those taken out of the game too) never do.
         for x in ALL {
             let can = x.shuffle_cost().is_some() && !REMOVED.contains(&x);
             assert_eq!(seen.has(x), can, "{}", x.name());
@@ -1163,8 +1086,6 @@ mod tests {
         for m in [-2000.0, 0.0, 999.0, 5000.0, 30_000.0, 60_999.0, 80_000.0] {
             assert!((s.map(s.track(m)) - m).abs() < 1e-6, "map(track({m}))");
         }
-        // Song time is shorter than map time once it speeds up; a 60 s ramp 1.0 -> 1.5 takes
-        // 60 / 0.5 * ln 1.5 = 48.66 s.
         assert!((s.track(61_000.0) - s.track(1000.0) - 48_655.8).abs() < 1.0);
         let c = Speed::constant(1.5);
         assert_eq!(c.track(1500.0), 1000.0);
@@ -1232,18 +1153,14 @@ mod tests {
     fn od_override_replaces_the_od_and_is_a_players_own_in_lobbies() {
         let m = Mods::parse("OV");
         assert_eq!(m.od_with(3.0, 17.5), 17.5);
-        // Over EZ, HR and Precise, and past the 10 they stop at.
         assert_eq!(Mods::parse("OV,HR,PR").od_with(3.0, 17.5), 17.5);
         assert_eq!(Mods::parse("OV,EZ").od_with(3.0, 17.5), 17.5);
-        // Each player's own, never the host's for everyone; a play with it isn't saved.
         assert!(m.free().has(Mod::OdOverride) && !m.shared().has(Mod::OdOverride));
         assert!(m.unranked() && Mods::parse("OV,HD").free().unranked());
         assert!(!Mod::OdOverride.defense_ok());
         assert_eq!(m.multiplier(), 1.0);
-        // A shuffle mustn't make a play unsaved by chance.
         assert!((0..5000).all(|seed| !Mods::shuffle(seed).has(Mod::OdOverride)));
         assert!(customizable(m).contains(&Mod::OdOverride));
-        // Last in the list: every other mod keeps its bit.
         assert_eq!(ALL[ALL.len() - 1], Mod::OdOverride);
         assert_eq!(ALL[ALL.len() - 2], Mod::Tact);
     }

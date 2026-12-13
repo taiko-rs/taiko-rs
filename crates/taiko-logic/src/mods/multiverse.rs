@@ -1,5 +1,3 @@
-//! The Multiverse mod (MV).
-
 use super::{
     Mod::{
         BarrelRoll, Blackout, Colorless, Crossfire, Echo, Elbow, Flashlight, Loop, Mania, Maze,

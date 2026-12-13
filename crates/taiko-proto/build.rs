@@ -1,5 +1,3 @@
-// The interface's translations, ../../assets/lang/<code>.toml, made into a table for each language
-// (`lang::entries`): (context, English, translation), sorted, without the ones left empty.
 #[cfg(feature = "client-catalog")]
 fn lang_tables() {
     use std::fmt::Write;
@@ -33,7 +31,6 @@ fn lang_tables() {
             for (key, value) in table {
                 match value {
                     toml::Value::String(t) => entries.push((String::new(), key, t)),
-                    // Historical translations are excluded from the runtime table.
                     toml::Value::Table(_) if key == "unused" => {}
                     toml::Value::Table(ctx) => {
                         for (en, t) in ctx {

@@ -1,5 +1,3 @@
-//! The OD Override mod (OV).
-
 use super::ModDef;
 
 pub(super) const DEF: ModDef = ModDef {

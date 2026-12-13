@@ -1,5 +1,3 @@
-//! The Sudden Death mod (SD).
-
 use super::{
     Mod::{ActiveHealth, Autoplay, NoFail, Perfect, Relax},
     ModDef,

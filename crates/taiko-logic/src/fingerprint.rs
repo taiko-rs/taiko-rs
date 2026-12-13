@@ -1,30 +1,17 @@
-//! A chart's hit pattern: the order of its dons and kats, big or small, and nothing else. It
-//! tells a map made from a TJA chart (an `.osu` a converter wrote from one, say) though its
-//! timing, offset, scroll and file were all redone, so the server can refuse to take one as a
-//! custom map: TJA charts are played on the computer they're on, never shared.
-//!
-//! Rolls and balloons are left out: converters make sliders and spinners of them, and a short
-//! slider comes back as hits. Changing a few notes gives another pattern; this stops a chart
-//! sent as it is, not one made over.
-
 use sha2::{Digest, Sha256};
 
 use crate::beatmap::{Beatmap, Kind};
 
-/// Fewer dons and kats than this: too short to tell from another chart.
 pub const MIN_HITS: usize = 50;
-/// Fewer changes between don and kat than this: too plain (a long run of dons) to tell apart.
 pub const MIN_CHANGES: usize = 8;
 const TAG: &[u8] = b"taiko.rs hit pattern v1\n";
 
-/// `map`'s hit pattern, as lowercase hex; None when it's too short or plain to tell. A
-/// branching chart's is its Master branch's, which a converter writes out.
+/// Master-branch hit pattern as lowercase hex, or `None` if too short or uniform.
 pub fn hit_pattern(map: &Beatmap) -> Option<String> {
     let master =
         |i: usize| (map.branching.as_ref()).is_none_or(|b| b.plays(i, |_| crate::branch::MASTER));
     let hits: Vec<(bool, bool)> = (map.notes.iter().enumerate())
-        // ADLibs and bombs aren't part of it (a converter leaves them out), so a chart with
-        // them hashes as it did before they were played.
+        // Omit ADLibs and bombs so converted charts match charts without them.
         .filter(|&(i, note)| master(i) && !note.extra())
         .filter_map(|(_, note)| match note.kind {
             Kind::Don => Some((false, note.big)),
@@ -53,7 +40,6 @@ pub fn hit_pattern(map: &Beatmap) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// 64 hits, eight a bar: a TJA line per bar.
     const PATTERN: &str = "1211221231421121221112423121221211212221121231141212112221213121";
 
     fn tja(pattern: &str) -> Beatmap {
@@ -69,7 +55,6 @@ mod tests {
         crate::tja::parse(&text).unwrap().courses.remove(0).map
     }
 
-    /// The same chart as a converter writes it: another offset and scroll, whole ms.
     fn osu(pattern: &str) -> Beatmap {
         let hits: String = pattern
             .bytes()
@@ -111,7 +96,6 @@ mod tests {
 
     #[test]
     fn a_branching_chart_has_its_master_branchs_pattern() {
-        // The last bar written three ways: Master's is the original.
         let (head, last) = PATTERN.split_at(56);
         let bars: Vec<String> = head
             .as_bytes()

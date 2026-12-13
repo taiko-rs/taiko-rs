@@ -1,7 +1,3 @@
-//! Replays and the score index's rows, as data: what a replay file holds and how a play is
-//! re-played from it, and what a line of the index says. Reading and writing the files is the
-//! client's (`src/scores.rs`); this works on their bytes and lines.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -18,12 +14,9 @@ use crate::sim::{Game, Mash, Scoring, Settings, Song, Stats, WindowRule, Windows
 /// `Classic`). 2: judged with `Mash::Nearest` (1: with the `anti_mash` setting).
 const REPLAY_VERSION: u32 = 7;
 
-/// A recorded play: the map time each drum key was judged at, plus what the judging depended
-/// on. Playing the inputs back through the same map reproduces the play exactly.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Replay {
     pub version: u32,
-    /// Hash of the .osu file (as multiplayer uses) and where it was.
     pub map_hash: u64,
     pub map_path: String,
     pub map_label: String,
@@ -33,12 +26,11 @@ pub struct Replay {
     pub rate: f64,
     #[serde(default)]
     pub keep_pitch: bool,
-    /// Version 1 only: the mash penalty setting the play had (see `mash`).
+    /// Version 1 only (`mash()`).
     pub anti_mash: bool,
-    /// Mods played with (acronyms); `rate` already includes DT/HT.
+    /// Acronyms; `rate` already includes DT/HT.
     #[serde(default)]
     pub mods: Vec<String>,
-    /// The scroll speed setting played at (replays from before it: the usual).
     #[serde(default = "usual_scroll_speed")]
     pub scroll_speed: f64,
     pub score: u64,
@@ -48,32 +40,29 @@ pub struct Replay {
     pub ok: u32,
     pub miss: u32,
     pub ur: f64,
-    /// (map time ms, key 0-3: left rim, left centre, right centre, right rim).
+    /// `(map_ms, key 0..4)` for left rim, left centre, right centre, right rim.
     pub inputs: Vec<(f64, u8)>,
-    /// Random's colouring (`Game::seed`; 0 for plays from before it).
+    /// Random colouring seed (`0` for pre-seed replays).
     #[serde(default)]
     pub seed: u64,
-    /// None in replays from before it. Playback never reads it.
+    /// Absent in older replays; never read during playback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline: Option<Timeline>,
 }
 
-/// The play in real time, next to the presses' map times. Monotonic times are ms since
-/// recording began, read from `Instant`, never the system clock.
+/// Monotonic timestamps are ms since recording began (`Instant`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Timeline {
-    /// (map time ms, key 0-3) of each drum key let go.
+    /// `(map_ms, key 0..4)`.
     #[serde(default)]
     pub releases: Vec<(f64, u8)>,
-    /// (monotonic ms, map time ms): every `CLOCK_SAMPLE_MS` of play, when a pause begins and
-    /// on both sides of an intro skip.
+    /// `(monotonic_ms, map_ms)`.
     #[serde(default)]
     pub clock: Vec<(f64, f64)>,
-    /// (monotonic ms paused, monotonic ms play went on) of each pause, the resume countdown
-    /// included.
+    /// `(monotonic_pause_ms, monotonic_resume_ms)`.
     #[serde(default)]
     pub pauses: Vec<(f64, f64)>,
-    /// What the drum was played with (`DEVICE_KEYBOARD`, `DEVICE_TOUCH`), first use first.
+    /// Device identifiers in first-use order (`DEVICE_KEYBOARD`, `DEVICE_TOUCH`).
     #[serde(default)]
     pub devices: Vec<String>,
 }
@@ -82,7 +71,6 @@ pub const CLOCK_SAMPLE_MS: u64 = 250;
 pub const DEVICE_KEYBOARD: &str = "keyboard";
 pub const DEVICE_TOUCH: &str = "touch";
 
-/// One line of the score index.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScoreRow {
     pub map_hash: u64,
@@ -94,14 +82,12 @@ pub struct ScoreRow {
     pub rate: f64,
     pub player: String,
     pub file: PathBuf,
-    /// Mods, as "HDHR" ("" without).
+    /// Concatenated 2-letter acronyms (empty when modless).
     pub mods: String,
-    /// Performance points (None: not worked out yet).
     pub pp: Option<f64>,
 }
 
 impl ScoreRow {
-    /// Its line in the index.
     pub fn line(&self) -> String {
         let pp = self.pp.map(|p| format!("{p:.2}")).unwrap_or_default();
         let name = self
@@ -145,7 +131,6 @@ impl ScoreRow {
         })
     }
 
-    /// The row of a replay saved as `file`, with its pp.
     pub fn of(replay: &Replay, file: PathBuf, pp: Option<f64>) -> ScoreRow {
         ScoreRow {
             map_hash: replay.map_hash,
@@ -164,7 +149,6 @@ impl ScoreRow {
 }
 
 impl Replay {
-    /// What pp needs to know about the play.
     pub fn pp_play(&self) -> pp::Play {
         pp::Play {
             great: self.great,
@@ -188,7 +172,6 @@ impl Replay {
         Ok(r)
     }
 
-    /// What a replay file holds.
     pub fn to_json(&self) -> Result<Vec<u8>, String> {
         serde_json::to_vec(self).map_err(|e| e.to_string())
     }
@@ -216,7 +199,6 @@ pub fn rename_rows(rows: &mut [ScoreRow], from: &str, to: &str) -> Vec<PathBuf> 
 }
 
 impl Replay {
-    /// How the play's presses are judged.
     pub fn mash(&self) -> Mash {
         if self.version >= 2 {
             Mash::Nearest
@@ -225,7 +207,6 @@ impl Replay {
         }
     }
 
-    /// Which notes Half took off.
     pub fn half_rule(&self) -> HalfRule {
         if self.version >= 4 {
             HalfRule::OnTheBeat
@@ -234,7 +215,6 @@ impl Replay {
         }
     }
 
-    /// How wide its hit windows were.
     pub fn window_rule(&self) -> WindowRule {
         if self.version >= 5 {
             WindowRule::Osu
@@ -243,7 +223,6 @@ impl Replay {
         }
     }
 
-    /// How its score was worked out.
     pub fn scoring(&self) -> Scoring {
         if self.version >= 7 {
             Scoring::Lazer
@@ -276,7 +255,6 @@ pub fn replay_game(map: &Beatmap, track: Arc<dyn Song>, r: &Replay, settings: &S
     g
 }
 
-/// No sound, at the rate a replay was played (DT, HT): what `simulate` keeps time to.
 struct Silent(f64);
 
 impl Song for Silent {
@@ -293,12 +271,8 @@ impl Song for Silent {
     }
 }
 
-/// Plays a replay through its map, silently, for everything the results screen shows that the
-/// replay doesn't keep (hit errors, drumrolls, big notes) and the hit windows, with the
-/// player's `settings`.
 pub fn simulate(map: &Beatmap, r: &Replay, settings: &Settings) -> (Stats, Windows) {
     let mut g = replay_game(map, Arc::new(Silent(r.rate)), r, settings);
-    // Frame by frame, as it was played.
     let end = g.end_time() + 2000.0;
     let mut t = g.time();
     while t < end {
@@ -312,10 +286,7 @@ pub fn new_version() -> u32 {
     REPLAY_VERSION
 }
 
-/// The best scores on a map, highest first.
 impl ScoreRow {
-    /// A Relax play: on boards of its own. `mods` is a `Mods::label`, acronyms with nothing
-    /// between them, each two letters long.
     fn relax(&self) -> bool {
         self.mods.as_bytes().chunks(2).any(|m| m == b"RX")
     }
@@ -383,7 +354,6 @@ mod board_tests {
 
     #[test]
     fn relax_is_read_by_whole_acronyms() {
-        // An R ending one acronym and an X starting the next isn't Relax.
         assert!(!row(7, 1, "PRXA").relax());
         assert!(row(7, 1, "PRRX").relax());
     }
@@ -394,9 +364,6 @@ mod replay_tests {
     use super::*;
     use crate::beatmap;
 
-    /// The replay of a play of the calibration map (OD 0: GREAT within 50 ms, OK within 120),
-    /// dons hit `err` ms off by turns half as late, four times as late, 1.5 and 4.5 times as
-    /// early, every fifth let go by; with what the play judged them as.
     fn played(err: f64) -> (Beatmap, Replay, Stats) {
         let map = beatmap::calibration_map(500.0, 0, 64);
         let mut g = Game::new(map.clone(), Arc::new(Silent(1.0)), None);
@@ -406,7 +373,6 @@ mod replay_tests {
         let times: Vec<f64> = g.map().notes.iter().map(|n| n.time).collect();
         let mut inputs = Vec::new();
         for (i, t) in times.into_iter().enumerate() {
-            // Every fifth one let go by.
             if i % 5 != 4 {
                 let at = t + err * [0.5, 4.0, -1.5, -4.5][i % 4];
                 g.press_at(1, at, None);

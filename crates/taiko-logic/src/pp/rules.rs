@@ -1,17 +1,3 @@
-//! What taiko.rs's own mods do to a play's pp, on top of osu!'s formula: the rules worked out
-//! in the pp lab (`taiko-pplab`), with its values written in here.
-//!
-//! - Each mod has a multiplier (`VALUES`, else its score multiplier as `custom_factor` took
-//!   it); mods taken out of the game (`REMOVED`) and those that give no extra pp (`NO_PP`) count
-//!   x1 and take part in nothing below.
-//! - Memory: a play that hides its notes twice over (`memory`) counts as HDFL in osu!'s formula,
-//!   and the game's other own mods give it nothing more (they count as nomod: `cancelled`).
-//! - SV mods (`SV`) lose their multipliers and go into osu!'s formula as note speeds, like HR's
-//!   and EZ's; so do the rails' lanes (`rail_factor`). With Maze, only `SV_KEEP` of what note
-//!   speeds add counts.
-//! - Mods in a group (`GROUPS`) multiply to at most its cap.
-//! - Notes stacked on each other (`STACK_MS`) count as one hit.
-
 use rosu_pp::Beatmap;
 use rosu_pp::model::mode::GameMode;
 use rosu_pp::model::mods::GameMods;
@@ -61,9 +47,7 @@ const SV: [&str; 10] = ["CS", "AS", "HS", "DR", "SG", "SR", "SL", "EV", "HR", "R
 /// counts. What they take away counts whole.
 const SV_KEEP: f64 = 0.1;
 
-/// Groups of mods whose multipliers together go no higher than a cap.
 const GROUPS: [(&[&str], f64); 2] = [
-    // Mods that leave the playfield as it is.
     (
         &["MW", "CR", "SK", "AC", "BR", "WV", "PU", "ST", "CC"],
         1.07,
@@ -71,56 +55,42 @@ const GROUPS: [(&[&str], f64); 2] = [
     (&["MZ"], 1.0),
 ];
 
-/// Mods that hide or disguise notes (`Mod::obscures`).
 const HIDING: [&str; 11] = [
     "HD", "SU", "FL", "SP", "BL", "CL", "DY", "LI", "RA", "EC", "MV",
 ];
 
-/// The mods osu! has too; the rest are the game's own.
 const OSU: [&str; 18] = [
     "EZ", "NF", "HT", "DC", "HR", "SD", "PF", "DT", "NC", "HD", "FL", "RX", "AT", "SW", "RD", "CS",
     "WU", "WD",
 ];
 
-/// The most a play's mods can multiply its pp by.
 pub const CAP: f64 = super::MAX_CUSTOM_FACTOR;
 
-/// Notes of a map closer than this to the note before them (in the map's own time) are stacked:
-/// the fastest streams of real maps are 13ms apart, the notes of a stack 0 to 2.
+// Notes closer than 10 ms in map time merge into one hit (fastest real streams are >= 13 ms).
 const STACK_MS: f64 = 10.0;
 
-/// The screen a rails lane is read on: 16:9 at osu!'s 480 tall.
 const SCREEN: (f32, f32) = (480.0 * 16.0 / 9.0, 480.0);
 
 fn of(acronyms: &[&str], m: Mod) -> bool {
     acronyms.contains(&m.acronym())
 }
 
-/// What a play's mods do to its pp.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bonus {
-    /// The multiplier on its pp, up to `CAP`.
     pub factor: f64,
-    /// It hides its notes twice over: osu!'s formula counts it as HDFL.
     pub memory: bool,
-    /// The mods whose note speeds go into osu!'s formula (SV mods, rails).
     pub sv: Vec<Mod>,
-    /// The mods that count as if the play didn't have them (beside memory).
     pub cancelled: Vec<Mod>,
-    /// HR and EZ, whose note speeds osu!'s formula has (unless cancelled).
     pub speed_formula: Vec<Mod>,
-    /// The share of what note speeds add that counts.
     pub keep: f64,
 }
 
 impl Bonus {
-    /// Whether only a share of what note speeds add counts.
     fn cut(&self) -> bool {
         self.keep != 1.0 && !(self.sv.is_empty() && self.speed_formula.is_empty())
     }
 }
 
-/// A mod's multiplier by these rules: x1 for those out of the game or without extra pp.
 fn value(m: Mod) -> f64 {
     if REMOVED.contains(&m) || of(&NO_PP, m) {
         return 1.0;
@@ -131,7 +101,6 @@ fn value(m: Mod) -> f64 {
         .map_or_else(|| custom_factor(Mods::NONE.flip(m)), |v| v.1)
 }
 
-/// What the play's `mods` do to its pp.
 pub fn bonus(mods: Mods) -> Bonus {
     let set: Vec<Mod> = mods.iter().collect();
     let flat = |m: Mod| REMOVED.contains(&m) || of(&NO_PP, m);
@@ -150,9 +119,6 @@ pub fn bonus(mods: Mods) -> Bonus {
         .collect();
     if hiding.len() >= 2 && hiding.iter().any(|&i| !of(&OSU, set[i])) {
         b.memory = true;
-        // Its hiding mods are what it is: their multipliers go. The game's other own mods add
-        // nothing to a play learned by heart.
-        // osu!'s other mods go on as usual.
         for i in 0..set.len() {
             if hiding.contains(&i) {
                 free[i] = false;
@@ -184,7 +150,6 @@ pub fn bonus(mods: Mods) -> Bonus {
         }
     }
     b.factor = b.factor.min(CAP);
-    // Rails go into osu!'s formula as note speeds too, keeping their multipliers.
     for &m in &set {
         let rail = RailShape::of(Mods::NONE.flip(m)).is_some();
         if rail && !b.cancelled.contains(&m) && !b.sv.contains(&m) {
@@ -200,15 +165,10 @@ pub fn bonus(mods: Mods) -> Bonus {
     b
 }
 
-/// The `.osu` map with each run of stacked notes merged into its first, and the share of its
-/// notes that leaves. A stack falls to as many presses anywhere in the hit window, so it is one
-/// hit to the hands, yet the star rating reads it as a stream of notes no time apart. None for
-/// a map without stacks (or one that isn't an `.osu`).
 pub(super) fn unstacked(map: &[u8]) -> Option<(Vec<u8>, f64)> {
     let text = String::from_utf8_lossy(map);
     let (head, body) = text.split_at(text.find("[HitObjects]")?);
     let lines: Vec<&str> = body.lines().collect();
-    // The circles by their time: only they are hit, and only they count towards the stars.
     let mut hits: Vec<(f64, usize)> = (lines.iter().enumerate().skip(1))
         .take_while(|(_, l)| !l.starts_with('['))
         .filter_map(|(i, l)| {
@@ -236,8 +196,6 @@ pub(super) fn unstacked(map: &[u8]) -> Option<(Vec<u8>, f64)> {
     ))
 }
 
-/// The play's counts on its map with `kept` of the notes left: the same accuracy and share of
-/// misses over fewer notes.
 pub(super) fn scaled(mut play: Play, kept: f64) -> Play {
     let scale = |n: u32| (f64::from(n) * kept).round() as u32;
     let all = play.great + play.ok + play.miss;
@@ -249,10 +207,7 @@ pub(super) fn scaled(mut play: Play, kept: f64) -> Play {
     play
 }
 
-/// Rails: how many times as fast as on the plain lane its notes count as scrolling for osu!'s
-/// formula. They go along the bent lane as fast as along the plain one, so they're there to read
-/// for as long as the part of it on screen is long (the rest runs off the edge): the plain lane
-/// over that. 1 without a rails mod.
+/// Effective scroll speed multiplier relative to a straight lane (1.0 without a rails mod).
 pub fn rail_factor(mods: Mods) -> f64 {
     let Some(shape) = RailShape::of(mods) else {
         return 1.0;
@@ -260,7 +215,6 @@ pub fn rail_factor(mods: Mods) -> f64 {
     let (w, h) = SCREEN;
     let (len, drop, zoom) = (shape.length(w), shape.drop(), shape.zoom(w));
     let rail = Rail::build(|s| shape.bend(s), len);
-    // The playfield moves down `drop` and shrinks by `zoom` about the hit target.
     let on_screen = |s: f32| {
         let (x, y, _) = rail.at(s);
         let (sx, sy) = (
@@ -277,8 +231,6 @@ pub fn rail_factor(mods: Mods) -> f64 {
     f64::from((w - HIT_X) / playable.max(RAIL_STEP))
 }
 
-/// Gives each of the map's notes the scroll speed `factors` (by note time) say it has, on top of
-/// the map's own: what osu!'s formula reads like HR's and EZ's. Everything else keeps the map's.
 fn speed_up(map: &mut Beatmap, factors: &[(f64, f64)]) {
     use rosu_pp::model::control_point::EffectPoint;
     let ms = |t: f64| (t * 1000.0).round() as i64;
@@ -323,7 +275,7 @@ pub(super) fn formula_map(bytes: &[u8], p: &Play, mods: Mods, sv: &[Mod]) -> Opt
     let mut map = crate::stars::load_played(bytes, mods, p.seed, p.half)?;
     if !sv.is_empty() {
         map.convert_mut(GameMode::Taiko, &Default::default()).ok()?;
-        // As written: the times osu!'s formula reads, not moved for the game's music offset.
+        // Use raw .osu timestamps (not client-shifted) to align with rosu-pp hit objects.
         let notes = crate::beatmap::parse_raw(&String::from_utf8_lossy(bytes));
         let sv = sv.iter().fold(Mods::NONE, |all, m| all.flip(*m));
         let rail = rail_factor(sv);
@@ -334,7 +286,6 @@ pub(super) fn formula_map(bytes: &[u8], p: &Play, mods: Mods, sv: &[Mod]) -> Opt
     Some(map)
 }
 
-/// The mods osu!'s formula takes for a play: without `out`, and as HDFL for `memory`.
 pub(super) fn formula_of(mods: Mods, out: &[Mod], memory: bool) -> Mods {
     let mut mods = out
         .iter()
@@ -347,24 +298,22 @@ pub(super) fn formula_of(mods: Mods, out: &[Mod], memory: bool) -> Mods {
     mods
 }
 
-/// What osu!'s formula is asked about a play.
 #[derive(Clone, Copy)]
 pub(super) enum Hits {
-    /// Its counts.
     Counts {
         great: u32,
         ok: u32,
         miss: u32,
         combo: u32,
     },
-    /// A full combo at this accuracy (percent).
     Accuracy(f64),
-    /// These counts with every miss a GREAT, at the map's own combo.
-    FullCombo { great: u32, ok: u32, miss: u32 },
+    FullCombo {
+        great: u32,
+        ok: u32,
+        miss: u32,
+    },
 }
 
-/// The difficulty and accuracy parts of `hits`, and of an SS, with the star rating and the
-/// map's combo, on `bytes` worked out without the mods `out` and with the `sv` mods' speeds.
 pub(super) type Parts = ([f64; 4], f64, u32);
 
 fn counted(base: TaikoPerformance<'_>, hits: Hits) -> TaikoPerformance<'_> {
@@ -380,9 +329,6 @@ fn counted(base: TaikoPerformance<'_>, hits: Hits) -> TaikoPerformance<'_> {
     }
 }
 
-/// A map read one way (which mods osu!'s formula gets, which note speeds): parsed, and its
-/// difficulty worked out once. That is the expensive part of a pp, and none of it depends on
-/// how the play went.
 struct Variant {
     difficulty: TaikoDifficultyAttributes,
     formula: GameMods,
@@ -438,8 +384,6 @@ impl Variant {
     }
 }
 
-/// A map prepared for any number of counts: with the note speeds, and with only
-/// `Bonus::keep` of what they add.
 pub(super) struct Sheet {
     with: Variant,
     bare: Option<Variant>,
@@ -460,8 +404,6 @@ impl Sheet {
         })
     }
 
-    /// `hits` as these rules have them (before the mods' multiplier): the parts worked out with
-    /// the note speeds, and with only `Bonus::keep` of what they add.
     pub(super) fn parts(&self, hits: &[Hits]) -> Option<Vec<Parts>> {
         let combo = self.with.difficulty.max_combo;
         let hits: Vec<Hits> = hits
@@ -506,7 +448,6 @@ impl Sheet {
     }
 }
 
-/// `hits` on the map at `bytes` as these rules have them (before the mods' multiplier).
 pub(super) fn parts(bytes: &[u8], p: &Play, b: &Bonus, hits: &[Hits]) -> Option<Vec<Parts>> {
     Sheet::new(bytes, p, b)?.parts(hits)
 }
@@ -515,8 +456,6 @@ pub(super) fn parts(bytes: &[u8], p: &Play, b: &Bonus, hits: &[Hits]) -> Option<
 mod tests {
     use super::*;
 
-    /// The calculation as it was before one difficulty serviced every count asked about: each
-    /// count worked the map out again.
     fn reference_parts(bytes: &[u8], p: &Play, b: &Bonus, hits: Hits) -> Option<Parts> {
         let on = |sv: &[Mod], out: &[Mod]| -> Option<Parts> {
             let mods = formula_of(p.mods, out, b.memory);
@@ -672,9 +611,7 @@ mod tests {
         }
         assert_eq!(bonus(Mods::parse("PR")).factor, 1.0);
         assert_eq!(bonus(Mods::parse("AC")).factor, 1.07);
-        // AC and BR are in a group capped at 1.07: together no more than one.
         assert_eq!(bonus(Mods::parse("AC,BR")).factor, 1.07);
-        // Maze's own group is capped at 1.
         assert_eq!(bonus(Mods::parse("MZ")).factor, 1.0);
         assert_eq!(bonus(Mods::parse("RA")).factor, 1.05);
     }
@@ -693,14 +630,11 @@ mod tests {
 
     #[test]
     fn hiding_the_notes_twice_is_memory_and_the_games_own_mods_add_nothing() {
-        // Sudden and Flashlight: notes only near the drum, in the dark.
         let b = bonus(Mods::parse("SU,FL,AC,HR"));
         assert!(b.memory);
         assert_eq!(b.cancelled, [Mod::Accel]);
         assert_eq!(b.factor, 1.0);
-        // osu!'s HR goes on as usual: into the formula as a note speed.
         assert_eq!(b.sv, [Mod::HardRock]);
-        // osu!'s own HDFL is osu!'s, and one hiding mod is just that.
         assert!(!bonus(Mods::parse("HD,FL,AC")).memory);
         assert!(!bonus(Mods::parse("SU,AC")).memory);
     }
@@ -717,7 +651,6 @@ mod tests {
             Mod::Elbow,
             Mod::Maze,
         ] {
-            // Longer on screen than the plain lane: slower; shorter (Elbow, off the top): faster.
             assert!(factor(m) > 0.1 && factor(m) < 2.0, "{m:?}");
         }
         assert!(factor(Mod::Maze) < 0.5 && factor(Mod::Elbow) > 1.0);

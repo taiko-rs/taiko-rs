@@ -1,6 +1,3 @@
-//! The play's own tests: judging, scoring, HP, autoplay, Defense and the mods' rules, with
-//! nothing drawn. The ones that draw the play stay in the client (`src/game/tests.rs`).
-
 use super::testing::*;
 use super::*;
 
@@ -58,7 +55,6 @@ fn random_colours_each_play_its_own_way_and_replays_the_same() {
             .map(|n| n.kind == Kind::Don)
             .collect::<Vec<_>>()
     };
-    // Seed 0 is how every play of a map looked before seeds (replays from then).
     let before: Vec<bool> = modded("RD")
         .map
         .notes
@@ -81,8 +77,6 @@ fn random_colours_each_play_its_own_way_and_replays_the_same() {
 #[test]
 fn a_press_stamped_before_the_frame_that_closes_its_window_still_hits() {
     let ms = |x: f64| std::time::Duration::from_secs_f64(x / 1000.0);
-    // The press comes in first, or waits for the state lock while the frame after it is
-    // built: either way it's judged at its own time.
     for press_first in [true, false] {
         let mut g = game();
         let t0 = Instant::now();
@@ -163,10 +157,8 @@ fn tja_charts_judge_with_their_courses_arcade_windows() {
     assert_eq!(judged("Oni", "", -75.0), (0, 1));
     assert_eq!(judged("Easy", "", 41.0), (1, 0));
     assert_eq!(judged("Easy", "", 107.0), (0, 1));
-    // HR: x0.83, so 22 ms is still a great and 24 no longer.
     assert_eq!(judged("Oni", "HR", 21.0), (1, 0));
     assert_eq!(judged("Oni", "HR", 23.0), (0, 1));
-    // The OD changes nothing, and osu! maps keep the OD's windows.
     let w = |m: &Beatmap, mods: &str| {
         let w = Windows::for_map(&m.meta, Mods::parse(mods), 7.0, WindowRule::Osu);
         (w.great, w.ok, w.miss)
@@ -199,7 +191,6 @@ fn play_time_leaves_out_pauses_and_the_resume_countdown() {
     assert!((g.played_ms - 1500.0).abs() < 1.0, "{}", g.played_ms);
     g.paused = Some(0);
     g.update(at(9000), None, 0.0);
-    // Counting down to resume doesn't count either.
     g.paused = None;
     g.resuming = Some((at(9000), at(12_000)));
     g.update(at(11_000), None, 0.0);
@@ -207,15 +198,12 @@ fn play_time_leaves_out_pauses_and_the_resume_countdown() {
     g.update(at(12_000), None, 0.0);
     g.update(at(12_500), None, 0.0);
     assert!((g.played_ms - 2000.0).abs() < 1.0, "{}", g.played_ms);
-    // A stall counts as a second at most.
     g.update(at(60_000), None, 0.0);
     assert!((g.played_ms - 3000.0).abs() < 1.0, "{}", g.played_ms);
 }
 
 #[test]
 fn alternate_lets_either_hand_follow_finishers_drumrolls_and_swells() {
-    // Dons 500 ms apart, with a finisher at 1000, a drumroll from 2500 to 3500 and a swell
-    // from 5000 to 6000.
     let mut map = beatmap::calibration_map(500.0, 0, 15);
     let base = map.notes[0].clone();
     let at = |t: f64| beatmap::Note {
@@ -249,23 +237,19 @@ fn alternate_lets_either_hand_follow_finishers_drumrolls_and_swells() {
         at(6500.0),
     ];
     let mut g = Game::with_mods(map, Arc::new(Silence), None, Mods::parse("AL"));
-    let (l, r) = (1, 2); // left and right centre
+    let (l, r) = (1, 2);
     g.press_time(l, 0.0, None);
     g.press_time(r, 500.0, None);
-    // The finisher with the left hand only, then the left hand again.
     g.press_time(l, 1000.0, None);
     g.press_time(l, 1500.0, None);
-    // Back to alternating: a second left in a row is ignored, the right then hits.
     g.press_time(l, 1990.0, None);
     g.press_time(r, 2000.0, None);
-    // The drumroll mashed with the left hand, then the left hand again after it.
     for k in 0..=8 {
         g.press_time(l, 2500.0 + 125.0 * k as f64, None);
     }
     g.press_time(l, 4000.0, None);
     g.press_time(l, 4490.0, None);
     g.press_time(r, 4500.0, None);
-    // The swell with the left hand alone (centre, rim, centre...), then the left again.
     for k in 0..6 {
         g.press_time(
             if k % 2 == 0 { l } else { 0 },
@@ -278,7 +262,6 @@ fn alternate_lets_either_hand_follow_finishers_drumrolls_and_swells() {
     let s = &g.stats;
     assert_eq!((s.great, s.ok, s.miss), (8, 0, 0), "every don hit");
     assert_eq!((s.roll_ticks, s.swells), (9, 1));
-    // Without the finisher, drumroll and swell rule, the same hand twice is still out.
     let mut g = Game::with_mods(
         beatmap::calibration_map(500.0, 0, 4),
         Arc::new(Silence),
@@ -296,11 +279,9 @@ fn hp_passes_a_clean_play_and_fails_an_empty_one() {
     let mut g = modded("");
     play_all(&mut g, 0.0);
     assert!(g.hp >= 0.99 && !g.failed());
-    // Nothing hit: HP never fills.
     let mut g = modded("");
     g.set_time(g.end_time + 2000.0);
     assert!(g.stats.miss == 64 && g.failed());
-    // No Fail passes anyway.
     let mut g = modded("NF");
     g.set_time(g.end_time + 2000.0);
     assert!(!g.failed());
@@ -390,11 +371,10 @@ fn a_life_lost_buys_a_grace_in_real_time_before_misses_and_strikes_cost_again() 
 fn sudden_death_and_perfect_fail_early() {
     let mut g = modded("SD");
     let first = g.map.notes[0].time;
-    g.press_at(1, first + 80.0, None); // an OK: fine for SD
+    g.press_at(1, first + 80.0, None);
     assert!(!g.failed_early());
-    g.set_time(g.map.notes[2].time + 500.0); // lets a note pass
+    g.set_time(g.map.notes[2].time + 500.0);
     assert!(g.failed_early());
-    // Nothing after the failing miss counts.
     assert_eq!(g.stats.miss, 1);
     let mut g = modded("PF");
     g.press_at(1, first + 80.0, None);
@@ -403,26 +383,21 @@ fn sudden_death_and_perfect_fail_early() {
 
 #[test]
 fn note_and_judging_mods() {
-    // Great or Nothing: an OK is a miss.
     let mut g = modded("GN");
     g.press_at(1, g.map.notes[0].time + 80.0, None);
     assert_eq!((g.stats.ok, g.stats.miss), (0, 1));
-    // Swap turns the dons into kats; Half leaves notes a beat apart alone.
     assert!(modded("SW").map.notes.iter().all(|n| n.kind == Kind::Kat));
     assert_eq!(modded("HA").map.notes.len(), 64);
     assert!(modded("AB").map.notes.iter().all(|n| n.big));
-    // Random: a mix, the same every time.
     let kinds = |g: &Game| g.map.notes.iter().map(|n| n.kind).collect::<Vec<_>>();
     let r = kinds(&modded("RD"));
     assert!(r.contains(&Kind::Don) && r.contains(&Kind::Kat) && r == kinds(&modded("RD")));
-    // Relax: rim keys on dons still hit.
     let mut g = modded("RX");
     let times: Vec<f64> = g.map.notes.iter().map(|n| n.time).collect();
     for t in times {
         g.press_at(0, t, None);
     }
     assert_eq!(g.stats.great, 64);
-    // HR tightens the windows, EZ widens them, and both change the score multiplier.
     let great = |m: &str| Windows::new(Mods::parse(m).od(5.0)).great;
     assert!(great("HR") < great("") && great("EZ") > great("") && great("PR") < great(""));
     let (mut plain, mut hd) = (modded(""), modded("HD"));
@@ -451,7 +426,6 @@ fn a_clean_play_is_a_million_and_mods_go_above_or_below_it() {
         last = g.stats.score;
     }
     assert_eq!(g.stats.score, 1_000_000);
-    // Rolls and swells left alone add nothing to it, and take nothing off.
     g.set_time(g.end_time + 2000.0);
     assert_eq!(g.stats.score, 1_000_000);
     let mut hard = modded("HD,HR");
@@ -460,7 +434,6 @@ fn a_clean_play_is_a_million_and_mods_go_above_or_below_it() {
     let mut easy = modded("EZ");
     play_all(&mut easy, 0.0);
     assert!(easy.stats.score < 1_000_000);
-    // An OK, and a miss, each cost something; a miss more.
     let mut ok = modded("");
     let first = ok.map.notes[0].time;
     ok.press_at(1, first + 80.0, None);
@@ -481,14 +454,12 @@ fn a_clean_play_is_a_million_and_mods_go_above_or_below_it() {
 fn wind_up_maps_song_time_to_faster_map_time() {
     let mut g = modded("WU");
     let last = g.end_time;
-    // By the end the map runs 1.5x: a song second is 1.5 map seconds.
     let t = g.track_at(last);
     assert!(((g.speed.map(t + 1000.0) - last) - 1500.0).abs() < 1.0);
     play_all(&mut g, 0.0);
     assert_eq!(g.stats.great, 64);
 }
 
-/// Deterministic spread around `mean` with standard deviation close to `sd`.
 fn spread(mean: f64, sd: f64, n: usize) -> Vec<f64> {
     (0..n)
         .map(|i| mean + if i % 2 == 0 { sd } else { -sd })
@@ -497,7 +468,6 @@ fn spread(mean: f64, sd: f64, n: usize) -> Vec<f64> {
 
 #[test]
 fn replay_reproduces_the_play() {
-    // A sloppy play: early, late, wrong colour, doubled hits.
     let mut live = game();
     live.record = true;
     let notes: Vec<(f64, bool)> = live
@@ -541,7 +511,6 @@ fn replay_reproduces_the_play() {
 #[test]
 fn a_replay_knows_its_misses_ahead_and_stays_where_it_was() {
     let mut g = game();
-    // Every fifth hit note left alone: those are the misses.
     let hits: Vec<&crate::beatmap::Note> = g
         .map
         .notes
@@ -601,7 +570,6 @@ fn seeking_a_replay_back_and_forth_lands_on_the_same_state() {
     assert!(at_mid.0 > 0);
     g.seek(end, None, 0.0);
     assert!(g.stats.score > at_mid.3);
-    // Back to the middle: rebuilt from the start, same as getting there directly.
     g.seek(mid, None, 0.0);
     assert_eq!(
         (
@@ -629,7 +597,6 @@ fn a_long_combo_broken_plays_the_combo_break_once() {
         .filter(|n| matches!(n.kind, Kind::Don | Kind::Kat))
         .map(|n| (n.time, n.kind == Kind::Kat))
         .collect();
-    // 25 good hits, then let notes pass: one combo break, nothing for the misses after it.
     for &(t, kat) in &notes[..25] {
         g.press_at(if kat { 0 } else { 1 }, t, None);
     }
@@ -662,14 +629,12 @@ fn version_1_replays_keep_their_mash_setting() {
         g.map.notes[first].kind == Kind::Kat,
     );
     let early = t0 - (g.windows.ok + g.windows.miss) / 2.0;
-    // Off: too early or the wrong colour does nothing, the right hit still counts.
     g.mash = Mash::legacy(false);
     g.judge_press(1, kat, early);
     g.judge_press(1, !kat, t0);
     assert_eq!((g.stats.miss, g.state[first].judged), (0, None));
     g.judge_press(1, kat, t0);
     assert_eq!(g.state[first].judged, Some(Judge::Great));
-    // On: the early hit is a miss, like osu!.
     let mut g = game();
     g.mash = Mash::legacy(true);
     g.judge_press(1, kat, early);
@@ -688,7 +653,6 @@ fn one_slip_in_a_stream_costs_at_most_one_note() {
             .iter()
             .map(|n| (n.time, n.kind == Kind::Kat))
             .collect();
-        // An extra tap of the same colour right after the 5th note.
         let mut g = stream(spacing);
         let mut presses = notes.clone();
         presses.insert(5, (notes[4].0 + 12.0, notes[4].1));
@@ -698,13 +662,11 @@ fn one_slip_in_a_stream_costs_at_most_one_note() {
             (0, 24),
             "extra tap @{spacing}"
         );
-        // An extra tap of the other colour: still nothing, it's nearer the note just hit.
         let mut g = stream(spacing);
         let mut presses = notes.clone();
         presses.insert(5, (notes[4].0 + 12.0, !notes[4].1));
         play(&mut g, &presses);
         assert_eq!(g.stats.miss, 0, "extra wrong tap @{spacing}");
-        // The 5th note skipped: that one misses, the rest are hit.
         let mut g = stream(spacing);
         let mut presses = notes.clone();
         presses.remove(4);
@@ -714,7 +676,6 @@ fn one_slip_in_a_stream_costs_at_most_one_note() {
             (1, 23),
             "skipped note @{spacing}"
         );
-        // The 5th note hit with the wrong colour, on time: that one misses.
         let mut g = stream(spacing);
         let mut presses = notes.clone();
         presses[4].1 = !presses[4].1;
@@ -729,7 +690,6 @@ fn one_slip_in_a_stream_costs_at_most_one_note() {
 
 #[test]
 fn mashing_is_still_punished() {
-    // Both colours as fast as possible all through a stream.
     let mut g = stream(90.0);
     let end = g.map.notes.last().unwrap().time;
     let presses: Vec<(f64, bool)> = (0..)
@@ -737,7 +697,6 @@ fn mashing_is_still_punished() {
         .take_while(|p| p.0 < end + 50.0)
         .collect();
     play(&mut g, &presses);
-    // No GREATs, some misses: worse than presses that would just be ignored (all OKs).
     let mut ignored = stream(90.0);
     ignored.mash = Mash::Ignore;
     play(&mut ignored, &presses);
@@ -747,7 +706,6 @@ fn mashing_is_still_punished() {
         (g.stats.great, g.stats.ok, g.stats.miss)
     );
     assert!(g.stats.accuracy() < ignored.stats.accuracy() - 0.05);
-    // A right colour too early, with nothing else near, misses like osu!.
     let mut g = stream(200.0);
     let t0 = g.map.notes[0].time;
     g.judge_press(1, false, t0 - (g.windows.ok + g.windows.miss) / 2.0);
@@ -760,7 +718,6 @@ fn a_late_hitter_is_advised_a_lower_shown_offset() {
     hits(&mut g, &spread(8.0, 2.0, 25), 0.0);
     g.shown_offset = 5.0;
     let h = g.offset_suggestion(0.0).unwrap();
-    // Late by 8: the clock's offset +8 is the osu! one -8, whatever the map's own offset.
     assert_eq!(h.estimate.suggested_offset, 8.0);
     assert_eq!(g.suggested_shown_offset(h.estimate.suggested_offset), -3.0);
 }
@@ -785,12 +742,10 @@ fn consistent_player_gets_full_correction_quickly() {
 #[test]
 fn noisy_player_needs_more_hits_and_gets_no_false_alarm() {
     let mut g = game();
-    // UR ~200 with a 4 ms bias: over 30 hits that is within the noise.
     hits(&mut g, &spread(4.0, 20.0, 30), 0.0);
     let h = g.offset_suggestion(0.0).unwrap();
     assert!(h.needed > 100, "needed {}", h.needed);
     assert!(!h.significant);
-    // A real 12 ms bias at the same UR, once enough hits exist, is flagged but shrunk a little.
     let mut g = game();
     hits(&mut g, &spread(12.0, 20.0, 200), 0.0);
     let h = g.offset_suggestion(0.0).unwrap();
@@ -808,7 +763,6 @@ fn simple_mode_uses_plain_last_40_average() {
     g.ur_scaled_hint = false;
     hits(&mut g, &spread(4.0, 20.0, 30), 0.0);
     let h = g.offset_suggestion(0.0).unwrap();
-    // Same noisy hits the UR-scaled mode calls "looks good": simple mode flags and applies all of it.
     assert!(h.significant);
     assert_eq!(h.estimate.suggested_offset, 4.0);
     assert_eq!(h.estimate.hits, 30);
@@ -822,7 +776,6 @@ fn applying_mid_song_does_not_double_count() {
         g.offset_suggestion(20.0).unwrap().estimate.suggested_offset,
         30.0
     );
-    // After applying, the same hits re-expressed under +30 suggest staying at +30.
     let h = g.offset_suggestion(30.0).unwrap();
     assert_eq!(h.estimate.suggested_offset, 30.0);
     assert!(!h.significant);
@@ -836,7 +789,6 @@ fn a_note_before_a_nan_slider_cannot_be_hit() {
     let mut g = Game::new(map, Arc::new(Silence), None);
     g.press_at(1, t, None);
     g.press_at(1, t + 500.0, None);
-    // The four before it went unpressed; it isn't a fifth miss.
     assert_eq!(
         (g.state[4].judged, g.stats.miss),
         (None, 4),
@@ -847,7 +799,6 @@ fn a_note_before_a_nan_slider_cannot_be_hit() {
         Some(Judge::Great),
         "the press went on to the next note"
     );
-    // Nor under autoplay.
     let mut map = beatmap::calibration_map(500.0, 0, 64);
     map.notes[4].unhittable = true;
     let mut g = Game::new(map, Arc::new(Silence), None);
@@ -862,7 +813,6 @@ fn a_note_before_a_nan_slider_cannot_be_hit() {
 
 #[test]
 fn autoplay_leaves_a_sub_ms_fake_slider_alone() {
-    // Notes 4 and 5 become tiny rolls (written 0.1 to -0.1 long), one with a tick to play.
     let mut map = beatmap::calibration_map(500.0, 0, 64);
     for (i, len) in [(4, 0.001), (5, 0.0)] {
         let n = &mut map.notes[i];
@@ -885,18 +835,15 @@ fn autoplay_leaves_a_sub_ms_fake_slider_alone() {
 
 #[test]
 fn autoplay_hands_each_sound_over_once_at_its_notes_place_in_the_song() {
-    // A don, a kat, a big don and a roll.
     let osu = "osu file format v14\n\n[General]\nMode: 1\n\n[Difficulty]\nSliderMultiplier:1.4\nOverallDifficulty:5\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,2,0:0:0:0:\n256,192,2000,1,4,0:0:0:0:\n256,192,3000,2,0,L|356:192,1,70\n";
     let mut g = quiet_game(osu);
     g.offset = 30.0;
     g.time = 700.0;
-    // Nothing within the lead yet.
     assert!(g.plan_auto_sounds(200.0).is_empty());
     g.time = 850.0;
     let got = g.plan_auto_sounds(200.0);
     assert_eq!(got.len(), 1);
     assert_eq!((got[0].0, got[0].1), (1030.0, Sound::Don));
-    // Not twice, however often it is asked.
     assert!(g.plan_auto_sounds(200.0).is_empty());
     g.time = 1400.0;
     let got = g.plan_auto_sounds(200.0);
@@ -904,18 +851,15 @@ fn autoplay_hands_each_sound_over_once_at_its_notes_place_in_the_song() {
         got.iter().map(|g| (g.0, g.1)).collect::<Vec<_>>(),
         [(1530.0, Sound::Kat)]
     );
-    // The hit finds its sound already sent and leaves it be.
     g.time = 1000.0;
     g.autoplay(None);
     assert!(!g.auto_sched.contains(&(0, 0)));
     assert!(g.auto_sched.contains(&(1, 0)));
-    // A big note: the second hand's press is the finisher.
     g.time = 1900.0;
     let got = g.plan_auto_sounds(200.0);
     assert!(!got.is_empty() && got.iter().all(|s| s.0 == 2030.0));
     assert_eq!(got[0].1, Sound::Don);
     assert!(got[1..].iter().all(|s| s.1 == Sound::BigDon));
-    // Roll ticks, each at its own place.
     g.time = 2900.0;
     let ticks = g.plan_auto_sounds(600.0);
     assert!(ticks.len() >= 2);
@@ -930,7 +874,6 @@ fn autoplay_sounds_follow_the_speed_and_start_again_after_a_seek() {
     let mut g = quiet_game(osu);
     g.speed = Speed::constant(1.5);
     g.offset = -20.0;
-    // Map time 2700 is song time 1800; the lead is song time.
     g.time = 2700.0;
     assert!(g.plan_auto_sounds(100.0).is_empty());
     g.time = 2900.0;
@@ -938,14 +881,12 @@ fn autoplay_sounds_follow_the_speed_and_start_again_after_a_seek() {
     assert_eq!(got.len(), 1);
     assert!((got[0].0 - (3000.0 / 1.5 - 20.0)).abs() < 1e-9);
     assert!(g.plan_auto_sounds(100.0).is_empty());
-    // The engine drops what waits when the song moves; the game plans it again.
     g.drop_scheduled();
     assert_eq!(g.plan_auto_sounds(100.0).len(), 1);
 }
 
 #[test]
 fn autoplay_never_misses_over_a_negative_fake_slider() {
-    // A -50 fake slider (a zero-length roll, as parsed) 50 ms before a kat.
     let osu = "osu file format v14\n\n[General]\nMode: 1\n\n[Difficulty]\nSliderMultiplier:1.4\nOverallDifficulty:5\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,1450,2,0,L|356:192,1,-50\n256,192,1500,1,2,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n";
     let map = beatmap::parse_raw(osu);
     let mut g = Game::new(map, Arc::new(Silence), None);
@@ -984,13 +925,11 @@ fn notes_under_a_swell_still_take_their_hits() {
             .all(|&i| g.state[i].judged == Some(Judge::Great)),
         "notes under the swell were swallowed"
     );
-    // Each counts for the swell too when it swaps colour: five dons are one swap.
     assert_eq!(g.state[4].hits, 1);
 }
 
 #[test]
 fn autoplay_hits_the_notes_under_a_swell_and_spins_it_between() {
-    // A swell from 1900 to 4100 over the calibration dons, one of them a kat.
     let mut map = beatmap::calibration_map(500.0, 0, 64);
     let kat = map.notes.iter().position(|n| n.time == 3000.0).unwrap();
     map.notes[kat].kind = Kind::Kat;
@@ -1017,7 +956,6 @@ fn autoplay_hits_the_notes_under_a_swell_and_spins_it_between() {
         .map(|i| g.state[i].judged)
         .collect();
     assert_eq!(under, vec![Some(Judge::Great); 5]);
-    // 2.2 s at one press per 40+ ms: dozens of swaps, but nowhere near 1000.
     let hits = g.state[4].hits;
     assert!(
         (30..60).contains(&hits) && g.state[4].judged.is_none(),
@@ -1027,7 +965,6 @@ fn autoplay_hits_the_notes_under_a_swell_and_spins_it_between() {
 
 #[test]
 fn a_roll_over_notes_is_played_as_the_notes() {
-    // A roll from 1900 to 4100 over the calibration dons, one of them a kat.
     let mut map = beatmap::calibration_map(500.0, 0, 64);
     let kat = map.notes.iter().position(|n| n.time == 3000.0).unwrap();
     map.notes[kat].kind = Kind::Kat;
@@ -1048,7 +985,6 @@ fn a_roll_over_notes_is_played_as_the_notes() {
             .map(|i| g.state[i].judged)
             .collect()
     };
-    // Autoplay: every note Great, no tick taken.
     let mut g = Game::new(map.clone(), Arc::new(Silence), None);
     let mut t = 1800.0;
     while t < 4300.0 {
@@ -1058,7 +994,6 @@ fn a_roll_over_notes_is_played_as_the_notes() {
     }
     assert_eq!(under(&g), vec![Some(Judge::Great); 5]);
     assert_eq!(g.stats.roll_ticks, 0);
-    // A player: a press on the kat inside the roll is the kat's, not a tick.
     let mut g = Game::new(map, Arc::new(Silence), None);
     g.press_at(0, 3000.0, None);
     assert_eq!(g.state[kat + 1].judged, Some(Judge::Great));
@@ -1076,7 +1011,6 @@ fn a_lobby_hosts_mod_settings_are_what_the_match_plays_with() {
     g.use_mod_settings(None, Some(host));
     assert_eq!(g.shapeshift.bars(), 4);
     assert_eq!(&g.shape_order[..4], &[2, 3, 2, 3]);
-    // Settings the host didn't send stay the player's own.
     let mut g = kiai_game("SS");
     let own = g.shape_order.clone();
     g.use_mod_settings(None, None);
@@ -1098,7 +1032,6 @@ fn rails_leave_the_hit_target_heading_right_and_never_jump() {
         let rail = Rail::build(|s| shape.bend(s), len);
         assert_eq!(rail.at(0.0), (HIT_X, LANE_Y, 0.0));
         assert_eq!(rail.at(-50.0), (HIT_X - 50.0, LANE_Y, 0.0));
-        // One unit along the lane is one unit on screen (give or take the corners).
         let mut prev = rail.at(0.0);
         for k in 1..(len as usize + 100) {
             let p = rail.at(k as f32);
@@ -1111,8 +1044,6 @@ fn rails_leave_the_hit_target_heading_right_and_never_jump() {
 
 #[test]
 fn defense_takes_turns_by_bars_and_fails_the_team_when_the_lives_run_out() {
-    // A don every 500 ms, a bar every 2 s: with 4-bar turns, notes 0-15 are the first
-    // player's and 16-31 ours.
     let map = beatmap::calibration_map(500.0, 0, 64);
     let mut g = Game::new(map, Arc::new(Silence), None);
     g.set_defense(
@@ -1128,16 +1059,13 @@ fn defense_takes_turns_by_bars_and_fails_the_team_when_the_lives_run_out() {
     assert_eq!(g.defense_turn_at(2500.0), Some((0, 3)));
     assert_eq!(g.defense_turn_at(8000.0), Some((1, 0)));
     assert_eq!(g.defense_turn_at(16000.0), Some((0, 4)));
-    // Their notes take none of our presses and aren't our misses.
     g.press_at(1, 0.0, None);
     g.expire(7900.0);
     assert_eq!((g.state[0].judged, g.stats.miss), (None, 0));
     g.press_at(1, 8000.0, None);
     assert_eq!(g.state[16].judged, Some(Judge::Great));
-    // Two of ours get through: misses, which the room turns into lives.
     g.expire(9000.0 + g.windows.ok + 1.0);
     assert_eq!(g.stats.miss, 2);
-    // HP isn't what fails it: the team's lives are, as the room counts them.
     assert!(!g.failed());
     g.set_team(TeamState {
         lives: 1,
@@ -1157,8 +1085,6 @@ fn defense_takes_turns_by_bars_and_fails_the_team_when_the_lives_run_out() {
 #[test]
 fn a_don_tower_shoots_every_don_for_four_bars_and_ours_count_as_greats() {
     let mut g = defense_game(2);
-    // Bought at 6.6 s: from the first barline 1.5 s on (10 s) for 4 bars, every don: notes
-    // 20-35, ours up to bar 8 (16 s), p0's after.
     g.defense_act(
         1,
         DefenseAct::Buy {
@@ -1167,7 +1093,6 @@ fn a_don_tower_shoots_every_don_for_four_bars_and_ours_count_as_greats() {
             until: 0.0,
         },
     );
-    // One tower at a time: it stands from the purchase until its fourth bar is over.
     let until = g.tower_until(6600.0);
     assert_eq!(until, g.defense.as_ref().unwrap().towers[0].to);
     assert!(g.tower_active(6600.0) && g.tower_active(until - 1.0));
@@ -1175,7 +1100,6 @@ fn a_don_tower_shoots_every_don_for_four_bars_and_ours_count_as_greats() {
     let d = g.defense.as_ref().unwrap();
     let taken: Vec<usize> = (0..64).filter(|&i| d.shot[i].is_some()).collect();
     assert_eq!(taken, (20..36).collect::<Vec<_>>());
-    // They don't take our presses; the tower hits ours on time.
     g.press_at(1, 10_000.0, None);
     g.expire(18_000.0);
     assert!((20..32).all(|i| g.state[i].judged == Some(Judge::Great)));
@@ -1184,7 +1108,6 @@ fn a_don_tower_shoots_every_don_for_four_bars_and_ours_count_as_greats() {
         (12, 4),
         "16-19 went by unpressed"
     );
-    // The map has no kats: a kat tower shoots nothing (but stands).
     g.defense_act(
         2,
         DefenseAct::Buy {
@@ -1194,7 +1117,6 @@ fn a_don_tower_shoots_every_don_for_four_bars_and_ours_count_as_greats() {
         },
     );
     assert!(g.defense.as_ref().unwrap().towers[1].notes.is_empty());
-    // From someone not in the team: nothing.
     g.defense_act(
         99,
         DefenseAct::Buy {
@@ -1208,8 +1130,6 @@ fn a_don_tower_shoots_every_don_for_four_bars_and_ours_count_as_greats() {
 
 #[test]
 fn tag_ins_run_out_for_the_map() {
-    // Three players, 4-bar turns, one tag-in each: p2 takes over p0's first turn, but not
-    // its next one (bars 12-15).
     let map = beatmap::calibration_map(500.0, 0, 64);
     let mut g = Game::new(map, Arc::new(Silence), None);
     let team = (0..3u32).map(|k| (k + 1, format!("p{k}"))).collect();
@@ -1229,13 +1149,11 @@ fn tag_ins_run_out_for_the_map() {
         1,
         "p2 has none left"
     );
-    // Ours: one, then none.
     assert_eq!(g.tag_ins_left(), 1);
     assert!(g.can_tag_in(24_500.0));
     g.defense_act(2, DefenseAct::TagIn { at: 24_500.0 });
     assert_eq!(g.tag_ins_left(), 0);
     assert!(!g.can_tag_in(48_500.0));
-    // With none allowed, nobody tags in at all.
     let map = beatmap::calibration_map(500.0, 0, 64);
     let mut g = Game::new(map, Arc::new(Silence), None);
     let team = (0..2u32).map(|k| (k + 1, format!("p{k}"))).collect();
@@ -1255,15 +1173,12 @@ fn tag_ins_run_out_for_the_map() {
 
 #[test]
 fn a_tag_in_takes_the_rest_of_the_turn_from_the_next_barline_once() {
-    // Three players: the turns go p0 (bars 0-3), us (4-7), p2 (8-11).
     let mut g = defense_game(3);
     assert_eq!(g.defense_turn_at(500.0), Some((0, 4)));
     assert!(g.can_tag_in(500.0));
     assert!(!g.can_tag_in(8500.0), "our own turn");
     assert!(!g.can_tag_in(7500.0), "no barline left in the turn");
-    // At 0.5 s: from bar 1 (2 s, the first barline over a second on) to the end of the turn.
     g.defense_act(2, DefenseAct::TagIn { at: 500.0 });
-    // Ours now: the rest of p0's turn and our own after it.
     assert!(
         g.map
             .notes
@@ -1276,7 +1191,6 @@ fn a_tag_in_takes_the_rest_of_the_turn_from_the_next_barline_once() {
         "ours from the next bar"
     );
     assert_eq!(g.defense_turn_at(2500.0), Some((1, 0)));
-    // p2 can't take it from us now: one tag-in a turn.
     g.defense_act(3, DefenseAct::TagIn { at: 600.0 });
     assert_eq!(g.defense.as_ref().unwrap().tags.len(), 1);
     assert!(!g.can_tag_in(700.0));
@@ -1288,7 +1202,6 @@ fn the_meadow_turns_square_corners_and_fits_on_screen() {
     let shape = RailShape::Meadow;
     let (len, zoom, drop) = (shape.length(853.3), shape.zoom(853.3), shape.drop());
     let rail = Rail::build(|s| shape.bend(s), len);
-    // Every run is square to the screen: the heading a whole number of quarter turns.
     let mut at = 0.0;
     for (run, _) in MEADOW {
         let a = rail.at(at + run / 2.0).2 / FRAC_PI_2;
@@ -1298,9 +1211,7 @@ fn the_meadow_turns_square_corners_and_fits_on_screen() {
         );
         at += run + MEADOW_TURN;
     }
-    // Out of the bottom of the screen.
     assert!((rail.at(len).2 + FRAC_PI_2).abs() < 1e-3);
-    // Both loops' holes are alike, and so are the gaps between the three stacked lanes.
     let run = |i: usize| MEADOW[i].0;
     assert_eq!((run(2), run(1)), (run(4), run(5)));
     let corner = 2.0 * MEADOW_TURN / FRAC_PI_2;
@@ -1309,7 +1220,6 @@ fn the_meadow_turns_square_corners_and_fits_on_screen() {
         (middle - bottom).abs() < 2.0,
         "gaps {middle} and {bottom} apart"
     );
-    // All but the lane out is on screen and clear of the hit error meter (ticks up to 419).
     let out = len - MEADOW[MEADOW.len() - 1].0;
     let mut s = 0.0;
     while s < out {
@@ -1346,7 +1256,6 @@ fn a_miss_cracks_the_lane_and_50_hits_mend_it() {
 fn every_hit_crumbles_the_lane_by_its_rhythm_and_it_settles_back() {
     let mut g = kiai_game("CR");
     let times: Vec<f64> = g.map.notes.iter().map(|n| n.time).collect();
-    // A 1/1 note knocks out a bigger piece, further, for longer, than a 1/4 one.
     g.flows[0] = 1;
     g.flows[1] = 4;
     g.press_at(1, times[0], None);
@@ -1354,7 +1263,6 @@ fn every_hit_crumbles_the_lane_by_its_rhythm_and_it_settles_back() {
     assert_eq!(g.crumbs.len(), 2);
     let (slow, fast) = (g.crumbs[0], g.crumbs[1]);
     assert!(slow.len > fast.len && slow.shift.abs() > fast.shift.abs() && slow.life > fast.life);
-    // Never near the drum, and never further out than the cap however many pile up.
     for &t in &times[2..40] {
         g.press_at(1, t, None);
         let geo = LaneGeo {
@@ -1381,17 +1289,14 @@ fn crumble_grows_with_the_combo_and_a_miss_puts_it_back() {
     let mut g = kiai_game("CR");
     let times: Vec<f64> = g.map.notes.iter().map(|n| n.time).collect();
     g.flows.iter_mut().for_each(|f| *f = 1);
-    // A miss knocks nothing out.
     g.set_time(times[0] + 200.0);
     assert!(g.stats.miss == 1 && g.crumbs.is_empty());
-    // The same 1/1 note knocks out more at a higher combo.
     g.press_at(1, times[1], None);
     let low = g.crumbs[0];
     g.stats.combo = 300;
     g.press_at(1, times[2], None);
     let high = *g.crumbs.last().unwrap();
     assert!(high.len > low.len && high.shift.abs() > low.shift.abs() && high.life > low.life);
-    // A miss snaps the pieces still out back into line.
     let out = |g: &Game, t: f64| g.crumbs_at(t, 700.0).map(|c| c.2.abs()).fold(0.0, f32::max);
     g.set_time(times[3] + 200.0);
     assert_eq!(g.stats.miss, 2);
@@ -1419,7 +1324,6 @@ fn overtime_screams_once_per_scare() {
             .count()
     };
     assert_eq!(screams(&g), 1);
-    // Jumping past one leaves it quiet.
     let mut g = kiai_game("OT");
     g.sfx_log = Some(Vec::new());
     g.set_time(at + 5000.0);
@@ -1436,8 +1340,6 @@ fn record(line: &str) {
 
 #[test]
 fn a_play_s_end_goes_to_the_log_it_was_handed() {
-    // The client hands over its audio log (`Settings::log`); a play's line goes wherever it's
-    // told. Here: 40 hits 12 ms late under a -2 ms offset wanted an offset of 10 ms.
     let mut p = game().with_settings(&Settings {
         log: Some(record),
         ..Settings::default()
@@ -1468,7 +1370,6 @@ fn notes_under_a_long_roll_are_missed_once_and_not_looked_at_again() {
     let mut g = stream(100.0);
     let mut map = g.map.clone();
     let first = map.notes[0].clone();
-    // A roll from before the stream to after it: it holds the cursor back the whole time.
     map.notes.insert(
         0,
         beatmap::Note {
@@ -1480,7 +1381,6 @@ fn notes_under_a_long_roll_are_missed_once_and_not_looked_at_again() {
         },
     );
     g = Game::with_mods(map, Arc::new(Silence), None, Mods::parse("NF"));
-    // The dons and kats whose hit window has gone by at `t`.
     let gone = |g: &Game, t: f64| {
         (g.map.notes.iter())
             .filter(|n| n.judged() && t - n.time > g.windows.ok)
@@ -1524,12 +1424,10 @@ fn a_note_in_its_hit_window_stays_in_play_until_it_is_missed() {
     assert_eq!(g.stats().miss, 0);
     g.set_time(2000.0 + 400.0);
     assert!(g.stats().miss > 0 && g.expire_open.len() <= 2);
-    // Played again from the start, every note is looked at anew.
     g.rewind();
     assert_eq!((g.expire_scan, g.expire_open.len()), (0, 0));
 }
 
-/// A stream of alternating dons and kats, `spacing` ms apart, at OD 5.
 fn stream(spacing: f64) -> Game {
     let notes = (0..24)
         .map(|k| beatmap::Note {
@@ -1561,8 +1459,6 @@ fn play(g: &mut Game, presses: &[(f64, bool)]) {
     g.set_time(g.map.notes.last().unwrap().time + 1000.0);
 }
 
-/// Dons at 0 and 500, a finisher at 1000, a drumroll from 2500 to 3500, a big drumroll from
-/// 4500 to 5000, a swell of 6 hits from 6000 to 7000 and a don at 8000.
 fn bonus_map() -> beatmap::Beatmap {
     let mut map = beatmap::calibration_map(500.0, 0, 15);
     let base = map.notes[0].clone();
@@ -1602,8 +1498,6 @@ fn bonus_map() -> beatmap::Beatmap {
     map
 }
 
-/// Plays `bonus_map`: every don GREAT, and the finisher with both hands, every drumroll tick and
-/// the swell when `bonus`.
 fn play_bonus_map(scoring: Scoring, bonus: bool) -> Game {
     let mut g = Game::new(bonus_map(), Arc::new(Silence), None);
     g.set_scoring(scoring);
@@ -1652,10 +1546,8 @@ fn lazer_scoring_puts_drumrolls_finishers_and_swells_on_top_of_the_million() {
         (4, 0, 1, 1)
     );
     assert_eq!(full.stats.roll_ticks as usize, small + big);
-    // 350 for the finisher, 10 a tick, 160 a big tick, 50 for the swell (osu!lazer's).
     let bonus = 350 + 10 * small as u64 + 160 * big as u64 + 50;
     assert_eq!(full.stats.score, 1_000_000 + bonus);
-    // Standard scoring (replays of versions 3 to 5) still gives nothing for them.
     assert_eq!(
         play_bonus_map(Scoring::Standard, true).stats.score,
         1_000_000
@@ -1669,7 +1561,6 @@ fn lazer_scoring_weighs_hits_by_log4_of_the_combo_after_them() {
     assert!((w(4) - 1.0).abs() < 1e-12 && (w(16) - 2.0).abs() < 1e-12);
     assert!((w(400) - 400f64.ln() / 4f64.ln()).abs() < 1e-12);
     assert_eq!(w(400), w(5000), "capped at a combo of 400");
-    // An OK costs only accuracy, a miss more; mods multiply the total.
     let mut ok = modded("");
     let first = ok.map.notes[0].time;
     ok.press_at(1, first + 80.0, None);
@@ -1689,7 +1580,6 @@ fn lazer_scoring_weighs_hits_by_log4_of_the_combo_after_them() {
 
 #[test]
 fn lazer_scoring_gives_nothing_for_a_miss() {
-    // Reported: the score still went up while missing every note.
     let missing = |scoring| {
         let mut g = Game::new(
             beatmap::calibration_map(500.0, 0, 64),
@@ -1715,7 +1605,6 @@ fn lazer_scoring_gives_nothing_for_a_miss() {
         now.windows(2).all(|w| w[1] <= w[0]),
         "a miss never raises the score: {now:?}"
     );
-    // Version 6 replays play back as they were scored: there a miss added to the combo part.
     let v6 = missing(Scoring::LazerV6);
     assert!(v6.windows(2).any(|w| w[1] > w[0]), "{v6:?}");
     assert!(v6.last() > now.last());
@@ -1739,7 +1628,6 @@ fn an_ok_adds_half_a_great_to_lazer_scorings_combo_part() {
     };
     let oks = all(Scoring::Lazer, 80.0);
     assert_eq!(oks.ok, 64);
-    // 125,000 of the combo part (half) and 750,000 · 0.5^3.6 of the accuracy part.
     let want = 125_000.0 + 750_000.0 * 0.5f64.powf(3.6);
     assert!(
         (oks.score as f64 - want).abs() <= 1.0,
@@ -1797,7 +1685,6 @@ fn note_speeds_change_with_the_speed_mods_and_no_others() {
         n.kind = if k % 2 == 0 { Kind::Don } else { Kind::Kat };
     }
     let factors = |m: Mod| note_speed_factors(&map, Mods::NONE.flip(m));
-    // Split: dons faster, kats slower.
     let split = factors(Mod::Split);
     assert_eq!(split.len(), map.notes.len());
     assert!(
@@ -1811,10 +1698,7 @@ fn note_speeds_change_with_the_speed_mods_and_no_others() {
             .step_by(2)
             .all(|f| (f.1 - 0.85).abs() < 1e-9)
     );
-    // Wave swings the speed with time.
     assert!(factors(Mod::Wave).iter().any(|f| (f.1 - 1.0).abs() > 0.05));
-    // A mod that isn't a speed mod leaves every note as fast as the map has it: a new speed mod
-    // belongs in SPEED_MODS.
     for m in crate::mods::ALL
         .into_iter()
         .filter(|m| !SPEED_MODS.contains(m))
@@ -1827,14 +1711,12 @@ fn note_speeds_change_with_the_speed_mods_and_no_others() {
     }
 }
 
-/// A one-course Oni TJA chart at 120 BPM (a bar is 2 s), `body` between #START and #END.
 fn tja_game(body: &str) -> Game {
     let text = format!("TITLE:T\nBPM:120\nOFFSET:0\nCOURSE:Oni\nLEVEL:8\n\n#START\n{body}\n#END\n");
     let mut song = crate::tja::parse(&text).expect("parses");
     Game::new(song.courses.remove(0).map, Arc::new(Silence), None)
 }
 
-/// Presses `key` at each time, then plays the chart to its end.
 fn press_through(g: &mut Game, presses: &[(f64, usize)]) {
     for &(t, key) in presses {
         g.set_time(t - 1.0);
@@ -1846,14 +1728,12 @@ fn press_through(g: &mut Game, presses: &[(f64, usize)]) {
 
 #[test]
 fn a_bomb_hit_breaks_the_combo_and_one_let_by_costs_nothing() {
-    // Dons at 0, 1000 and 2000, a bomb at 500.
     let dons = [(0.0, 1), (1000.0, 1), (2000.0, 1)];
     let mut hit = tja_game("1C10,\n1,");
     press_through(&mut hit, &[dons[0], (500.0, 1), dons[1], dons[2]]);
     let s = &hit.stats;
     assert_eq!((s.great, s.miss, s.bombs, s.max_combo), (3, 0, 1, 2));
     assert_eq!(s.accuracy(), 1.0, "a bomb is no note to hit");
-    // It drains HP as a miss does.
     let mut hp = tja_game("1C10,\n1,");
     hp.set_time(-1.0);
     hp.press_at(1, 0.0, None);
@@ -1861,7 +1741,6 @@ fn a_bomb_hit_breaks_the_combo_and_one_let_by_costs_nothing() {
     hp.set_time(499.0);
     hp.press_at(1, 500.0, None);
     assert!(hp.hp < before, "{} after {before}", hp.hp);
-    // Either colour sets it off.
     let mut rim = tja_game("1C10,\n1,");
     press_through(&mut rim, &[dons[0], (500.0, 0), dons[1], dons[2]]);
     assert_eq!(rim.stats.bombs, 1);
@@ -1869,11 +1748,9 @@ fn a_bomb_hit_breaks_the_combo_and_one_let_by_costs_nothing() {
     press_through(&mut by, &dons);
     let s = &by.stats;
     assert_eq!((s.great, s.miss, s.bombs, s.max_combo), (3, 0, 0, 3));
-    // A full combo past it scores as much as the chart without it.
     let mut plain = tja_game("1010,\n1,");
     press_through(&mut plain, &dons);
     assert_eq!(by.stats.score, plain.stats.score);
-    // Sudden Death fails on one.
     let map = hit.map.clone();
     let mut sd = Game::with_mods(map, Arc::new(Silence), None, crate::mods::Mods::parse("SD"));
     press_through(&mut sd, &[dons[0], (500.0, 1)]);
@@ -1894,7 +1771,6 @@ fn an_adlib_hit_is_a_bonus_and_one_let_by_no_miss() {
         (0, 0, 3)
     );
     assert!(hit.stats.score > by.stats.score, "the bonus");
-    // A press nearer the don (at 0) than the ADLib (at 250) goes to the don.
     let mut near = tja_game("1F000000,");
     press_through(&mut near, &[(20.0, 1)]);
     assert_eq!((near.stats.great + near.stats.ok, near.stats.adlib), (1, 0));
@@ -1911,7 +1787,6 @@ fn a_kadon_takes_either_colour_and_the_other_one_after_for_the_finisher() {
             (1, 1),
             "{first} then {other}"
         );
-        // The same colour with the other hand is no finisher on it.
         let same = if first == 0 { 3 } else { 2 };
         let mut g = tja_game("G,");
         press_through(&mut g, &[(0.0, first), (10.0, same)]);
@@ -1925,7 +1800,6 @@ fn a_kadon_takes_either_colour_and_the_other_one_after_for_the_finisher() {
 
 #[test]
 fn a_fuse_balloon_not_popped_blows_up() {
-    // 5 pops (no BALLOON:), from 0 to 1500; a don at 2000.
     let mut by = tja_game("D008,\n1,");
     press_through(&mut by, &[(2000.0, 1)]);
     assert_eq!((by.stats.bombs, by.stats.swells, by.stats.great), (1, 0, 1));
@@ -1933,7 +1807,6 @@ fn a_fuse_balloon_not_popped_blows_up() {
     let pops: Vec<(f64, usize)> = (0..6).map(|k| (100.0 + 100.0 * k as f64, k % 2)).collect();
     press_through(&mut popped, &[pops, vec![(2000.0, 1)]].concat());
     assert_eq!((popped.stats.bombs, popped.stats.swells), (0, 1));
-    // A plain balloon left alone doesn't.
     let mut plain = tja_game("7008,\n1,");
     press_through(&mut plain, &[(2000.0, 1)]);
     assert_eq!(plain.stats.bombs, 0);
@@ -1980,25 +1853,20 @@ fn rewind_and_replay_misses_reset_tko_play_events() {
     let inputs: Vec<(f64, u8)> = note_times.iter().map(|&t| (t, 1)).collect();
     g.set_replay(Some((inputs, 0)));
 
-    // Drawing the replay bar simulates the whole replay via `replay_misses()` and rewinds back.
     assert!(g.replay_misses().is_empty());
 
-    // Replaying only the first note must not fire a 2-hit Counter (would fire if events from
-    // `replay_misses()` were retained and duplicated).
     let after_first = note_times[0] + 50.0;
     g.set_time(after_first);
     let tko = g.tko.as_mut().unwrap();
     tko.prepare(after_first);
     assert_eq!(tko.field(after_first).x, 0.0);
 
-    // Hitting the second note fires the 2-hit Counter once.
     let after_second = note_times[1] + 50.0;
     g.set_time(after_second);
     let tko = g.tko.as_mut().unwrap();
     tko.prepare(after_second);
     assert!(tko.field(after_second).x > 0.0);
 
-    // Rewinding and replaying only the first note again must still not fire the 2-hit Counter.
     g.rewind();
     g.set_time(after_first);
     let tko = g.tko.as_mut().unwrap();
@@ -2035,11 +1903,9 @@ fn alternation_rate_and_key_press_counts() {
     for key in [1, 2, 1, 1, 3] {
         mixed.record_press(key);
     }
-    // 4 consecutive pairs: L->R (alt), R->L (alt), L->L (same), L->R (alt) => 3/4 = 75%.
     assert_eq!(mixed.key_presses, [0, 3, 1, 1]);
     assert_eq!(mixed.alternation_rate(), Some(75.0));
 
-    // Out-of-range key indices are ignored.
     mixed.record_press(4);
     assert_eq!(mixed.key_presses, [0, 3, 1, 1]);
     assert_eq!(mixed.alternation_rate(), Some(75.0));
@@ -2049,7 +1915,6 @@ fn alternation_rate_and_key_press_counts() {
 fn gameplay_and_replay_record_key_presses_and_alternation() {
     let mut g = tja_game("1212,");
     press_through(&mut g, &[(0.0, 1), (500.0, 3), (1000.0, 1), (1500.0, 0)]);
-    // Pairs: LD->RK (alt), RK->LD (alt), LD->LK (same) => 2/3.
     assert_eq!(g.stats.key_presses, [1, 2, 0, 1]);
     let rate = g.stats.alternation_rate().expect("4 presses");
     assert!((rate - 200.0 / 3.0).abs() < 1e-9);
@@ -2084,7 +1949,6 @@ fn seeking_autoplay_back_and_forth_lands_on_the_same_state() {
         "seeking forward in autoplay misses nothing"
     );
 
-    // Back to the middle: rebuilt from the start, same as getting there directly.
     g.seek(mid, None, 0.0);
     assert_eq!(
         (
@@ -2130,11 +1994,9 @@ fn active_health_starts_full_recovers_on_hits_and_fails_at_zero() {
     );
     let map = beatmap::parse_raw(&osu);
 
-    // Starts at 100% HP, drains on misses, recovers on GREATs, and passes if ending above 0% (even < 50%).
     let mut g = Game::with_mods(map, Arc::new(Silence), None, Mods::parse("AH"));
     assert_eq!(g.hp(), 1.0);
     assert!(!g.mods.unranked());
-    // Miss 8 notes: at HP 5 each miss drains 0.08 -> 0.36 remaining, still alive.
     for i in 0..8 {
         g.apply(i, Judge::Miss, 1000.0 + i as f64 * 250.0, None);
     }
@@ -2146,7 +2008,6 @@ fn active_health_starts_full_recovers_on_hits_and_fails_at_zero() {
     let after_misses = g.hp();
     assert!(after_misses > 0.3 && after_misses < 0.4, "{after_misses}");
 
-    // GREAT recovers HP, OK recovers less than GREAT.
     g.apply(8, Judge::Great, 3000.0, Some(0.0));
     let after_great = g.hp();
     g.apply(9, Judge::Ok, 3250.0, Some(30.0));
@@ -2155,7 +2016,6 @@ fn active_health_starts_full_recovers_on_hits_and_fails_at_zero() {
     assert!(after_ok > after_great);
     assert!(after_ok - after_great < after_great - after_misses);
 
-    // Draining all the way to 0% fails immediately.
     for i in 10..20 {
         g.apply(i, Judge::Miss, 1000.0 + i as f64 * 250.0, None);
     }
@@ -2163,7 +2023,6 @@ fn active_health_starts_full_recovers_on_hits_and_fails_at_zero() {
     assert!(g.failed_early(), "hitting 0% HP fails immediately");
     assert!(g.failed());
 
-    // Seeking back before the start resets full HP and clears fail state.
     g.time = 5000.0;
     g.seek(-10_000.0, None, 0.0);
     assert_eq!(g.hp(), 1.0);
@@ -2174,8 +2033,6 @@ fn active_health_starts_full_recovers_on_hits_and_fails_at_zero() {
 fn first_audio_callback_does_not_jump_clock_backwards() {
     use std::cell::Cell;
 
-    /// Simulates `audio::Engine`: `position_ms` is `None` until the first audio callback after a
-    /// `play` or `seek`, then returns `target_ms + (now - callback_at) - latency_ms`.
     struct LatencyAudio {
         latency_ms: f64,
         target_ms: Cell<f64>,
@@ -2224,7 +2081,6 @@ fn first_audio_callback_does_not_jump_clock_backwards() {
     let ms = |x: u64| std::time::Duration::from_millis(x);
     let check_no_backwards_jump =
         |g: &mut Game, audio: &LatencyAudio, base: Instant, label: &str| {
-            // Two frames before the first audio callback arrives (`position_ms` == None).
             g.update(base + ms(1), Some(audio), 0.0);
             let t1 = g.raw_time();
             g.update(base + ms(5), Some(audio), 0.0);
@@ -2234,7 +2090,6 @@ fn first_audio_callback_does_not_jump_clock_backwards() {
                 "{label}: jumped backwards before callback: {t1} -> {t2}"
             );
 
-            // First audio callback fires at +8 ms, next frame reads it at +9 ms.
             audio.fire_callback(base + ms(8));
             g.update(base + ms(9), Some(audio), 0.0);
             let t3 = g.raw_time();
@@ -2262,23 +2117,18 @@ fn first_audio_callback_does_not_jump_clock_backwards() {
     let audio = LatencyAudio::new(32.0);
     let t0 = Instant::now();
 
-    // 1. Initial map start (`Game::new`).
     let mut g = Game::new(map, Arc::new(Silence), Some(&audio));
     check_no_backwards_jump(&mut g, &audio, t0, "Game::new");
 
-    // 2. Intro skip (`Game::skip`).
     assert!(g.skip(Some(&audio), 0.0));
     check_no_backwards_jump(&mut g, &audio, t0 + ms(100), "Game::skip");
 
-    // 3. Seek (`Game::seek`).
     g.seek(12_000.0, Some(&audio), 0.0);
     check_no_backwards_jump(&mut g, &audio, t0 + ms(200), "Game::seek");
 
-    // 4. Practice slice (`Game::start_from`).
     g.start_from(15_000.0, Some(&audio), 0.0);
     check_no_backwards_jump(&mut g, &audio, t0 + ms(300), "Game::start_from");
 
-    // 5. Replay speed change (`Game::change_speed`).
     g.change_speed(Arc::new(Silence), 1.5, Some(&audio), 0.0);
     check_no_backwards_jump(&mut g, &audio, t0 + ms(400), "Game::change_speed");
 }

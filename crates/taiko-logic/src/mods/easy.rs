@@ -1,5 +1,3 @@
-//! The Easy mod (EZ).
-
 use super::{Mod::HardRock, ModDef};
 
 pub(super) const DEF: ModDef = ModDef {

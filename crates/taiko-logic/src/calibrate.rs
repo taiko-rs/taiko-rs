@@ -1,17 +1,11 @@
-//! Offset calibration's math: how long the click track runs, and what the hit errors say the
-//! offset should be. The client draws the calibration screens around it.
-
 use std::collections::BTreeMap;
 
-/// Clicks before the first note, so the pulse is established before you have to hit.
 pub const COUNT_IN_BEATS: u32 = 8;
 pub const BPM_RANGE: (f64, f64) = (60.0, 240.0);
 
-/// About 30 seconds of notes at any tempo (at least 24), after the count-in.
 pub fn total_beats(beat_ms: f64) -> u32 {
     COUNT_IN_BEATS + ((30_000.0 / beat_ms).ceil() as u32).max(24)
 }
-/// Hits needed before a result is trusted.
 pub const MIN_HITS: usize = 16;
 
 pub const PHRASE_BEATS: u32 = 4;
@@ -89,11 +83,11 @@ impl Measurement {
 #[derive(Clone, Copy)]
 pub struct Estimate {
     pub hits: usize,
-    /// Robust average error: positive means you hit late.
+    /// Positive means hitting late (ms).
     pub error_ms: f64,
-    /// Consistency, as osu! unstable rate (10x standard deviation).
+    /// Unstable rate (10x standard deviation).
     pub ur: f64,
-    /// 95% confidence half-width of `error_ms`: 1.96 * sigma / sqrt(hits).
+    /// 95% confidence half-width of `error_ms` (ms).
     pub margin_ms: f64,
     pub suggested_offset: f64,
 }
@@ -124,8 +118,6 @@ pub fn estimate(errors: &[f64], current_offset: f64) -> Option<Estimate> {
     })
 }
 
-/// With no note to tell centre from rim by, any drum key is a hit: the rims (the outer keys of
-/// `Config::keys`) count as the centre next to them.
 pub fn centre_key(key: usize) -> usize {
     match key {
         0 => 1,

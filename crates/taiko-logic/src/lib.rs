@@ -1,13 +1,4 @@
-//! The game's rules, apart from the client that shows and plays them: the autoplay's hands, the
-//! calibration's math, the clock a play keeps, the mods and their setups, and Defense's rules.
-//!
-//! The client (`taiko-rs`) re-exports each module under its old name, so `crate::tact` and the
-//! rest still mean the same thing there. Nothing here draws, plays sound or opens a socket, and
-//! the crate's dependencies keep it that way. Nor does it read files: it takes a map's bytes,
-//! and its background workers read through the `ReadFile` the client hands them.
-
-/// Reads a whole file (None if it can't be read): how the crate's background workers get the
-/// maps they are given by path, without opening files themselves.
+/// Reads a whole file (`None` if it can't be read).
 pub type ReadFile = fn(&std::path::Path) -> Option<Vec<u8>>;
 
 pub mod autoplay;
@@ -35,8 +26,6 @@ pub mod tko;
 
 #[cfg(test)]
 mod tests {
-    /// The crates that would let the rules reach for a window, the GPU, the sound card or the
-    /// network: the client's engine has them, the logic must not.
     const ENGINE: [&str; 9] = [
         "wgpu",
         "winit",

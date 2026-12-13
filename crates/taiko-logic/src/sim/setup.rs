@@ -1,21 +1,15 @@
-//! Getting a map ready to play: the mods' changes to its notes and speeds, and what the
-//! playfield needs worked out from it ahead (Multiverse's focus, Roulette, flows).
-
 use super::*;
 
-/// Multiverse: the focus moving to another playfield.
 #[derive(Clone, Copy, Debug)]
 pub struct FocusSwitch {
-    /// The bar it lands on (map ms).
+    /// Map ms of the barline.
     pub at: f64,
-    /// The playfield that gets it.
     pub field: usize,
-    /// The beat length there.
+    /// Beat length at the switch in ms.
     pub beat: f64,
 }
 
-/// Roulette's 4-bar sections: where each starts (map ms) and its speed. The first is 1x; no
-/// two in a row are alike.
+/// Returns `(map_ms, speed_multiplier)` for each 4-bar Roulette section (starts at `1.0`, no consecutive repeats).
 #[inline]
 pub fn roulette_sections(map: &Beatmap) -> Vec<(f64, f64)> {
     const SPEEDS: [f64; 5] = [0.5, 0.75, 1.0, 1.5, 2.0];
@@ -32,16 +26,12 @@ pub fn roulette_sections(map: &Beatmap) -> Vec<(f64, f64)> {
     }
     out
 }
-/// Multiverse: where the focus moves to another playfield for `FIELD_COUNT` (8) playfields.
 #[inline]
 pub fn focus_switches(map: &Beatmap) -> Vec<FocusSwitch> {
     focus_switches_for(map, FIELD_COUNT)
 }
 
-/// Multiverse: focus switches balanced for `count` (`2..=8`) active playfields.
-/// At 8 fields, switches happen every 2 bars (every bar in kiai). With fewer fields,
-/// switches accelerate (every bar for <= 5 fields, and every half-bar in kiai for <= 3
-/// fields when the bar is long enough for the call window).
+/// Computes Multiverse focus switches balanced for `count` (`2..=8`) playfields.
 pub fn focus_switches_for(map: &Beatmap, count: usize) -> Vec<FocusSwitch> {
     let bal = crate::multiverse::balance(count);
     let first = map.notes.first().map_or(0.0, |n| n.time);
@@ -78,8 +68,6 @@ pub fn focus_switches_for(map: &Beatmap, count: usize) -> Vec<FocusSwitch> {
             field: focus,
             beat: cp.beat_length,
         });
-        // For 2..=3 fields in kiai, insert a mid-bar switch when the next bar is far enough
-        // away that the call telegraph stays readable (>= 1.5 beats each half).
         if bal.kiai_half_bar
             && cp.kiai
             && let Some(next_bar) = map.barlines.get(i + 1)
@@ -98,11 +86,9 @@ pub fn focus_switches_for(map: &Beatmap, count: usize) -> Vec<FocusSwitch> {
     }
     out
 }
-/// The speed most notes have: Constant Speed's, and what Anti-SV / Hyper SV bend around.
 pub(crate) fn main_velocity(map: &Beatmap) -> f64 {
-    // Counted to 4 decimals; the first exact velocity of the most common one is the answer.
     let mut counts: std::collections::HashMap<i64, (usize, f64)> = std::collections::HashMap::new();
-    // By speed: a note coming from the left (velocity below 0) moves as fast the other way.
+    // Use speed magnitude so reversed-direction notes still group by speed.
     for n in &map.notes {
         counts
             .entry((n.velocity.abs() * 10_000.0).round() as i64)
@@ -116,8 +102,6 @@ pub(crate) fn main_velocity(map: &Beatmap) -> f64 {
         .unwrap_or(1.0)
         .max(0.01)
 }
-/// The scroll speed mods that only depend on the map change the notes' (and barlines') own
-/// velocities, so drawing needs nothing more for them.
 pub(crate) fn bake_speeds(map: &mut Beatmap, mods: Mods) {
     let main = main_velocity(map);
     let first = map.notes.first().map(|n| n.time).unwrap_or(0.0);
@@ -125,8 +109,6 @@ pub(crate) fn bake_speeds(map: &mut Beatmap, mods: Mods) {
     let sections = roulette_sections(map);
     let bars = map.barlines.clone();
     let cps = map.control_points.clone();
-    // By map time, for notes and barlines alike; on the speed, so one coming from the left
-    // (velocity below 0) keeps coming from there.
     let at = |v: f64, t: f64| -> f64 {
         let side = if v < 0.0 { -1.0 } else { 1.0 };
         let mut v = if mods.has(Mod::ConstantSpeed) {
@@ -171,11 +153,9 @@ pub(crate) fn bake_speeds(map: &mut Beatmap, mods: Mods) {
     for n in map.notes.iter_mut().chain(&mut map.fakes) {
         n.velocity = at(n.velocity, n.time);
     }
-    // Per note: dons and kats only.
     let hits: Vec<usize> = (0..map.notes.len())
         .filter(|&i| matches!(map.notes[i].kind, Kind::Don | Kind::Kat))
         .collect();
-    // Even: the closer a note is to its neighbours, the faster, so they end up evenly spaced.
     let gaps: Vec<f64> = (0..hits.len())
         .map(|k| {
             let prev = k
@@ -218,7 +198,6 @@ pub(crate) fn bake_speeds(map: &mut Beatmap, mods: Mods) {
         }
     }
 }
-/// Decoy's fake notes: in about half the gaps between notes, one halfway, of a random colour.
 pub fn decoys(map: &Beatmap) -> Vec<beatmap::Note> {
     let hits: Vec<&beatmap::Note> = map
         .notes
@@ -226,8 +205,6 @@ pub fn decoys(map: &Beatmap) -> Vec<beatmap::Note> {
         .filter(|n| matches!(n.kind, Kind::Don | Kind::Kat))
         .collect();
     let mut out = Vec::new();
-    // Inside streams (gaps under 120 ms) only now and then, and never in two gaps running, so
-    // they stay readable.
     let mut last_in_stream = false;
     for p in hits.windows(2) {
         let gap = p[1].time - p[0].time;
@@ -258,8 +235,7 @@ pub fn decoys(map: &Beatmap) -> Vec<beatmap::Note> {
     }
     out
 }
-/// The rhythm of a note at map time `t`: the smallest of 1, 2, 3, 4, 6, 8, 12 and 16 whose 1/n
-/// beat grid (from its red line) it sits on, within 3 ms; 0 when on none.
+/// Smallest beat divisor in `[1, 2, 3, 4, 6, 8, 12, 16]` within 3 ms of `t`, or `0` if unsnapped.
 pub fn snap_of(cps: &[beatmap::ControlPoint], t: f64) -> u8 {
     let cp = beatmap::control_point_at(cps, t);
     let beats = (t - cp.beat_origin) / cp.beat_length;
@@ -271,9 +247,6 @@ pub fn snap_of(cps: &[beatmap::ControlPoint], t: f64) -> u8 {
         })
         .unwrap_or(0)
 }
-/// The rhythm each note is part of: how far it is from its nearest neighbour, as the 1/n of a
-/// beat that gap is closest to (1, 2, 3, 4, 6, 8, 12 or 16). Every note of a 1/4 stream gets 4,
-/// of a triplet run 3, a lone note 1 or 2. 0 for rolls and swells.
 pub(crate) fn flows(map: &Beatmap) -> Vec<u8> {
     let hits: Vec<usize> = (0..map.notes.len())
         .filter(|&i| matches!(map.notes[i].kind, Kind::Don | Kind::Kat))
@@ -298,8 +271,7 @@ pub(crate) fn flows(map: &Beatmap) -> Vec<u8> {
     }
     out
 }
-/// Liar's far-off times: each triplet note (1/3, 1/6, 1/12) moved to the nearest 1/4 (1/8,
-/// 1/16) of the beat, unless a real note is already there; other notes keep their own.
+/// Map ms timestamps for Liar, shifting unoccupied triplet notes onto the 1/4 grid.
 #[inline]
 pub fn lies(map: &Beatmap) -> Vec<f64> {
     let hit_at = |t: f64| {
@@ -324,7 +296,7 @@ pub fn lies(map: &Beatmap) -> Vec<f64> {
         })
         .collect()
 }
-/// A repeatable pseudo-random 0-1 for a map time (SV Chaos, Random).
+/// Deterministic pseudo-random value in `0..1` for map time `t`.
 #[inline]
 pub fn hash01(t: f64) -> f64 {
     let mut x = (t * 16.0).round() as i64 as u64 ^ 0x9e37_79b9_7f4a_7c15;
@@ -333,20 +305,17 @@ pub fn hash01(t: f64) -> f64 {
     x ^= x >> 31;
     (x >> 11) as f64 / (1u64 << 53) as f64
 }
-/// Shapeshift: the shape of each section, by `setup`.
 pub(crate) fn shape_order(map: &Beatmap, mods: Mods, setup: shapeshift::Config) -> Vec<u8> {
     if !mods.has(Mod::Shapeshift) {
         return Vec::new();
     }
-    // Each map its own shuffle, the same every time it's played.
     let m = &map.meta;
     let seed = crate::beatmap::map_hash(
         format!("{}\n{}\n{}\n{}", m.artist, m.title, m.creator, m.version).as_bytes(),
     );
     setup.sequence(map.barlines.len() / setup.bars() + 1, seed)
 }
-/// The speed a play of `map` with `mods` at `rate` runs at (what `Game::with_mods` will use), to
-/// prepare its audio with.
+/// Effective speed profile for `map` with `mods` and `rate` (clamped to `0.25..=4.0`).
 pub fn speed_for(map: &Beatmap, mods: Mods, rate: f64) -> Speed {
     if mods.wind().is_none() {
         return Speed::constant(rate);
@@ -357,8 +326,6 @@ pub fn speed_for(map: &Beatmap, mods: Mods, rate: f64) -> Speed {
     let end = map.notes.iter().map(|n| n.end_time).fold(0.0, f64::max);
     Speed::for_play(mods, rate.clamp(0.25, 4.0), first, end)
 }
-/// Changes the notes themselves for the mods that do (before anything is judged).
-/// `stars::load_played` does the same to the map pp and star ratings are worked out on.
 pub(crate) fn apply_to_map(map: &mut Beatmap, mods: Mods, seed: u64, half: crate::mods::HalfRule) {
     let hit = |n: &beatmap::Note| matches!(n.kind, Kind::Don | Kind::Kat);
     if mods.has(Mod::Half) {
@@ -389,7 +356,6 @@ pub(crate) fn apply_to_map(map: &mut Beatmap, mods: Mods, seed: u64, half: crate
         let mut kept_iter = kept.iter();
         map.notes
             .retain(|_| *kept_iter.next().expect("one per note"));
-        // A branching chart's branches keep a tag per note left.
         if let Some(b) = &mut map.branching {
             let b = std::sync::Arc::make_mut(b);
             let mut kept_iter = kept.iter();
@@ -405,7 +371,7 @@ pub(crate) fn apply_to_map(map: &mut Beatmap, mods: Mods, seed: u64, half: crate
             };
         }
         if mods.has(Mod::Random) {
-            // Seed 0: the colouring every play of the map had before seeds (old replays).
+            // Seed 0 reproduces legacy unseeded Random coloring for old replays.
             n.kind = if random_don(n.time, seed) {
                 Kind::Don
             } else {

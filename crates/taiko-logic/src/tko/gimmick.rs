@@ -1,5 +1,3 @@
-//! What a `.tko` map adds to its chart: keyframed motion of the playfield, and of groups of notes.
-
 use super::clips::Clip;
 use super::graph::Graph;
 use super::path::NotePath;
@@ -8,73 +6,55 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const MAX_GROUPS: usize = 256;
-/// Pieces the picture can be cut into.
 pub const MAX_SLICES: usize = 12;
-/// Notes across all groups: a file can't make the player hold an unbounded list.
 pub const MAX_GROUPED_NOTES: usize = 200_000;
 pub const MAX_NAME: usize = 64;
 pub const MAX_MARKS: usize = 256;
 
-/// A property of the whole playfield.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldProp {
     /// Virtual units right.
     X,
     /// Virtual units down.
     Y,
-    /// Degrees clockwise, about the hit target.
+    /// Degrees clockwise around the hit target.
     Rotation,
-    /// Size multiplier about the hit target.
     Zoom,
-    /// How fast notes scroll, as a multiple of the map's own (what is drawn, never when a note is
-    /// hit).
     Scroll,
-    /// Width and height multipliers: circles become ovals.
     StretchX,
     StretchY,
-    /// Turned over left to right like a page, 0 as it is, 1 mirrored (the drum on the right).
+    /// `0` normal, `1` mirrored left-to-right.
     Flip,
-    /// A white wash over everything, added to the picture (0 none, 1 white).
     Flash,
-    /// The screen's edges darkened (0 none, 1 nearly black).
     Vignette,
-    /// A colour laid over the playfield, and its hue in degrees.
     Wash,
+    /// Hue in degrees.
     WashHue,
-    /// The playfield torn into shifted slices (0 none, 1 wrecked).
     Glitch,
-    /// Red and blue copies pushed apart, in virtual units.
+    /// Chromatic aberration offset in virtual units.
     Chroma,
-    /// How see-through the playfield is (0 solid, 1 gone; still there to hit).
     Fade,
-    /// How see-through the lane alone is, the notes kept.
     LaneFade,
-    /// Black over the whole screen, the playfield too (0 none, 1 black).
     Blackout,
-    /// Black behind the playfield, over the background (0 none, 1 black).
     Backdrop,
-    /// Fading copies of the playfield trailing behind it: how many, and what each step further
-    /// back does to them (move, turn, size, how much of their opacity is left).
     Echo,
     EchoX,
     EchoY,
     EchoRot,
     EchoZoom,
+    /// Opacity retained per echo step (`0..=1`).
     EchoFade,
-    /// Rotated copies about the middle of the screen, like a kaleidoscope: how many in all.
     Kaleido,
-    /// The picture cut into this many upright pieces across the screen (below 2: whole), each
-    /// pushed up or down by `SliceY` (every other one the other way) and away from the middle by
-    /// `SliceX`.
+    /// Vertical slice count (`< 2` keeps playfield whole).
     Slices,
+    /// Alternating vertical slice offset in virtual units.
     SliceY,
+    /// Horizontal slice spread in virtual units.
     SliceX,
-    /// How far along the lane the hit target sits, in virtual units: notes still meet it on
-    /// time.
+    /// Hit target offset along the lane in virtual units.
     Drum,
 }
 
-/// Where a property sits in the editor's lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PropGroup {
     Move,
@@ -96,9 +76,7 @@ impl PropGroup {
 }
 
 impl FieldProp {
-    /// How much of its change from the default a calmer playfield keeps (Settings, Reduce map
-    /// effects): flashes and glitches the least, camera moves half. What decides when notes are
-    /// hit or where they meet the drum is never touched.
+    /// Multiplier applied to deviation from default when Reduce Effects is enabled.
     pub fn calm(self) -> f64 {
         match self {
             FieldProp::Flash | FieldProp::Glitch | FieldProp::Chroma => 0.25,
@@ -207,7 +185,6 @@ impl FieldProp {
         }
     }
 
-    /// One line on what it does, for tooltips.
     pub fn about(self) -> &'static str {
         match self {
             FieldProp::X => "Slides the whole playfield right (left below 0), in virtual units.",
@@ -310,7 +287,6 @@ impl FieldProp {
         }
     }
 
-    /// What a key may hold.
     pub fn range(self) -> (f64, f64) {
         match self {
             FieldProp::X | FieldProp::Y => (-2000.0, 2000.0),
@@ -341,22 +317,19 @@ impl FieldProp {
     }
 }
 
-/// A property of one group of notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoteProp {
     Dx,
     Dy,
     Scale,
     Opacity,
-    /// 1 hides the note (it is still there to hit).
+    /// Values `>= 0.5` hide the note visually.
     Hidden,
-    /// Degrees the note is turned about the drum.
+    /// Degrees rotated around the drum.
     Swirl,
-    /// Width and height multipliers of each note: circles become ovals.
     StretchX,
     StretchY,
-    /// How far the notes' colour goes to `TintHue` (0 their own, 1 all of it), and that colour as
-    /// a hue in degrees.
+    /// Blend in `0..=1` toward `TintHue` (degrees).
     Tint,
     TintHue,
 }
@@ -391,7 +364,6 @@ impl NoteProp {
         }
     }
 
-    /// One line on what it does, for tooltips.
     #[inline]
     pub fn about(self) -> &'static str {
         match self {
@@ -426,8 +398,7 @@ impl NoteProp {
         }
     }
 
-    /// A value at the song's time `song` with the before-the-hit value `near` on top: moves,
-    /// turns and tint add, sizes and opacity multiply, either one hides, and a hue replaces.
+    /// Combines song-time `song` value with beat-relative `near` value and clamps to range.
     pub fn before(self, song: f64, near: f64) -> f64 {
         let v = match self {
             NoteProp::Dx | NoteProp::Dy | NoteProp::Swirl | NoteProp::Tint => song + near,
@@ -453,8 +424,6 @@ impl NoteProp {
     }
 }
 
-/// Notes picked in the editor, with the motion they share. Notes are held by their start time
-/// (what a note is in an `.osu`), so the group survives edits that reorder the chart.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Group {
     #[serde(default)]
@@ -463,28 +432,23 @@ pub struct Group {
     pub notes: Vec<f64>,
     #[serde(default)]
     pub tracks: BTreeMap<String, Track>,
-    /// The way its notes fly in instead of along the lane (see `path`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<NotePath>,
-    /// What each note does as its own hit nears: keyed by beats before that note's hit (0 the
-    /// hit, negative after it), on top of `tracks` (see [`NoteProp::before`]).
+    /// Tracks keyed by beats before each note's hit (`0` = hit, negative = after).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub before: BTreeMap<String, Track>,
-    /// What its dons and kats look like until each one's truth shows (see [`ShowAs`]).
     #[serde(default, skip_serializing_if = "ShowAs::is_true")]
     pub show: ShowAs,
 }
 
-/// A lie a group's notes tell: drawn in another colour or size until `reveal` beats before
-/// each one's hit, then turning into what they are over [`REVEAL_BEATS`]. Only the look: what
-/// hits them, the score and the sound stay the note's own. Rolls and swells don't lie.
+/// Visual-only note color/size mask that reveals over [`REVEAL_BEATS`] (ignored on rolls/swells).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ShowAs {
     #[serde(default, skip_serializing_if = "ShowColour::is_same")]
     pub colour: ShowColour,
     #[serde(default, skip_serializing_if = "ShowSize::is_same")]
     pub size: ShowSize,
-    /// Beats before each note's hit its truth shows (0: at the hit).
+    /// Beats before hit when reveal completes (`0` = at hit).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub reveal: f64,
 }
@@ -493,17 +457,15 @@ fn is_zero(v: &f64) -> bool {
     *v == 0.0
 }
 
-/// How long a lying note takes to turn into what it is, in beats.
+/// Reveal transition duration in beats.
 pub const REVEAL_BEATS: f64 = 0.25;
 
 impl ShowAs {
-    /// Tells no lie.
     pub fn is_true(&self) -> bool {
         self.colour.is_same() && self.size.is_same()
     }
 
-    /// What a note (`kat`, `big`) is drawn as, as a lie: the colour (kat) and the size (big),
-    /// each only if it lies about it.
+    /// Returns `(colour_kat, size_big)` overrides, each `Some` only when it differs from the note.
     pub fn lie(&self, kat: bool, big: bool) -> (Option<bool>, Option<bool>) {
         let colour = match self.colour {
             ShowColour::Same | ShowColour::Unknown => None,
@@ -520,24 +482,21 @@ impl ShowAs {
         (colour.filter(|&c| c != kat), size.filter(|&b| b != big))
     }
 
-    /// How far the truth shows `near` beats before the hit: 0 the lie, 1 the truth.
+    /// Reveal progress in `0..=1` at `near` beats before hit (`0` = lie, `1` = truth).
     pub fn truth(&self, near: f64) -> f32 {
         ((self.reveal + REVEAL_BEATS - near) / REVEAL_BEATS).clamp(0.0, 1.0) as f32
     }
 }
 
-/// The colour a group's notes show as.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShowColour {
-    /// Their own.
     #[default]
     Same,
     Don,
     Kat,
-    /// Dons as kats, kats as dons.
     Swap,
-    /// What a newer map says that this game doesn't know: their own (`sanitize` makes it `Same`).
+    /// Unrecognized value from newer files; normalized to `Same` by `sanitize`.
     #[serde(other)]
     Unknown,
 }
@@ -550,18 +509,15 @@ impl ShowColour {
     }
 }
 
-/// The size a group's notes show as.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShowSize {
     #[default]
     Same,
     Small,
-    /// As finishers.
     Big,
-    /// Finishers small, small ones as finishers.
     Swap,
-    /// Unknown to this game: their own (`sanitize` makes it `Same`).
+    /// Unrecognized value from newer files; normalized to `Same` by `sanitize`.
     #[serde(other)]
     Unknown,
 }
@@ -588,16 +544,14 @@ impl Group {
     }
 }
 
-/// How far from its hit a before-the-hit key may be, in beats (before, and after).
+/// Allowed `(before, after)` beat range for `Group::before` keys.
 pub const BEFORE_BEATS: (f64, f64) = (32.0, 4.0);
 
-/// A moment in the map the author named: where a section starts, a drop, a break. Graph nodes
-/// refer to marks instead of typed times, and the editor shows them on the timeline.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Mark {
     #[serde(default)]
     pub name: String,
-    /// Chart time, ms.
+    /// Chart time in ms.
     pub time: f64,
 }
 
@@ -607,90 +561,62 @@ pub struct Gimmick {
     pub field: BTreeMap<String, Track>,
     #[serde(default)]
     pub groups: Vec<Group>,
-    /// Named moments, ascending by time.
+    /// Ascending by `time`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<Mark>,
-    /// Events, logic and actions that move the same things as the keyframes (see `graph`).
     #[serde(default, skip_serializing_if = "Graph::is_empty")]
     pub graph: Graph,
-    /// Effect blocks on the timeline (see `clips`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clips: Vec<Clip>,
-    /// The shared scroll (mania-style SV): the whole lane's speed over the song, on top of the
-    /// map's own slider velocity (see `scroll`). No keys: the song's own.
+    /// Global scroll multiplier track in chart ms; empty uses chart timing.
     #[serde(default, skip_serializing_if = "Track::is_empty")]
     pub scroll: Track,
-    /// Notes that are only drawn: never hit, never judged, silent, gone when they reach the drum.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fakes: Vec<FakeNote>,
-    /// Notes (chart ms, ascending) drawn over every effect: a blackout, a flash or a glitch
-    /// doesn't hide them, and effects on all the notes leave them be. They still move with the
-    /// playfield, and with effects on a group they are in.
+    /// Chart timestamps (ms, ascending) drawn over effects and exempt from all-notes clips.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub above: Vec<f64>,
-    /// How a chart read from another format draws its notes moving (a TJA chart's scroll modes
-    /// and `#SUDDEN`): built by its reader, never in a .tko file.
+    /// Non-serialized motion data built by foreign chart readers (e.g. TJA).
     #[serde(skip)]
     pub motion: Motion,
 }
 
-/// How a chart's notes are drawn moving beyond their own velocity (see `Gimmick::motion`): only
-/// the drawing, never when a note is hit. A note or barline it doesn't list moves as it always
-/// does.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Motion {
-    /// Its times are the map's own, not `OSU_TIMING_MS` before them like a .tko map's (a TJA
-    /// chart isn't moved to where osu! plays its music): the whole gimmick is read on that clock.
+    /// When true, timestamps use the map clock rather than `OSU_TIMING_MS`-shifted chart times.
     pub map_clock: bool,
-    /// Per note, ascending by time.
+    /// Ascending by `t`.
     pub notes: Vec<NoteMotion>,
-    /// Per barline, ascending: its time and the velocity it is drawn with (below 0 from the
-    /// left).
+    /// `(time, velocity)` pairs ascending by time; negative velocity enters from the left.
     pub barlines: Vec<(f64, f64)>,
-    /// Barlines coming in other than along the lane, ascending: their time and the way (as
-    /// `NoteMotion::dir`). They lie across that way.
+    /// `(time, unit_dir)` pairs ascending by time for off-lane barline directions.
     pub barline_dirs: Vec<(f64, [f64; 2])>,
-    /// Barlines scrolling by their own time under the shared scroll, ascending (as
-    /// `NoteMotion::timed`).
+    /// Ascending barline timestamps using `NoteMotion::timed` semantics.
     pub timed_barlines: Vec<f64>,
-    /// How far the hit target has moved from its place, in virtual units right and down (a TJA
-    /// chart's `#JPOSSCROLL`): everything on the lane goes with it, so notes still meet it on
-    /// time.
+    /// Hit-target offset in virtual units right/down (e.g. TJA `#JPOSSCROLL`).
     pub judge_x: Track,
     pub judge_y: Track,
-    /// Lines of text shown under the lane from their time on (`#LYRIC`), ascending; an empty one
-    /// clears the last.
+    /// `(time, text)` pairs ascending; an empty string clears the active lyric.
     pub lyrics: Vec<(f64, String)>,
 }
 
-/// How one note is drawn moving (see [`Motion`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NoteMotion {
-    /// The note's time, to find it by.
     pub t: f64,
-    /// The velocity it is drawn with instead of its own (osu!px per ms); below 0 it comes from
-    /// the left.
+    /// Visual velocity in osu!px/ms; negative enters from the left.
     pub velocity: f64,
-    /// How long before its hit it shows up (ms; infinite: all along).
+    /// Ms before hit when note becomes visible (`INFINITY` = always).
     pub show: f64,
-    /// How long before its hit it starts moving (ms; infinite: all along). Until then it waits
-    /// where it will be at that moment. Rolls and balloons always move.
+    /// Ms before hit when note begins moving (`INFINITY` = always). Rolls and balloons always move.
     pub wait: f64,
-    /// A roll or balloon is never drawn (TJAPlayer3's `#SUDDEN a 0`, which OpenTaiko keeps).
     pub hide_long: bool,
-    /// The way it comes in from, other than along the lane (a TJA chart's complex `#SCROLL` or
-    /// `#DIRECTION`): a unit vector from the drum, right and down, `velocity` then the speed
-    /// along it.
+    /// Unit vector `[dx, dy]` from drum for off-lane approach; `velocity` scales speed along it.
     pub dir: Option<[f64; 2]>,
-    /// It scrolls by its own time, ignoring the shared scroll: a TJA note read in `#NMSCROLL`
-    /// in a chart that scrolls others by beats (`#BMSCROLL`). OpenTaiko gives each note its
-    /// scroll mode where it is read, so a note keeps its speed whatever mode the notes after
-    /// it are in.
+    /// Scroll by own time, ignoring shared `Gimmick::scroll` (preserves `#NMSCROLL`/`#BMSCROLL` per note).
     pub timed: bool,
 }
 
 impl NoteMotion {
-    /// Drawn as the note always is but at `velocity`.
     pub fn moving(t: f64, velocity: f64) -> NoteMotion {
         NoteMotion {
             t,
@@ -704,10 +630,8 @@ impl NoteMotion {
     }
 }
 
-/// How far a listed time may be from a note's.
 const SAME_MS: f64 = 0.5;
 
-/// The entry of `list` (ascending by `time_of`) at time `t`.
 fn at_time<T>(list: &[T], t: f64, time_of: impl Fn(&T) -> f64) -> Option<&T> {
     let i = list.partition_point(|x| time_of(x) < t - SAME_MS);
     list.get(i).filter(|x| (time_of(x) - t).abs() <= SAME_MS)
@@ -724,35 +648,29 @@ impl Motion {
             && self.lyrics.is_empty()
     }
 
-    /// The way the barline at time `t` comes in (see `barline_dirs`); None along the lane.
     pub fn barline_dir(&self, t: f64) -> Option<[f64; 2]> {
         at_time(&self.barline_dirs, t, |b| b.0).map(|b| b.1)
     }
 
-    /// Whether the barline at time `t` scrolls by its own time (see `timed_barlines`).
     pub fn barline_timed(&self, t: f64) -> bool {
         at_time(&self.timed_barlines, t, |&b| b).is_some()
     }
 
-    /// Where the hit target has moved at time `t` (see `judge_x`).
     pub fn judge_at(&self, t: f64) -> (f64, f64) {
         (self.judge_x.value(t, 0.0), self.judge_y.value(t, 0.0))
     }
 
-    /// The line of text shown at time `t` (see `lyrics`).
     pub fn lyric_at(&self, t: f64) -> Option<&str> {
         let i = self.lyrics.partition_point(|l| l.0 <= t);
         let line = self.lyrics.get(i.checked_sub(1)?)?.1.as_str();
         (!line.is_empty()).then_some(line)
     }
 
-    /// The motion of the note at time `t` (the gimmick's clock).
     pub fn note_at(&self, t: f64) -> Option<&NoteMotion> {
         at_time(&self.notes, t, |n| n.t)
     }
 
-    /// Gives `map`'s notes and barlines the velocities they are drawn with, before the mods
-    /// bend them; `shift`: how far the map's times are ahead of the gimmick's.
+    /// Applies motion velocities to `map`, where `shift` is map time minus gimmick time.
     pub fn apply(&self, map: &mut crate::beatmap::Beatmap, shift: f64) {
         if self.is_empty() {
             return;
@@ -770,22 +688,17 @@ impl Motion {
     }
 }
 
-/// How many fake notes a map may have.
 pub const MAX_FAKES: usize = 20_000;
 
-/// A note that is only drawn (see `Gimmick::fakes`). Groups take it by its time like a real one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FakeNote {
-    /// Chart ms.
+    /// Chart time in ms.
     pub t: f64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub kat: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub big: bool,
-    /// The motion group it flies with, named by place instead of found by its time: 0 none,
-    /// n the n-th group. Unset (older maps, and a fake never given one), the first group that
-    /// holds its time, as for a note. So fakes stacked on one millisecond, or on a note, can
-    /// each have a path and moves of their own.
+    /// Explicit 1-based group (`Some(0)` = ungrouped, `None` = match by timestamp).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<u16>,
 }
@@ -809,7 +722,6 @@ impl Gimmick {
             && self.motion.is_empty()
     }
 
-    /// Whether the note at chart time `t` is drawn over every effect (see `above`).
     pub fn is_above(&self, t: f64) -> bool {
         let at = self.above.partition_point(|&n| n < t - 0.5);
         self.above.get(at).is_some_and(|&n| (n - t).abs() <= 0.5)
@@ -823,7 +735,6 @@ impl Gimmick {
         self.field.entry(p.name().to_string()).or_default()
     }
 
-    /// Adds a key to a field property, held inside what the property allows.
     pub fn key_field(&mut self, p: FieldProp, key: Key) {
         let (lo, hi) = p.range();
         let key = Key {
@@ -844,8 +755,6 @@ impl Gimmick {
         }
     }
 
-    /// Makes what a file said safe to run: every track sorted and finite and within its caps,
-    /// values held in range, unknown properties dropped, empty tracks removed.
     pub fn sanitize(&mut self) {
         self.groups.truncate(MAX_GROUPS);
         let mut budget = MAX_GROUPED_NOTES;
@@ -928,12 +837,11 @@ impl Gimmick {
         super::clips::sanitize(&mut self.clips);
         super::scroll::sanitize(&mut self.scroll);
         self.fakes.retain(|f| f.t.is_finite());
-        // No dedup: any number of fakes may be stacked on one millisecond on purpose.
+        // Do not dedup: multiple fakes may intentionally share the same ms.
         self.fakes
             .sort_by(|a, b| a.t.total_cmp(&b.t).then(a.kat.cmp(&b.kat)));
         self.fakes.truncate(MAX_FAKES);
-        // A clip on a group of notes that isn't there moves nothing (a copy's clip holds which
-        // copy in the same place).
+        // Copy clips store copy index in `group`, not note group index.
         self.clips
             .retain(|c| c.what.starts_with("copy.") || (c.group as usize) <= groups);
     }
@@ -951,7 +859,6 @@ mod tests {
             reveal: 1.0,
         };
         assert_eq!(swap.lie(false, false), (Some(true), Some(true)));
-        // A finisher shown big tells no lie about its size.
         assert_eq!(swap.lie(true, true), (Some(false), None));
         let dons = ShowAs {
             colour: ShowColour::Don,
@@ -959,7 +866,6 @@ mod tests {
         };
         assert_eq!(dons.lie(false, true), (None, None));
         assert!(ShowAs::default().is_true());
-        // The truth shows over a 1/4 beat, ending `reveal` beats before the hit.
         assert_eq!(swap.truth(2.0), 0.0);
         assert_eq!(swap.truth(1.25), 0.0);
         assert!((swap.truth(1.125) - 0.5).abs() < 1e-6);

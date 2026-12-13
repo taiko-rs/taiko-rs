@@ -1,6 +1,3 @@
-//! What the play's tests build their plays from, here and in the client's tests of its drawing
-//! (the `testing` feature).
-
 use std::sync::Arc;
 
 use super::*;
@@ -17,7 +14,7 @@ pub fn modded(mods: &str) -> Game {
     Game::with_mods(map, Arc::new(Silence), None, Mods::parse(mods))
 }
 
-/// Hits every note `err` ms off (centre key, so dons), then lets the map end.
+/// Hits every note `err` ms off, then advances past the end.
 pub fn play_all(g: &mut Game, err: f64) {
     let times: Vec<f64> = g.map.notes.iter().map(|n| n.time).collect();
     for t in times {
@@ -27,7 +24,6 @@ pub fn play_all(g: &mut Game, err: f64) {
     g.set_time(end);
 }
 
-/// The calibration map with a kiai from 8 s, for the mods that wait for one.
 pub fn kiai_game(mods: &str) -> Game {
     let mut map = beatmap::calibration_map(500.0, 0, 64);
     let cp = map.control_points[0];
@@ -43,8 +39,6 @@ pub fn quiet_game(osu: &str) -> Game {
     Game::new(beatmap::parse_raw(osu), Arc::new(Silence), None)
 }
 
-/// A Defense game of the calibration map (a don every 500 ms, a bar every 2 s), 4-bar turns,
-/// with us second of `team`.
 pub fn defense_game(team: usize) -> Game {
     let map = beatmap::calibration_map(500.0, 0, 64);
     let mut g = Game::new(map, Arc::new(Silence), None);
@@ -61,14 +55,12 @@ pub fn defense_game(team: usize) -> Game {
     g
 }
 
-/// What only tests set on a play directly: a moment to look at, a score, a state picked by hand.
 impl Game {
-    /// Whether the live pp counter's thread still works on an answer (`pp::Live::is_busy`).
     pub fn live_pp_busy(&self) -> bool {
         self.live_pp.as_ref().is_some_and(|l| l.is_busy())
     }
 
-    /// Puts the play at map time `t` (ms) without playing anything up to it (`set_time` does).
+    /// Sets map time in ms without triggering playback steps (`set_time`).
     pub fn put_at(&mut self, t: f64) {
         self.time = t;
     }

@@ -1,21 +1,11 @@
-//! `.osu` parsing and conversion into taiko hit objects.
-//!
-//! Conversion follows osu!lazer's `TaikoBeatmapConverter` so that both native taiko
-//! maps and osu!standard converts produce the same note timings as the official client.
-
 use std::path::Path;
 
-/// osu! applies this to SliderMultiplier for every taiko map (`LEGACY_TAIKO_VELOCITY_MULTIPLIER`).
+// Capped for gimmick maps with sliders trillions of pixels long (e.g. set 2608578).
 const TAIKO_VELOCITY_MULTIPLIER: f64 = 1.4;
-/// The longest a roll or a swell lasts. Gimmick maps write sliders trillions of pixels long
-/// (osu!team's FM Synthesis Experiment, set 2608578): a roll that long ended past anything a
-/// number of sections or ticks can be counted to, and the game crashed on picking the map.
 const LONGEST_NOTE_MS: f64 = 3_600_000.0;
 // Extremely small tick spacing can generate millions of hits from one slider.
 const MAX_SLIDER_HITS: usize = 10_000;
 
-/// A roll's or swell's length, as one that can be played: none when it works out to nothing
-/// sensible (NaN from a NaN slider velocity), at most `LONGEST_NOTE_MS`.
 fn playable_length(ms: f64) -> f64 {
     if ms.is_finite() {
         ms.clamp(0.0, LONGEST_NOTE_MS)
@@ -32,18 +22,18 @@ pub enum Kind {
     Swell,
 }
 
-/// OpenTaiko's notes beyond osu!'s (in TJA charts), each on the kind it plays nearest to.
+/// OpenTaiko special note kind beyond standard osu!taiko objects.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Special {
     #[default]
     None,
-    /// `G`, a big don-and-ka: either colour hits it, and the other colour after makes it big.
+    /// `G`: hit by either colour; following up with the other colour makes it big.
     Kadon,
-    /// `F`, a hidden note: hitting it is a bonus, missing it costs nothing.
+    /// `F`: hitting gives a bonus, missing has no penalty.
     Adlib,
-    /// `C`, a bomb: hitting it breaks the combo and drains HP; let by, it costs nothing.
+    /// `C`: hitting breaks combo and drains HP; letting it pass has no penalty.
     Bomb,
-    /// `D`, a balloon with a fuse: not popped by its end, it blows up like a bomb hit.
+    /// `D`: unpopped at end behaves like hitting a bomb.
     Fuse,
 }
 
@@ -53,47 +43,37 @@ pub struct Note {
     pub end_time: f64,
     pub kind: Kind,
     pub big: bool,
-    /// Scroll speed of this note in osu!pixels per millisecond (before the user multiplier).
+    /// Scroll speed in osu!pixels per ms (before user multiplier).
     pub velocity: f64,
     /// Drumroll tick spacing in ms.
     pub tick_spacing: f64,
     /// Hits needed to clear a swell.
     pub required_hits: u32,
-    /// A fake slider (a drumroll with a negative length, a gimmick map staple): how many ms of
-    /// scroll its body reaches right of its head, and its cap left of it. Only drawn; it plays
-    /// as the zero-length roll it is. 0 for everything else.
+    /// Visual ms length ahead of head for fake (negative-length) sliders; 0 otherwise.
     pub fake_len: f64,
-    /// A fake slider whose cap lands under a ms ahead of its head (-0.0001): the head gets there
-    /// first, so head and cap pass through the drum and the body fades instead of vanishing.
+    /// Fake slider whose cap is < 1 ms ahead of head so head and cap cross and fade instead of vanishing.
     pub fake_fades: bool,
-    /// A fake slider's |length| × spans, as written: where a pop-up one stands (see game.rs).
-    /// `fake_len` can't give it back: it went through the clamped beat length.
+    /// Written `|length| * spans` for fake sliders before timing clamping.
     pub fake_length: f64,
-    /// A fake slider: written under 0.1 long, any negative included. Autoplay leaves it alone: a
-    /// press for its zero-length roll went to the next note, a miss on a kat (owner,
-    /// 2026-10-28).
+    /// Fake/tiny slider written at `<= 0.1` length (including negatives); skipped by autoplay.
     pub tiny: bool,
-    /// A don/kat right before a slider of length NaN: stable can't hit it (owner, 2026-10-28).
+    /// Don/kat immediately before a NaN-length slider (unhittable in osu!stable).
     pub unhittable: bool,
-    /// A TJA chart's OpenTaiko note (see `Special`): `None` for every other.
+    /// OpenTaiko special note kind; `None` for standard charts.
     pub special: Special,
 }
 
 impl Note {
-    /// An ADLib or a bomb: a don/kat that is never a hit or a miss, and no part of the combo, the
-    /// accuracy or the score a play can get.
     #[inline]
     pub fn extra(&self) -> bool {
         matches!(self.special, Special::Adlib | Special::Bomb)
     }
 
-    /// A don or kat the play judges: a hit or a miss, part of the combo and the accuracy.
     #[inline]
     pub fn judged(&self) -> bool {
         matches!(self.kind, Kind::Don | Kind::Kat) && !self.unhittable && !self.extra()
     }
 
-    /// Whether a press of colour `kat` is this note's colour (a Kadon is either).
     #[inline]
     pub fn takes(&self, kat: bool) -> bool {
         self.special == Special::Kadon || (self.kind == Kind::Kat) == kat
@@ -113,27 +93,23 @@ struct RawTimingPoint {
     meter: u32,
     uninherited: bool,
     effects: u32,
-    /// Hitsound volume, 0..1.
     volume: f32,
 }
 
-/// Effective control state from one timing point onward.
 #[derive(Clone, Copy, Debug)]
 pub struct ControlPoint {
     pub time: f64,
-    /// Time of the uninherited (red) point the beats are counted from: SV points don't move it.
+    /// Map ms of the uninherited (red) point beats count from (SV points leave it unchanged).
     pub beat_origin: f64,
     pub beat_length: f64,
     pub sv: f64,
     pub kiai: bool,
-    /// Hitsound volume from this point on, 0..1.
+    /// Hitsound volume in `0..=1`.
     pub volume: f32,
 }
 
 impl ControlPoint {
-    /// How far into the current beat map time `t` is, 0..1. Counted from the red line: green
-    /// lines often sit mid-beat, and restarting the beat at them made the beat-driven mods
-    /// (Pulse, Stutter, Zoom...) twitch on SV-heavy maps.
+    /// Beat phase in `0..1` at map time `t`, anchored to the red line (ignoring green SV points).
     #[inline]
     pub fn beat_phase(&self, t: f64) -> f64 {
         ((t - self.beat_origin) / self.beat_length).rem_euclid(1.0)
@@ -142,14 +118,9 @@ impl ControlPoint {
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Meta {
-    /// The title and artist in plain Latin letters (`Title`, `Artist`): what lists, sorts and
-    /// names the map, whatever the setting for names in their own script.
     pub title: String,
     pub artist: String,
-    /// The title and artist in their own script (`TitleUnicode`, `ArtistUnicode`), shown
-    /// instead with Settings > Original names. None when the map has none apart from the
-    /// romanised ones (most maps), and in a cache from before they were kept: boxed, so a big
-    /// library's entries stay as small as they were.
+    /// Unromanised `TitleUnicode`/`ArtistUnicode`; `None` when absent or identical to `title`/`artist`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<Box<OriginalNames>>,
     pub creator: String,
@@ -159,48 +130,39 @@ pub struct Meta {
     pub audio_lead_in: f64,
     pub mode: u8,
     pub od: f64,
-    /// HP drain rate (taiko: how fast the HP bar fills and drains).
     pub hp: f64,
-    /// Background image file (relative to the map folder), from the [Events] section.
+    /// Background image path relative to the map folder, from `[Events]`.
     pub background: Option<String>,
     pub slider_multiplier: f64,
     pub slider_tick_rate: f64,
     pub format_version: i32,
-    /// osu! beatmap set ID from [Metadata] (missing on old or unsubmitted maps).
+    /// osu! beatmap set ID; `None` on old or unsubmitted maps.
     pub set_id: Option<u32>,
-    /// osu! beatmap ID of the difficulty (missing on old, unsubmitted or home-made ones).
+    /// osu! beatmap ID; `None` on old, unsubmitted, or local maps.
     pub beatmap_id: Option<u32>,
-    /// The genres its tags name (`genres::of`).
     #[serde(default)]
     pub genres: u32,
-    /// The `Tags` line as written, for the search (osu! finds maps by them). Empty when the
-    /// map has none, and in a cache from before they were kept.
     #[serde(default)]
     pub tags: String,
-    /// The `Source` line (the game, show or album the song is from), for the search.
     #[serde(default)]
     pub source: String,
-    /// The `.tko` format version of a map that uses client gimmicks; 0 for a plain chart.
+    /// `.tko` format version, or `0` for a plain chart.
     #[serde(default)]
     pub tko_version: u32,
-    /// What its hit windows are made from: the OD, or a TJA course's arcade windows.
     #[serde(default)]
     pub windows: WindowSource,
-    /// A TJA course's `LEVEL`: the rating its charter gave it, shown in place of the star
-    /// rating. None for every other map.
+    /// TJA course `LEVEL` shown instead of stars; `None` for non-TJA charts.
     #[serde(default)]
     pub level: Option<f32>,
 }
 
-/// What a map's hit windows are made from (`sim::Windows::for_map`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WindowSource {
-    /// The OD, as osu! makes them.
     #[default]
     Od,
-    /// A TJA chart's arcade windows: the narrow ones (Hard and up) or the wide ones (Easy,
-    /// Normal).
-    Arcade { narrow: bool },
+    Arcade {
+        narrow: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -209,20 +171,16 @@ pub struct Beatmap {
     pub notes: Vec<Note>,
     pub barlines: Vec<Barline>,
     pub control_points: Vec<ControlPoint>,
-    /// Scroll velocity (osu!px per ms) at the first timing point: what stable's PreEmpt, and so
-    /// when spinners show, comes from (see game.rs).
+    /// Scroll velocity (osu!px/ms) at the first timing point, used for spinner PreEmpt.
     pub first_velocity: f64,
-    /// The client gimmick of a `.tko` map (visual only; its times are the chart's, before the
-    /// shift `from_text` applies).
+    /// `.tko` visual gimmick (uses pre-shift chart timestamps).
     pub gimmick: Option<std::sync::Arc<crate::tko::gimmick::Gimmick>>,
-    /// A `.tko` map's fake notes: drawn like notes, never judged (see `Gimmick::fakes`).
+    /// Unjudged visual-only notes from a `.tko` map.
     pub fakes: Vec<Note>,
-    /// A branching TJA chart's branches: `notes` holds every branch's, and this says whose
-    /// each is (see `crate::branch`). None for every other map.
+    /// Branch metadata for branching TJA charts; `None` otherwise.
     pub branching: Option<std::sync::Arc<crate::branch::Branching>>,
 }
 
-/// A map's title and artist in their own script (`Meta::original`); either may be empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OriginalNames {
     #[serde(default)]
@@ -232,12 +190,10 @@ pub struct OriginalNames {
 }
 
 impl Meta {
-    /// The title in its own script, empty when the map has none.
     pub fn original_title(&self) -> &str {
         self.original.as_ref().map_or("", |o| &o.title)
     }
 
-    /// The artist in its own script, empty when the map has none.
     pub fn original_artist(&self) -> &str {
         self.original.as_ref().map_or("", |o| &o.artist)
     }
@@ -247,10 +203,7 @@ impl Meta {
     }
 }
 
-/// osu!'s `IBeatmapDifficultyInfo.DifficultyRange`.
-/// Map time play starts at: two seconds before the first note, or the song's start, or the
-/// map's audio lead-in before it, whichever is earliest. A `.tko` map's effects can start this
-/// early, so the playfield is set before the song begins.
+/// Map ms where play starts (`<= 0`, `<= -audio_lead_in`, and >= 2 s before `first_note`).
 pub fn play_start(first_note: f64, audio_lead_in: f64) -> f64 {
     (first_note - 2000.0).min(0.0).min(-audio_lead_in)
 }
@@ -265,21 +218,16 @@ pub fn difficulty_range(d: f64, min: f64, mid: f64, max: f64) -> f64 {
     }
 }
 
-/// The OD a map plays like at `rate` (1.5 for DT): the great window shrinks with the speed, as
-/// it is timed in the song, and this is the OD whose window is that wide in real time. Above 10
-/// when faster, below the map's when slower, as osu! shows it.
+/// Effective OD at playback `rate` preserving the real-time great window (can exceed 10).
 #[inline]
 pub fn od_at_rate(od: f64, rate: f64) -> f64 {
     od_of_great(great_ms(od) / rate.max(0.01))
 }
 
-/// Where the hit windows leave osu!'s straight lines, the OD of a 10 ms great. Those lines reach
-/// 0 ms at OD 16.67 (great) and 18.33 (ok), and would then run below it.
+// OD where linear great hits 10 ms; above this, exponential decay avoids zero/negative windows.
 const WINDOW_BEND_OD: f64 = 40.0 / 3.0;
 
-/// A hit window in ms, from its widths at OD 0, 5 and 10. Past `WINDOW_BEND_OD` it keeps shrinking
-/// at the rate it had there, as a share of what's left: it joins the line without a corner and,
-/// however high the OD, never gets to zero.
+/// Hit window in ms from OD 0/5/10 values, decaying exponentially past `WINDOW_BEND_OD`.
 pub fn window_ms(od: f64, min: f64, mid: f64, max: f64) -> f64 {
     if od <= WINDOW_BEND_OD {
         return difficulty_range(od, min, mid, max);
@@ -289,12 +237,9 @@ pub fn window_ms(od: f64, min: f64, mid: f64, max: f64) -> f64 {
     at_bend * (-(od - WINDOW_BEND_OD) * per_od / at_bend).exp()
 }
 
-/// A hit window as osu!(lazer) judges it, the way stable did: whole ms (stable's clock and
-/// windows were ints, compared with <), less half a ms, compared with <=. Past `WINDOW_BEND_OD`
-/// it bends as `window_ms` does, from the rounded width there, so it still never gets to zero.
+/// Hit window in ms as judged (`floor - 0.5` matching osu!lazer/stable, exponential past `WINDOW_BEND_OD`).
 pub fn judged_window_ms(od: f64, min: f64, mid: f64, max: f64) -> f64 {
-    // A width that is a whole number on paper can come out a hair under it (29.000000000000004
-    // or 28.999999999999996): it's still that whole number.
+    // Small bias keeps exact integer widths from dropping by 1 ms due to float rounding.
     let line = |d: f64| (difficulty_range(d, min, mid, max) + 1e-9).floor() - 0.5;
     if od <= WINDOW_BEND_OD {
         return line(od);
@@ -304,23 +249,21 @@ pub fn judged_window_ms(od: f64, min: f64, mid: f64, max: f64) -> f64 {
     at_bend * (-(od - WINDOW_BEND_OD) * per_od / at_bend).exp()
 }
 
-/// The great window at `od`, in ms.
+/// Great hit window in ms.
 pub fn great_ms(od: f64) -> f64 {
     window_ms(od, 50.0, 35.0, 20.0)
 }
 
-/// The OD of a great window of `great` ms: `great_ms` the other way round.
 fn od_of_great(great: f64) -> f64 {
     let at_bend = great_ms(WINDOW_BEND_OD);
     if great >= at_bend {
-        // 50 - 3 * OD over the whole range.
         (50.0 - great) / 3.0
     } else {
         WINDOW_BEND_OD + (at_bend / great).ln() * at_bend / 3.0
     }
 }
 
-/// FNV-1a over the `.osu` file: identifies a difficulty across machines.
+/// FNV-1a 64-bit hash over raw `.osu` bytes.
 pub fn map_hash(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
@@ -339,10 +282,6 @@ fn num<T: std::str::FromStr>(s: Option<&str>) -> Option<T> {
     s?.trim().parse().ok()
 }
 
-/// Reads only the header sections (General/Metadata/Difficulty), stopping before events, timing
-/// and hit objects, so scanning a library of tens of thousands of maps reads a few KB per file.
-/// A number in a map's header, else `default`. `nan`, `inf` and `1e999` all parse, but mean nothing
-/// here, and a header holding one can't go through the library's cache (JSON has no such numbers).
 fn number(v: &str, default: f64) -> f64 {
     v.parse()
         .ok()
@@ -350,8 +289,7 @@ fn number(v: &str, default: f64) -> f64 {
         .unwrap_or(default)
 }
 
-/// The header of a map read from `reader`, which stops once past it (a library scan reads only
-/// the start of each file).
+/// Reads only header metadata and background path from `reader`; returns `None` on I/O error.
 pub fn read_meta_from(mut reader: impl std::io::BufRead) -> Option<Meta> {
     let mut text = String::new();
     let mut line = Vec::new();
@@ -371,7 +309,6 @@ pub fn read_meta_from(mut reader: impl std::io::BufRead) -> Option<Meta> {
             break;
         }
         text.push_str(&l);
-        // Malformed file without section headers: don't read the whole thing.
         if text.len() > 64 * 1024 {
             break;
         }
@@ -381,12 +318,10 @@ pub fn read_meta_from(mut reader: impl std::io::BufRead) -> Option<Meta> {
     Some(meta)
 }
 
-/// The header of a `.osu` already in memory (one inside an `.osz`).
 pub fn read_meta(text: &str) -> Meta {
     parse_sections(text, true).0
 }
 
-/// The background is the first `0,0,"file",x,y` event, right at the top of [Events].
 fn read_background(reader: &mut impl std::io::BufRead) -> Option<String> {
     let mut line = Vec::new();
     for _ in 0..400 {
@@ -407,15 +342,10 @@ fn read_background(reader: &mut impl std::io::BufRead) -> Option<String> {
     None
 }
 
-/// How much earlier osu! plays a map's music against its note times than the music's exact
-/// samples. Maps are timed by ear in osu!, so played sample-exact (as here) the music came late:
-/// in 79 taiko maps (MP3 with and without a LAME header, OGG alike) the drum hits landed a median
-/// 23 ms after their notes, against 0 for a click track. Loaded maps move this much later, so an
-/// offset calibrated on the click track fits real maps too.
+/// Median ms offset between osu! ear-timed notes and sample-exact audio playback, applied on load.
 pub const OSU_TIMING_MS: f64 = 23.0;
 
-/// A map file's text, converted for play; `tko`: the file is a `.tko` map, which must say its
-/// format version.
+/// Parses `.osu` or `.tko` text for play; requires a `.tko` format version when `tko` is true.
 pub fn load_text(text: &str, tko: bool) -> Result<Beatmap, String> {
     if tko && crate::tko::format::version_of(text).is_none() {
         return Err(crate::tko::format::Error::MissingVersion.to_string());
@@ -423,17 +353,13 @@ pub fn load_text(text: &str, tko: bool) -> Result<Beatmap, String> {
     from_text(text)
 }
 
-/// Whether `path` is a `.tko` map.
 pub fn is_tko(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("tko"))
 }
 
-/// A map already in memory, converted exactly as `load` does (the editor's preview plays what the
-/// chart says right now).
+/// Parses map text and applies gimmicks and `OSU_TIMING_MS`.
 pub fn from_text(text: &str) -> Result<Beatmap, String> {
-    // A map that says it is a .tko brings its gimmick, or is refused (a newer format than this
-    // game knows, a broken section).
     let gimmick = if crate::tko::format::version_of(text).is_some() {
         let parsed = crate::tko::format::read(text).map_err(|e| e.to_string())?;
         (!parsed.gimmick.is_empty()).then(|| std::sync::Arc::new(parsed.gimmick))
@@ -465,8 +391,7 @@ pub fn from_text(text: &str) -> Result<Beatmap, String> {
     Ok(map)
 }
 
-/// The chart in `text` converted as it's written: no checks, no gimmick, and not moved to where
-/// osu! plays its music (`from_text` does all that). For tests and tools.
+/// Parses map text without validation, gimmicks, or `OSU_TIMING_MS` shift (for tests/tools).
 pub fn parse_raw(text: &str) -> Beatmap {
     let (meta, body) = parse_sections(text, false);
     let mut map = Beatmap {
@@ -484,9 +409,6 @@ pub fn parse_raw(text: &str) -> Beatmap {
 }
 
 impl Beatmap {
-    /// A map song select shows no playfield preview of: rolls or swells it made endless
-    /// (`playable_length` cut them to the longest), or more notes than any real map. Its preview
-    /// took the whole client down to 1 fps (osu!team's FM Synthesis Experiment).
     pub fn too_wild_to_preview(&self) -> bool {
         self.notes.len() > 100_000
             || self
@@ -495,8 +417,7 @@ impl Beatmap {
                 .any(|n| n.end_time - n.time >= LONGEST_NOTE_MS || n.fake_len >= LONGEST_NOTE_MS)
     }
 
-    /// Moves every map time (notes, barlines, timing) `ms` later. Audio positions (the preview
-    /// point) and durations stay.
+    /// Shifts all map times (notes, barlines, timing, branches) by `ms`; preview time and durations stay unchanged.
     pub fn shift(&mut self, ms: f64) {
         for n in self.notes.iter_mut().chain(&mut self.fakes) {
             n.time += ms;
@@ -514,9 +435,7 @@ impl Beatmap {
         }
     }
 
-    /// The chart as branch `branch` plays it from the start to the end (`crate::branch`
-    /// numbers): what its length, note count and stars are told from. The map itself when it
-    /// doesn't branch.
+    /// Returns a clone filtered to `branch` notes (`crate::branch`), or an unchanged clone if non-branching.
     pub fn branch_path(&self, branch: u8) -> Beatmap {
         let Some(b) = &self.branching else {
             return self.clone();
@@ -587,7 +506,6 @@ fn parse_sections(text: &str, header_only: bool) -> (Meta, Body<'_>) {
             "Metadata" => match kv(trimmed) {
                 Some(("Title", v)) => meta.title = v.to_owned(),
                 Some(("Artist", v)) => meta.artist = v.to_owned(),
-                // Kept only when it differs from the romanised one (`Title` comes first).
                 Some(("TitleUnicode", v)) if !v.is_empty() && v != meta.title => {
                     meta.original.get_or_insert_default().title = v.to_owned();
                 }
@@ -629,11 +547,11 @@ fn parse_sections(text: &str, header_only: bool) -> (Meta, Body<'_>) {
                 let meter = num::<u32>(f.next()).filter(|&m| m > 0).unwrap_or(4);
                 let _sample_set = f.next();
                 let _sample_index = f.next();
-                // Very old maps have no volume (full); osu!'s editor goes no lower than 5%.
+                // osu!'s editor clamps volume >= 5%; legacy maps omit it (100%).
                 let volume = num::<f32>(f.next())
                     .map(|v| (v / 100.0).clamp(0.05, 1.0))
                     .unwrap_or(1.0);
-                // Old formats have no uninherited field: a negative beat length marks an SV point.
+                // Pre-v5 timing points omit uninherited; negative beat_length marks SV.
                 let uninherited = num::<i32>(f.next())
                     .map(|v| v != 0)
                     .unwrap_or(beat_length >= 0.0);
@@ -651,7 +569,7 @@ fn parse_sections(text: &str, header_only: bool) -> (Meta, Body<'_>) {
             _ => {}
         }
     }
-    // Very old maps have no OverallDifficulty; osu! falls back to HP.
+    // Pre-OD maps fall back to HP.
     if !od_seen {
         meta.od = hp;
     }
@@ -660,7 +578,7 @@ fn parse_sections(text: &str, header_only: bool) -> (Meta, Body<'_>) {
 }
 
 fn build_control_points(raw: &mut [RawTimingPoint]) -> Vec<ControlPoint> {
-    // Stable sort keeps file order for simultaneous points (inherited after uninherited).
+    // Stable sort keeps simultaneous inherited points after their uninherited point.
     raw.sort_by(|a, b| a.time.total_cmp(&b.time));
     let mut out: Vec<ControlPoint> = Vec::with_capacity(raw.len());
     let first_red = raw.iter().find(|p| p.uninherited);
@@ -716,7 +634,7 @@ pub fn control_point_at(points: &[ControlPoint], time: f64) -> &ControlPoint {
 }
 
 fn convert(map: &mut Beatmap, mut body: Body) {
-    // osu! shifts every timestamp of pre-v5 maps by 24ms.
+    // osu! shifts pre-v5 map timestamps by +24 ms.
     let version_offset = if map.meta.format_version < 5 {
         24.0
     } else {
@@ -736,8 +654,7 @@ fn convert(map: &mut Beatmap, mut body: Body) {
     let swell_hit_multiplier = difficulty_range(meta.od, 3.0, 5.0, 7.5) * 1.65;
 
     let mut notes = Vec::with_capacity(body.objects.len());
-    // Sliders of length NaN: drawn as nothing, and in stable the don/kat right before each one
-    // (left of it on the lane), however close, can't be hit (owner, 2026-10-28).
+    // NaN-length sliders suppress the preceding don/kat in osu!stable.
     let mut nan_sliders = Vec::new();
     for line in &body.objects {
         let f: Vec<&str> = line.split(',').collect();
@@ -753,7 +670,6 @@ fn convert(map: &mut Beatmap, mut body: Body) {
         let velocity = velocity_at(time);
 
         if ty & 2 != 0 && f.len() >= 8 {
-            // Slider: drumroll, or a stream of hits for short standard sliders.
             let spans = f[6].trim().parse::<u32>().unwrap_or(1).max(1);
             let raw_length = f[7].trim().parse::<f64>().unwrap_or(0.0);
             if raw_length.is_nan() {
@@ -766,9 +682,7 @@ fn convert(map: &mut Beatmap, mut body: Body) {
             let sv_beat_length = cp.beat_length / cp.sv;
             let taiko_velocity = 100.0 * sm;
             let duration = playable_length((distance / taiko_velocity * sv_beat_length).floor());
-            // The duration a negative length works out to, made positive: osu! still draws that
-            // much body ahead of the head (taiko_arranger's gameplay preview, `_draw_fake_slider`).
-            // Not floored: the canonical -0.0001 is a fraction of a ms and stays just a head.
+            // Kept unfloored so negative-length gimmicks like -0.0001 stay head-only.
             let fake_len = if raw_length < 0.0 {
                 playable_length(
                     -raw_length * TAIKO_VELOCITY_MULTIPLIER * spans as f64 / taiko_velocity
@@ -805,14 +719,12 @@ fn convert(map: &mut Beatmap, mut body: Body) {
                     notes.push(hit(t, s, velocity_at(t)));
                     i += 1;
                     let next = t + spacing;
-                    // Far enough from zero a step is lost to rounding: the stream ends there.
                     if next <= t {
                         break;
                     }
                     t = next;
                 }
             } else {
-                // 1/4 (1/3 at tick rate 3); twice as dense at 125 BPM or slower, half above 250.
                 let roll_tick_rate = if tick_rate == 3.0 { 3.0 } else { 4.0 };
                 let bpm = 60_000.0 / cp.beat_length;
                 let roll_tick_rate = if bpm <= 125.0 {
@@ -831,7 +743,7 @@ fn convert(map: &mut Beatmap, mut body: Body) {
                     tick_spacing: cp.beat_length / roll_tick_rate,
                     required_hits: 0,
                     fake_len,
-                    // The cap is fake_len ahead of the head; osu! counts whole ms (owner, 2026-10-28).
+                    // osu! compares cap vs head at whole-ms precision.
                     fake_fades: raw_length < 0.0 && fake_len < 1.0,
                     fake_length: (-raw_length).max(0.0) * spans as f64,
                     tiny: raw_length <= 0.1,
@@ -883,7 +795,6 @@ fn convert(map: &mut Beatmap, mut body: Body) {
     let from = notes.first().map_or(0.0, |n| n.time).min(0.0);
     map.barlines = build_barlines(&body.timing, from, end, &velocity_at);
     map.notes = notes;
-    // A .tko map's fake notes, at the speed real ones at their time would have.
     map.fakes = map
         .gimmick
         .as_ref()
@@ -902,8 +813,7 @@ fn convert(map: &mut Beatmap, mut body: Body) {
     map.first_velocity = scroll[0].1;
 }
 
-/// The offset-calibration chart: one don on every beat from `first_beat` to `beats`, matching
-/// the clicks of `audio::metronome` with the same `beat_ms`.
+/// Offset-calibration beatmap with one don per beat (`beat_ms` in ms) from `first_beat..beats`.
 pub fn calibration_map(beat_ms: f64, first_beat: u32, beats: u32) -> Beatmap {
     let meta = Meta {
         title: "Offset calibration".into(),
@@ -911,7 +821,6 @@ pub fn calibration_map(beat_ms: f64, first_beat: u32, beats: u32) -> Beatmap {
         creator: "taiko.rs".into(),
         version: format!("{:.0} BPM click track", 60000.0 / beat_ms),
         mode: 1,
-        // OD 0 gives the widest windows, so even a badly-off offset still registers as hits.
         od: 0.0,
         hp: 5.0,
         slider_multiplier: 1.4,
@@ -969,14 +878,7 @@ fn hit(time: f64, sound: u32, velocity: f64) -> Note {
     }
 }
 
-/// Scroll velocity from each timing point's ms on, worked out like taiko_arranger's preview: the
-/// raw beat length and SV, floored at 1e-4 ms and 0.01x and never capped, because gimmick maps
-/// (barline notes, hidden notes) depend on going far past the limits gameplay timing is clamped
-/// to. A green line on a red line's ms wins over the red line's 1x reset. `raw` sorted by time.
-///
-/// Each point counts from its whole millisecond (the fraction dropped), as in stable, where
-/// object times are whole ms: a note on `41` under a red line on `41.1037` (a resnapped
-/// line) scrolls at that red line's speed, not the 10x the map starts with to time its spinners.
+// Floor timing points to whole ms (matching osu!stable) and leave gimmick SVs uncapped.
 fn scroll_table(raw: &[RawTimingPoint], sm: f64) -> Vec<(f64, f64)> {
     let mut beat = raw
         .iter()
@@ -1008,13 +910,7 @@ fn scroll_table(raw: &[RawTimingPoint], sm: f64) -> Vec<(f64, f64)> {
     out
 }
 
-/// One barline at every red line (unless it omits its first) and every measure after it, up to
-/// the next red line. A section whose measure is under a millisecond (a gimmick line) gives only
-/// its first: the rest would scroll by too fast to see.
-///
-/// None before `from`, the first note or 0, whichever is earlier (lazer's `BarLineGenerator`):
-/// a map that starts its red line seconds before the song, at a fast SV that times its spinners'
-/// PreEmpt, would otherwise send its first bars flying in before the song, where osu! has none.
+// Skip barlines before `from` (matching osu!lazer) and cap per section against gimmick beat lengths.
 fn build_barlines(
     raw: &[RawTimingPoint],
     from: f64,
@@ -1031,7 +927,6 @@ fn build_barlines(
         let step = p.beat_length * p.meter.max(1) as f64;
         let mut t = p.time;
         let mut first = true;
-        // Per section, so one runaway section can't take every barline after it with it.
         for _ in 0..100_000 {
             if t >= until {
                 break;
@@ -1084,7 +979,6 @@ SliderTickRate:1
         parse_raw(text)
     }
 
-    /// The romanised names and the ones in their own script are kept apart, whatever the script.
     #[test]
     fn names_in_their_own_script_are_kept_apart() {
         let text = "osu file format v14\n\n[Metadata]\nTitle:Tolko zvyozdy\nTitleUnicode:только звёзды\nArtist:Kameria\nArtistUnicode:かめりあ\n";
@@ -1095,7 +989,6 @@ SliderTickRate:1
         );
         assert_eq!(m.original_title(), "только звёзды");
         assert_eq!(m.original_artist(), "かめりあ");
-        // The same as the romanised ones: nothing kept.
         let plain = read_meta(
             "[Metadata]\nTitle:Ghost\nTitleUnicode:Ghost\nArtist:Camellia\nArtistUnicode:Camellia\n",
         );
@@ -1114,7 +1007,6 @@ SliderTickRate:1
             raw.control_points[0].beat_origin + OSU_TIMING_MS
         );
         assert_eq!(file.barlines[0].time, raw.barlines[0].time + OSU_TIMING_MS);
-        // Beat phase is unchanged at the shifted note times.
         let (cf, cr) = (&file.control_points[0], &raw.control_points[0]);
         assert!(
             (cf.beat_phase(file.notes[1].time) - cr.beat_phase(raw.notes[1].time)).abs() < 1e-9
@@ -1123,8 +1015,6 @@ SliderTickRate:1
 
     #[test]
     fn a_slider_trillions_of_pixels_long_is_a_roll_that_can_be_played() {
-        // Like osu!team's FM Synthesis Experiment (set 2608578): NaN slider velocities and
-        // sliders 3.6e12 px long, which crashed the game on picking the map.
         let text = "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Difficulty]\nOverallDifficulty:5\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n0,NaN,4,1,0,100,0,0\n2000,-0.0001,4,1,0,100,0,0\n\n[HitObjects]\n256,192,1000,2,0,L|31457196:20,1,3617087291392\n256,192,3000,2,0,L|31457196:20,1,3617087291392\n256,192,5000,12,0,1e300,0:0:0:0:\n";
         let map = parse(text);
         assert!(!map.notes.is_empty());
@@ -1135,7 +1025,6 @@ SliderTickRate:1
             );
             assert!(n.fake_len.is_finite());
         }
-        // What picking it in song select does: its difficulty graph and a game to preview.
         let graph = crate::difficulty::analyze(&map);
         assert!(graph.peaks.len() <= 1_000_000);
         assert!(
@@ -1143,7 +1032,6 @@ SliderTickRate:1
             "song select shows it no playfield"
         );
         assert!(!parse(MAP).too_wild_to_preview());
-        // And a game to preview: the client's beatmap_tests.
     }
 
     #[test]
@@ -1195,14 +1083,11 @@ SliderTickRate:1
         let map = parse(MAP);
         let kinds: Vec<(f64, Kind, bool)> =
             map.notes.iter().map(|n| (n.time, n.kind, n.big)).collect();
-        // Circles: plain = don, whistle = kat, clap+finish = big kat.
         assert_eq!(kinds[0], (1000.0, Kind::Don, false));
         assert_eq!(kinds[1], (1500.0, Kind::Kat, false));
         assert_eq!(kinds[2], (2000.0, Kind::Kat, true));
-        // A short slider (70px at 1.4 SM = half a beat) splits into hits every beat/tickrate, capped by span length.
         assert_eq!(kinds[3].1, Kind::Don);
         assert_eq!(kinds[3].0, 2500.0);
-        // 70px is a quarter beat-length at 1.4 SM: too short for a roll, so it splits into hits 250ms apart.
         assert_eq!(
             map.notes
                 .iter()
@@ -1210,7 +1095,6 @@ SliderTickRate:1
                 .count(),
             2
         );
-        // The long slider under 2x SV becomes a drumroll: 560*2 px / (140 px/beat * 2 SV) = 4 beats = 2000ms.
         let roll = map
             .notes
             .iter()
@@ -1218,7 +1102,6 @@ SliderTickRate:1
             .expect("drumroll");
         assert_eq!(roll.time, 5000.0);
         assert_eq!(roll.end_time, 7000.0);
-        // 120 BPM: 1/8 ticks.
         assert_eq!(roll.tick_spacing, 62.5);
         let swell = map
             .notes
@@ -1226,16 +1109,12 @@ SliderTickRate:1
             .find(|n| n.kind == Kind::Swell)
             .expect("swell");
         assert_eq!(swell.end_time, 11000.0);
-        // OD5: 5 * 1.65 hits per second over 2 seconds.
         assert_eq!(swell.required_hits, 16);
-        // Velocity doubles under the 2x SV point.
         assert!((roll.velocity / map.notes[0].velocity - 2.0).abs() < 1e-9);
     }
 
     #[test]
     fn a_nan_slider_is_nothing_and_takes_the_note_before_it() {
-        // A don at 1000, a kat at 1500, a NaN slider at 1499: the note before it is the don,
-        // however close the kat is.
         let map = parse(
             "osu file format v14\n\n[General]\nMode: 1\n\n[Difficulty]\nSliderMultiplier:1.4\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0\n142,139,1499,2,0,B|403:151|269:178,1,NaN\n256,192,1500,1,2\n",
         );
@@ -1252,7 +1131,6 @@ SliderTickRate:1
 
     #[test]
     fn a_pop_up_fake_slider_keeps_its_written_length() {
-        // senpai, notice me! [w] at 189607: a 1 ms red line under the slider, 387 ms after it.
         let map = parse(
             "osu file format v14\n\n[General]\nMode: 1\n\n[Difficulty]\nSliderMultiplier:1.8\n\n[TimingPoints]\n0,387.096774193548,4,1,0,90,1,0\n1000,1,4,1,0,90,1,8\n1001,387.096774193548,4,1,0,90,1,8\n\n[HitObjects]\n166,117,1000,2,4,L|181:87,1,-300\n166,117,1000,2,0,L|181:87,1,-450\n",
         );
@@ -1267,8 +1145,6 @@ SliderTickRate:1
 
     #[test]
     fn a_barline_note_draws_its_bars_and_hides_its_note() {
-        // taiko_arranger's barline note: a gimmick red line on the note (omitting its own bar),
-        // restores either side that each draw one bar, 1 ms from the next red line.
         let map = parse(
             "osu file format v14\n\n[General]\nMode: 1\n\n[Difficulty]\nSliderMultiplier:1.4\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n999,500,4,1,0,100,1,0\n1000,0.000000001,4,1,0,100,1,8\n1001,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0\n256,192,1001,1,0\n256,192,4000,1,0\n",
         );
@@ -1277,11 +1153,9 @@ SliderTickRate:1
             bars.contains(&999.0) && bars.contains(&1001.0) && !bars.contains(&1000.0),
             "{bars:?}"
         );
-        // The bars scroll at the chart's speed, the note in the gimmick section far too fast to see.
         let normal = map.notes[1].velocity;
         assert!(map.barlines.iter().all(|b| b.velocity == normal));
         assert!(map.notes[0].velocity > normal * 1e6);
-        // And the measures after the structure are all still there.
         assert!(bars.contains(&3001.0));
     }
 
@@ -1295,15 +1169,11 @@ SliderTickRate:1
             .iter()
             .map(|n| (n.end_time - n.time, n.fake_len))
             .collect();
-        // Only one whose cap can't land before its head fades at the drum; the rest vanish.
         let fades: Vec<bool> = map.notes.iter().map(|n| n.fake_fades).collect();
         assert_eq!(fades, [false, true, false, false]);
-        // -70px at 1.4 SM is half a beat (250 ms) of body; it lasts no time at all.
         assert_eq!(rolls[0].0, 0.0);
         assert!((rolls[0].1 - 250.0).abs() < 1e-9);
-        // The canonical gimmick value: a head and next to no body.
         assert!(rolls[1].1 > 0.0 && rolls[1].1 < 0.01);
-        // A real roll has no fake body.
         assert_eq!(rolls[2], (250.0, 0.0));
     }
 
@@ -1331,7 +1201,6 @@ SliderTickRate:1
 
     #[test]
     fn judged_windows_are_lazers() {
-        // osu!(lazer)'s TaikoHitWindows: floor(DifficultyRange) - 0.5.
         let great = |od: f64| judged_window_ms(od, 50.0, 35.0, 20.0);
         let ok = |od: f64| judged_window_ms(od, 120.0, 80.0, 50.0);
         let miss = |od: f64| judged_window_ms(od, 135.0, 95.0, 70.0);
@@ -1340,7 +1209,6 @@ SliderTickRate:1
         assert_eq!([great(10.0), ok(10.0), miss(10.0)], [19.5, 49.5, 69.5]);
         assert_eq!(great(5.4), 32.5);
         assert_eq!(great(7.2), 27.5);
-        // Whole numbers on paper stay whole, whatever the floating point does.
         for tenth in 0..=100 {
             let od = tenth as f64 / 10.0;
             let exact = 50.0 - 3.0 * od;
@@ -1413,7 +1281,6 @@ SliderTickRate:1
             );
             for k in 0..3 {
                 assert!(now[k] < last[k], "{hundredth}: {now:?} after {last:?}");
-                // No jump at the bend: a hundredth of an OD moves a window well under 0.1 ms.
                 assert!(
                     last[k] - now[k] < 0.1,
                     "{hundredth}: {now:?} after {last:?}"
@@ -1421,7 +1288,6 @@ SliderTickRate:1
             }
             last = now;
         }
-        // OD 20: the numbers the mod's setup shows.
         assert!((last[0] - 10.0 * (-2.0f64).exp()).abs() < 1e-9);
         assert!((last[0] - 1.35).abs() < 0.01, "{last:?}");
         assert!((last[1] - 7.91).abs() < 0.01, "{last:?}");
@@ -1434,7 +1300,6 @@ SliderTickRate:1
             let od = tenth as f64 / 10.0;
             assert!((od_of_great(great_ms(od)) - od).abs() < 1e-9, "{od}");
         }
-        // Past the bend the rate goes on shifting it, up and down.
         assert!(od_at_rate(20.0, 1.5) > 20.0);
         assert!(od_at_rate(20.0, 0.75) < 20.0);
         assert!((od_at_rate(od_at_rate(20.0, 1.5), 1.0 / 1.5) - 20.0).abs() < 1e-9);
@@ -1445,25 +1310,19 @@ SliderTickRate:1
         assert!((od_at_rate(5.0, 1.0) - 5.0).abs() < 1e-9);
         assert!((od_at_rate(0.0, 1.0)).abs() < 1e-9);
         assert!((od_at_rate(10.0, 1.0) - 10.0).abs() < 1e-9);
-        // DT at OD 5: 35 ms becomes 23.3 ms, OD 8.89.
         assert!((od_at_rate(5.0, 1.5) - 80.0 / 9.0).abs() < 1e-9);
-        // HT at OD 8: 26 ms becomes 34.7 ms, OD 5.11.
         assert!((od_at_rate(8.0, 0.75) - 46.0 / 9.0).abs() < 1e-9);
         assert!(
             od_at_rate(10.0, 1.5) > 10.0,
             "faster than OD 10 shows above it"
         );
         assert!(od_at_rate(7.0, 1.1) > od_at_rate(7.0, 1.05));
-        // With the mods first: HR makes OD 5 into 7, which at DT plays like OD 10.22.
         let hr = crate::mods::Mods::parse("HR").od(5.0);
         assert!((od_at_rate(hr, 1.5) - 92.0 / 9.0).abs() < 1e-9);
     }
 
     #[test]
     fn a_note_just_before_a_fractional_red_line_scrolls_at_its_speed() {
-        // Aliyah's Interlude - IT GIRL [I.T.G.I.R.L.] (4454501): 10x from 0 for the spinners'
-        // PreEmpt, the chart's red line resnapped to 41.1037 and its first note on 41. In stable
-        // the note scrolls at the red line's 1x, not 10x.
         let map = parse(
             "osu file format v14\n\n[General]\nMode: 1\n\n[Difficulty]\nSliderMultiplier:1.4\n\n[TimingPoints]\n0,479.999999999999,7,1,0,75,1,8\n0,-10,7,1,0,75,0,0\n41.1037077104643,479.999999999999,4,1,0,75,1,0\n7721,-83.3333333333333,4,1,0,75,0,0\n\n[HitObjects]\n337,135,41,5,0,0:0:0:0:\n325,140,521,1,0,0:0:0:0:\n337,135,7720,1,0,0:0:0:0:\n337,135,7721,1,0,0:0:0:0:\n",
         );
@@ -1471,24 +1330,18 @@ SliderTickRate:1
         assert!((v[0] - v[1]).abs() < 1e-9, "{v:?}");
         assert!((v[2] - v[1]).abs() < 1e-9, "{v:?}");
         assert!((v[3] / v[1] - 1.2).abs() < 1e-9, "{v:?}");
-        // The map still starts at 10x, so its swells keep stable's short PreEmpt.
         assert!((map.first_velocity / v[1] - 10.0).abs() < 1e-9);
-        // Only the scroll speed: the red line's barline and the beat stay where they were.
         assert_eq!(map.barlines[0].time, 41.1037077104643);
         assert_eq!(control_point_at(&map.control_points, 41.0).sv, 10.0);
     }
 
     #[test]
     fn no_barlines_before_the_song_or_the_first_note() {
-        // Dynamite (Camellia's MACHO TNT REMIX) [kaBOOM] (5423149): the red line 1.7 s before the
-        // song at 3x, its first bar omitted. Its next bar, at -631, flew in at 3x before the
-        // song; osu! starts the bars at 0.
         let map = parse(
             "osu file format v14\n\n[General]\nMode: 1\n\n[Difficulty]\nSliderMultiplier:1.4\n\n[TimingPoints]\n-1712,270.27027027027,4,1,0,100,1,8\n-1712,-33.3333333333333,4,1,0,100,0,8\n179,-133.333333333333,4,1,0,100,0,8\n855,-82.08048,4,1,0,100,0,8\n\n[HitObjects]\n256,192,855,5,8,1:0:0:0:\n256,192,5000,1,0,0:0:0:0:\n",
         );
         let bars: Vec<f64> = map.barlines.iter().map(|b| b.time.round()).collect();
         assert_eq!(bars[..2], [450.0, 1531.0], "{bars:?}");
-        // A chart whose first note is before 0 keeps its bars from that note on.
         let early = parse(
             "osu file format v14\n\n[General]\nMode: 1\n\n[TimingPoints]\n-3000,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,-1000,1,0,0:0:0:0:\n256,192,1000,1,0,0:0:0:0:\n",
         );
@@ -1498,25 +1351,21 @@ SliderTickRate:1
 
     #[test]
     fn old_format_negative_beat_length_is_an_sv_change() {
-        // v4-era timing points: no uninherited flag, inherited points marked by negative beat length.
         let map = parse(
             "osu file format v4\n[Difficulty]\nSliderMultiplier:1.4\n[TimingPoints]\n0,500,4,1,0,100\n2000,-50,4,1,0,100\n[HitObjects]\n256,192,1000,1,0\n256,192,3000,1,0\n",
         );
         assert_eq!(map.notes.len(), 2);
         assert!((map.notes[1].velocity / map.notes[0].velocity - 2.0).abs() < 1e-9);
-        // Pre-v5 maps are shifted by 24 ms, like osu! does.
         assert_eq!(map.notes[0].time, 1024.0);
     }
 
     #[test]
     fn timing_points_carry_the_hitsound_volume() {
-        // Red line at 70%, green lines at 40% and (an editor-impossible) 0%, which osu! floors at 5%.
         let map = parse(
             "osu file format v14\n[TimingPoints]\n0,500,4,1,0,70,1,0\n1000,-100,4,1,0,40,0,0\n2000,-100,4,1,0,0,0,0\n[HitObjects]\n256,192,500,1,0\n",
         );
         let at = |t| control_point_at(&map.control_points, t).volume;
         assert_eq!((at(500.0), at(1500.0), at(2500.0)), (0.7, 0.4, 0.05));
-        // No volume field at all (very old maps): full volume.
         let old =
             parse("osu file format v3\n[TimingPoints]\n0,500\n[HitObjects]\n256,192,500,1,0\n");
         assert_eq!(control_point_at(&old.control_points, 600.0).volume, 1.0);
@@ -1524,7 +1373,6 @@ SliderTickRate:1
 
     #[test]
     fn beats_count_from_the_red_line_not_green_ones() {
-        // Green lines mid-beat keep the beat; a new red line restarts it.
         let map = parse(
             "osu file format v14\n[TimingPoints]\n100,500,4,1,0,100,1,0\n1230,-50,4,1,0,100,0,0\n3000,400,4,1,0,100,1,0\n3170,-80,4,1,0,100,0,0\n[HitObjects]\n256,192,500,1,0\n",
         );
@@ -1560,7 +1408,6 @@ SliderTickRate:1
             assert_eq!(cp.beat_length, 500.0, "bad={bad}");
             assert!(map.notes[0].velocity.is_finite() && map.notes[0].velocity > 0.0);
         }
-        // An inherited point before an extreme-BPM first red point still gets the clamped beat length.
         let text = "osu file format v14\n[General]\nMode: 1\n[TimingPoints]\n0,-100,4,1,0,100,0,0\n1000,1,4,1,0,100,1,0\n[HitObjects]\n256,192,500,1,0\n";
         let map = parse(text);
         assert_eq!(control_point_at(&map.control_points, 0.0).beat_length, 6.0);

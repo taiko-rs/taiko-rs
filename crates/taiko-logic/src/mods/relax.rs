@@ -1,5 +1,3 @@
-//! The Relax mod (RX).
-
 use super::{
     Mod::{ActiveHealth, Alternate, Autoplay, NoFail, Perfect, SuddenDeath},
     ModDef,

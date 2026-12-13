@@ -1,47 +1,29 @@
-//! Approach paths: a group's notes fly in along a curve the mapper draws and land on the drum on
-//! time, instead of scrolling along the lane.
-//!
-//! A note on a path is as far along it as it is along the lane: it comes in at the path's start
-//! where it would come in at the lane's end, and is at the drum when it is hit. Its slider
-//! velocity, the scroll speed and anything that moves notes along the lane therefore move it along
-//! the path just the same. `pace` bends that (stop half way, rush the end, back up), and `weight`
-//! takes the notes from the lane onto the path and back over the song.
-
 use super::track::Track;
 use serde::{Deserialize, Serialize};
 
-/// Points a path may have.
 pub const MAX_POINTS: usize = 32;
-/// How far from the drum a point may be, in playfield units.
+/// Maximum distance from the drum in playfield units.
 pub const REACH: f64 = 2000.0;
-/// Pieces each stretch between two points is drawn with.
 const STEPS: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NotePath {
-    /// Where the notes come in from and the way they take, in playfield units from the drum (x
-    /// right, y down), first to last; the drum ends the path.
+    /// Control points in playfield units from the drum (x right, y down), ending at the drum.
     #[serde(default)]
     pub points: Vec<[f64; 2]>,
-    /// How much of the path a note has left (value) by how much of the lane it has left (time),
-    /// both 1 where it comes in and 0 at the drum. No keys: the same.
+    /// Remaining path fraction (`0..=1`, value) by remaining lane fraction (`0..=1`, time).
     #[serde(default, skip_serializing_if = "Track::is_empty")]
     pub pace: Track,
-    /// Over the song (chart ms): 0 the notes keep to the lane, 1 they fly the path. No keys: 1.
+    /// Blend over chart ms: `0` follows the lane, `1` follows the path (defaults to `1`).
     #[serde(default, skip_serializing_if = "Track::is_empty")]
     pub weight: Track,
-    /// Draws the path faintly, for the player to read where notes will come from.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub show: bool,
-    /// The notes keep to a plain straight lane instead, whatever shape the lane is bent into,
-    /// as far from the drum and as fast as on it; `points` and `pace` aren't used.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub straight: bool,
 }
 
 impl NotePath {
-    /// Makes what a file said safe to run: points finite and within reach, pace and weight
-    /// within 0..1.
     pub fn sanitize(&mut self) {
         self.points.retain(|p| p[0].is_finite() && p[1].is_finite());
         self.points.truncate(MAX_POINTS);
@@ -56,12 +38,12 @@ impl NotePath {
         self.pace.keys.retain(|k| (0.0..=1.0).contains(&k.t));
     }
 
-    /// How far the notes are on the path at chart time `t`.
+    /// Blend weight in `0..=1` at chart time `t` (`1.0` if empty).
     pub fn weight_at(&self, t: f64) -> f64 {
         self.weight.value(t, 1.0).clamp(0.0, 1.0)
     }
 
-    /// How much of the path is left for a note with `u` of the lane left (0..1).
+    /// Remaining path fraction in `0..=1` for remaining lane fraction `u` in `0..=1`.
     pub fn pace_at(&self, u: f64) -> f64 {
         if self.pace.is_empty() {
             u
@@ -71,17 +53,15 @@ impl NotePath {
     }
 }
 
-/// A path laid out as short straight pieces, measured, for placing notes along it fast.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PathTable {
-    /// From where notes come in to the drum (0, 0).
+    /// Sampled points from path start to the drum `(0, 0)`.
     pub pts: Vec<[f32; 2]>,
-    /// Distance from the first point to each one.
     cum: Vec<f32>,
 }
 
 impl PathTable {
-    /// None for a path without points (only the drum).
+    /// Returns `None` if `path` has no points distinct from the drum.
     pub fn new(path: &NotePath) -> Option<PathTable> {
         if path.points.is_empty() {
             return None;
@@ -96,7 +76,7 @@ impl PathTable {
         if ctrl.len() < 2 {
             return None;
         }
-        // Catmull-Rom through every point, the ends held.
+        // Catmull-Rom spline with clamped endpoints.
         let at = |k: isize| ctrl[k.clamp(0, ctrl.len() as isize - 1) as usize];
         let mut pts = vec![ctrl[0]];
         for k in 0..ctrl.len() as isize - 1 {
@@ -130,8 +110,7 @@ impl PathTable {
         self.cum.last().copied().unwrap_or(0.0)
     }
 
-    /// The point `d` along the path from its start; before the start and past the drum it goes
-    /// on straight the way the path heads there.
+    /// Point at arc-length `d` from path start; extrapolates tangentially outside `0..=len()`.
     #[inline]
     pub fn at(&self, d: f32) -> [f32; 2] {
         let n = self.pts.len();
@@ -154,7 +133,7 @@ impl PathTable {
         [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
     }
 
-    /// Where a note `s` along a lane `lane` long sits on the path, from the drum.
+    /// Position relative to the drum for a note `s` along a lane of length `lane`.
     #[inline]
     pub fn place(&self, path: &NotePath, s: f32, lane: f32) -> [f32; 2] {
         let lane = lane.max(1.0);
@@ -201,13 +180,10 @@ mod tests {
         let t = PathTable::new(&p).unwrap();
         assert!(near(t.place(&p, 800.0, 800.0), [400.0, -300.0]));
         assert!(near(t.place(&p, 0.0, 800.0), [0.0, 0.0]));
-        // Half way along the lane, half way along the path.
         let mid = t.place(&p, 400.0, 800.0);
         assert!(near(mid, t.at(t.len() / 2.0)));
-        // Past the drum it goes on the way it was heading: down and left here.
         let past = t.place(&p, -50.0, 800.0);
         assert!(past[0] < 0.0 && past[1] > 0.0);
-        // Before it comes in it waits on the line in, further out.
         let early = t.place(&p, 900.0, 800.0);
         assert!(early[0] > 400.0 && early[1] < -300.0);
     }
@@ -237,7 +213,6 @@ mod tests {
         assert_eq!(p.points, [[REACH, -REACH]]);
         assert_eq!(p.weight_at(0.0), 1.0);
         assert!(p.pace.is_empty());
-        // A path is the drum and its points, so a point on the drum alone is no path.
         let only_drum = NotePath {
             points: vec![[0.0, 0.0]],
             ..NotePath::default()
