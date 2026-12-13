@@ -6,7 +6,11 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use super::*;
+use winit::keyboard::KeyCode;
+
+use crate::game::{Stats, Windows};
+use crate::hit::{Canvas, Hit};
+use crate::render::{progress, rgba};
 use crate::style::{self, Surface, ink, text};
 
 /// What a results screen works out in the background: a leaderboard score's whole stats (its
