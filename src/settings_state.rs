@@ -7,7 +7,7 @@ impl State {
             return;
         }
         let prev = std::mem::replace(&mut self.scene, SongSelect::scene());
-        self.behind = Some(Box::new(prev));
+        self.behind = Some(prev);
         self.scene = SettingsScreen::scene();
         self.settings_ui.binding = None;
         self.settings_ui.choices = None;
@@ -61,25 +61,20 @@ impl State {
             self.close_settings();
             return;
         }
-        match &mut self.scene {
-            Scene::Other(s) if s.song_play().is_some() => {
-                if let Some(game) = self.play.as_deref_mut() {
-                    game.pause(sound(&self.audio));
-                }
+        if self.scene.song_play().is_some() {
+            if let Some(game) = self.play.as_deref_mut() {
+                game.pause(sound(&self.audio));
             }
-            Scene::Other(sel) if sel.select_screen() => {}
-            Scene::Other(s) if s.allows_settings() => {}
-            _ => {
-                self.toast(
-                    tr!(
-                        "settings can't open here",
-                        "ここでは設定を開けません",
-                        "здесь настройки не открыть"
-                    )
-                    .into(),
-                );
-                return;
-            }
+        } else if !self.scene.select_screen() && !self.scene.allows_settings() {
+            self.toast(
+                tr!(
+                    "settings can't open here",
+                    "ここでは設定を開けません",
+                    "здесь настройки не открыть"
+                )
+                .into(),
+            );
+            return;
         }
         self.changelog = None;
         self.profile = None;
@@ -91,18 +86,18 @@ impl State {
 
     pub(super) fn close_settings(&mut self) {
         if self.in_settings() {
-            self.scene = self.behind.take().map_or(SongSelect::scene(), |prev| *prev);
+            self.scene = self.behind.take().unwrap_or_else(SongSelect::scene);
         }
     }
 
     /// The settings are up.
     pub(super) fn in_settings(&self) -> bool {
-        self.scene.screen().is_some_and(|s| s.settings())
+        self.scene.settings()
     }
 
     /// The scene the settings up were opened over; None when they aren't up.
     pub(super) fn behind_settings(&self) -> Option<&Scene> {
-        self.behind.as_deref().filter(|_| self.in_settings())
+        self.behind.as_ref().filter(|_| self.in_settings())
     }
 
     /// How a setting's row shows its value.

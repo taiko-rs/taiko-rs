@@ -20,12 +20,12 @@ pub(crate) struct Finale {
 
 impl Finale {
     pub(crate) fn scene(round: u8, frozen: Option<Box<Play>>) -> Scene {
-        Scene::Other(Box::new(Self {
+        Scene::new(Self {
             round,
             frozen,
             stopped_at: None,
             finished_at: None,
-        }))
+        })
     }
 
     #[cfg(test)]
@@ -216,10 +216,10 @@ pub(crate) struct Ceremony {
 
 impl Ceremony {
     pub(crate) fn scene() -> Scene {
-        Scene::Other(Box::new(Self {
+        Scene::new(Self {
             since: None,
             show_cheers: false,
-        }))
+        })
     }
 }
 

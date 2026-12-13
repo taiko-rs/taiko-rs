@@ -5,7 +5,7 @@ use crate::*;
 const CHART_BEATS: u32 = 64;
 
 pub(crate) struct Calibration {
-    back: Box<Scene>,
+    back: Scene,
     offset: Option<OffsetRun>,
 }
 
@@ -177,14 +177,14 @@ impl OffsetRun {
 }
 
 impl Calibration {
-    pub(crate) fn take_back(&mut self) -> Box<Scene> {
-        std::mem::replace(&mut self.back, Box::new(SongSelect::scene()))
+    pub(crate) fn take_back(&mut self) -> Scene {
+        std::mem::replace(&mut self.back, SongSelect::scene())
     }
 
     fn leave(&mut self, state: &mut State) {
         state.stop_audio();
         state.play = None;
-        state.scene = *self.take_back();
+        state.scene = self.take_back();
     }
 }
 
@@ -224,10 +224,10 @@ impl State {
         game.set_mute_hits(true);
         game.view.show_hp = false;
         self.play = Some(Box::new(game));
-        self.scene = Scene::Other(Box::new(Calibration {
-            back: Box::new(back),
+        self.scene = Scene::new(Calibration {
+            back,
             offset: (!vsync).then(|| OffsetRun::new(beat_ms)),
-        }));
+        });
         self.refresh_play_offset();
     }
 
@@ -241,7 +241,7 @@ impl State {
         }
     }
 
-    fn finish_vsync_calibration(&mut self, back: Box<Scene>) {
+    fn finish_vsync_calibration(&mut self, back: Scene) {
         self.scene = SongSelect::scene();
         let Some(game) = self.play.take() else {
             return;
@@ -252,7 +252,7 @@ impl State {
                 self.scene = screens::calibrate_done::CalibrateDone::scene(estimate, back);
             }
             _ => {
-                self.scene = *back;
+                self.scene = back;
                 self.toast(
                     tr!(
                         "calibration needs more hits",

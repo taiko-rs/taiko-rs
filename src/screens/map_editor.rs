@@ -32,10 +32,10 @@ pub(crate) struct MapEditor {
 
 impl MapEditor {
     pub(crate) fn scene(view: Box<editor::view::View>) -> Scene {
-        Scene::Other(Box::new(MapEditor {
+        Scene::new(MapEditor {
             view,
             out: Out::default(),
-        }))
+        })
     }
 }
 

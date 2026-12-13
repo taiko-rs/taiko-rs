@@ -108,7 +108,7 @@ pub(crate) struct SettingsScreen;
 
 impl SettingsScreen {
     pub(crate) fn scene() -> Scene {
-        Scene::Other(Box::new(SettingsScreen))
+        Scene::new(SettingsScreen)
     }
 }
 

@@ -1,5 +1,5 @@
-//! Screens that live outside lib.rs (docs/client-refactor-next-steps.md, S5): each one keeps
-//! its own state, takes its input and draws itself, behind `Scene::Other`.
+//! Screens (docs/client-refactor-next-steps.md, S5): each one keeps its own state, takes its
+//! input and draws itself behind `Scene`.
 //!
 //! While a screen handles something it is out of `State::scene`, so it gets the whole app to
 //! act on. A `Shadow` of it holds its place meanwhile and answers every question the rest of
@@ -11,8 +11,7 @@ use std::any::Any;
 
 use crate::*;
 
-/// What `build_frame` worked out for this frame before handling the media keys and the rest,
-/// which a screen's frame uses as the `Scene` arm did.
+/// What `build_frame` worked out for this frame before handling the media keys and the rest.
 pub(crate) struct Frame<'a> {
     pub(crate) now: Instant,
     /// `State::preview_target`.
@@ -161,12 +160,12 @@ pub(crate) trait Screen: Any + Send {
     fn loads_song(&self) -> bool {
         false
     }
-    /// A song is played on it on its own (`Scene::song_play`): its map and where the play
+    /// A song is played on it on its own: its map and where the play
     /// started (None: from the start).
     fn song_play(&self) -> Option<(usize, Option<f64>)> {
         None
     }
-    /// Optional practice end timestamp for a song play (`Scene::song_play_end`).
+    /// Optional practice end timestamp for a song play.
     fn song_play_end(&self) -> Option<f64> {
         None
     }
@@ -548,81 +547,68 @@ fn is_shadow(screen: &dyn Screen) -> bool {
     any.is::<Shadow>()
 }
 
-/// Which screen is up, for noticing a change of screen: the variant, and for the screens
-/// outside lib.rs (all `Scene::Other`) which one.
-pub(crate) type SceneKind = (std::mem::Discriminant<Scene>, Option<std::any::TypeId>);
+/// Which screen is up, for noticing a change of screen.
+pub(crate) type SceneKind = std::any::TypeId;
+
+pub(crate) struct Scene(Box<dyn Screen>);
+
+impl std::ops::Deref for Scene {
+    type Target = dyn Screen;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref()
+    }
+}
+
+impl std::ops::DerefMut for Scene {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_mut()
+    }
+}
 
 impl Scene {
+    pub(crate) fn new(screen: impl Screen) -> Self {
+        Self(Box::new(screen))
+    }
+
     /// Which screen this is; two scenes of the same kind are the same screen.
     pub(crate) fn kind(&self) -> SceneKind {
-        let screen = self.screen().map(|s| {
-            let any: &dyn Any = s;
-            any.type_id()
-        });
-        (std::mem::discriminant(self), screen)
+        let any: &dyn Any = self.0.as_ref();
+        any.type_id()
     }
 
     /// A song is played on it (by the player, a replay or autoplay, on its own or in a match):
     /// a screen with its game in `State::play` that isn't a calibration run.
     pub(crate) fn plays_song(&self) -> bool {
-        self.screen()
-            .is_some_and(|s| s.holds_game() && s.calibration().is_none())
-    }
-
-    /// The song played on it on its own (`screens::play::PlayScreen`): its map and where the
-    /// play started.
-    pub(crate) fn song_play(&self) -> Option<(usize, Option<f64>)> {
-        self.screen().and_then(|s| s.song_play())
-    }
-
-    /// Optional practice end timestamp for the active song play (`screens::play::PlayScreen`).
-    pub(crate) fn song_play_end(&self) -> Option<f64> {
-        self.screen().and_then(|s| s.song_play_end())
+        self.0.holds_game() && self.0.calibration().is_none()
     }
 
     /// A song is played on it on its own (`screens::play::PlayScreen`).
     pub(crate) fn is_play(&self) -> bool {
-        self.song_play().is_some()
+        self.0.song_play().is_some()
     }
 
     /// It is song select, or the main menu over it (`screens::select::song_select`).
     pub(crate) fn is_select(&self) -> bool {
-        self.screen().is_some_and(|s| s.select_screen())
-    }
-
-    /// The screen up, if it is one of those outside lib.rs.
-    pub(crate) fn screen(&self) -> Option<&dyn Screen> {
-        match self {
-            Scene::Other(s) => Some(s.as_ref()),
-        }
+        self.0.select_screen()
     }
 
     /// The screen up is a `T` (not a shadow holding its place).
     pub(crate) fn screen_is<T: Screen>(&self) -> bool {
-        self.screen().is_some_and(|s| {
-            let any: &dyn Any = s;
-            any.is::<T>()
-        })
+        let any: &dyn Any = self.0.as_ref();
+        any.is::<T>()
     }
 
     /// The screen up, when it is a `T` (and not a shadow holding its place).
     pub(crate) fn screen_as<T: Screen>(&self) -> Option<&T> {
-        match self {
-            Scene::Other(s) => {
-                let any: &dyn Any = s.as_ref();
-                any.downcast_ref::<T>()
-            }
-        }
+        let any: &dyn Any = self.0.as_ref();
+        any.downcast_ref::<T>()
     }
 
     /// The screen up, when it is a `T` (and not a shadow holding its place).
     pub(crate) fn screen_mut<T: Screen>(&mut self) -> Option<&mut T> {
-        match self {
-            Scene::Other(s) => {
-                let any: &mut dyn Any = s.as_mut();
-                any.downcast_mut::<T>()
-            }
-        }
+        let any: &mut dyn Any = self.0.as_mut();
+        any.downcast_mut::<T>()
     }
 
     /// Takes the screen up out of the scene when it is a `T`, leaving song select in its
@@ -631,38 +617,37 @@ impl Scene {
         if !self.screen_is::<T>() {
             return None;
         }
-        let Scene::Other(screen) = std::mem::replace(self, SongSelect::scene());
+        let Scene(screen) = std::mem::replace(self, SongSelect::scene());
         let screen: Box<dyn Any> = screen;
         screen.downcast::<T>().ok()
     }
 }
 
 impl State {
-    /// Runs `f` on the screen up, when it is one outside lib.rs, with the app around it; a
-    /// shadow holds its place meanwhile. None when no such screen is up.
+    /// Runs `f` on the screen up, with the app around it; a shadow holds its place meanwhile.
+    /// None when a shadow is already holding its place.
     pub(crate) fn with_screen<R>(
         &mut self,
         f: impl FnOnce(&mut dyn Screen, &mut State) -> R,
     ) -> Option<R> {
-        let shadow = match &self.scene {
-            Scene::Other(s) if !is_shadow(s.as_ref()) => Shadow::of(s.as_ref(), self),
-            _ => return None,
-        };
-        let Scene::Other(mut screen) =
-            std::mem::replace(&mut self.scene, Scene::Other(Box::new(shadow)));
-        let out = f(screen.as_mut(), self);
-        if self.scene.screen().is_some_and(is_shadow) {
-            self.scene = Scene::Other(screen);
+        if is_shadow(self.scene.0.as_ref()) {
+            return None;
+        }
+        let shadow = Shadow::of(self.scene.0.as_ref(), self);
+        let mut screen = std::mem::replace(&mut self.scene, Scene::new(shadow));
+        let out = f(screen.0.as_mut(), self);
+        if is_shadow(self.scene.0.as_ref()) {
+            self.scene = screen;
         }
         Some(out)
     }
 
-    /// Gives a key to the screen up when it is one outside lib.rs; false when it isn't.
+    /// Gives a key to the screen up; false when a shadow is already holding its place.
     pub(crate) fn screen_key(&mut self, key: Key) -> bool {
         self.with_screen(|s, state| s.key(state, key)).is_some()
     }
 
-    /// The frame of the screen up when it is one outside lib.rs; Some: the scene to go to.
+    /// The frame of the screen up; Some: the scene to go to.
     pub(crate) fn draw_screen(&mut self, canvas: &mut Canvas, frame: &Frame) -> Option<Scene> {
         self.with_screen(|s, state| s.draw(state, canvas, frame))
             .flatten()
@@ -680,7 +665,7 @@ mod tests {
         let mut s = layout_tests::state();
         s.mp = Some(layout_tests::session(false));
         s.open_editor_home();
-        let own = s.scene.screen().and_then(|h| h.presence(&s));
+        let own = s.scene.presence(&s);
         assert!(own.is_some(), "the front door is up");
         assert_eq!(s.presence_text(), own);
     }
@@ -692,9 +677,9 @@ mod tests {
         let mut s = layout_tests::state();
         s.mp = Some(layout_tests::session(false));
         s.open_editor_home();
-        let own = s.scene.screen().and_then(|h| h.presence(&s));
+        let own = s.scene.presence(&s);
         assert!(own.is_some(), "the front door is up");
-        let shadow = |s: &State| super::Shadow::of(s.scene.screen().unwrap(), s);
+        let shadow = |s: &State| super::Shadow::of(&*s.scene, s);
         s.presence_at = None;
         assert_eq!(shadow(&s).presence, own);
         s.presence_at = Some(std::time::Instant::now());
@@ -716,9 +701,8 @@ mod tests {
         assert_eq!(s.picture_dir(), folder);
     }
 
-    /// Going from one screen outside lib.rs to another is a change of screen, though both are
-    /// `Scene::Other`: the new one fades in and its animations start over, as when each was a
-    /// variant of its own.
+    /// Going from one screen to another is a change of screen: the new one fades in and its
+    /// animations start over.
     #[test]
     fn going_between_two_moved_screens_is_a_change_of_screen() {
         let mut s = layout_tests::state();

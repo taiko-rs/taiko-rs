@@ -250,10 +250,10 @@ pub(crate) struct Spectate {
 
 impl Spectate {
     pub(crate) fn scene(view: Box<SpectateView>) -> Scene {
-        Scene::Other(Box::new(Spectate {
+        Scene::new(Spectate {
             view,
             chat: EventChat::default(),
-        }))
+        })
     }
 }
 

@@ -29,18 +29,9 @@ pub(crate) mod spectate;
 pub(crate) mod video_edit;
 pub(crate) mod watch;
 
-use crate::Scene;
-
 pub(crate) fn fmt_time(ms: f64) -> String {
     let s = (ms / 1000.0).max(0.0) as u64;
     format!("{}:{:02}", s / 60, s % 60)
-}
-
-/// Whether `scene` shows its own map's background, which the song select's preview leaves be.
-pub(crate) fn shows_own_background(scene: &Scene) -> bool {
-    match scene {
-        Scene::Other(s) => s.shows_own_background(),
-    }
 }
 
 #[cfg(test)]

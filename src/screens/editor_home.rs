@@ -12,7 +12,7 @@ pub(crate) struct EditorHome {
 
 impl EditorHome {
     pub(crate) fn scene(home: editor::home::Home) -> Scene {
-        Scene::Other(Box::new(EditorHome { home, out: None }))
+        Scene::new(EditorHome { home, out: None })
     }
 }
 

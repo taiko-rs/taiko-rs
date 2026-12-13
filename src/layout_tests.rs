@@ -883,8 +883,7 @@ fn assert_every_screen_fits() {
     s.scene = SongSelect::scene();
     s.start_calibration_as(true);
     check(&mut s, "vsync calibration", &mut out);
-    s.scene =
-        screens::calibrate_done::CalibrateDone::scene(estimate, Box::new(SongSelect::scene()));
+    s.scene = screens::calibrate_done::CalibrateDone::scene(estimate, SongSelect::scene());
     check(&mut s, "vsync calibration result", &mut out);
     s.scene = SongSelect::scene();
 
@@ -2603,11 +2602,11 @@ fn an_update_restarts_the_game_only_in_a_quiet_menu() {
         s.scene = scene;
         assert!(s.can_restart());
     }
-    s.behind = Some(Box::new(SongSelect::scene()));
+    s.behind = Some(SongSelect::scene());
     s.scene = crate::screens::settings::SettingsScreen::scene();
     assert!(s.can_restart());
     // The settings over something that's still going.
-    s.behind = Some(Box::new(crate::screens::lobby::Lobby::scene()));
+    s.behind = Some(crate::screens::lobby::Lobby::scene());
     s.scene = crate::screens::settings::SettingsScreen::scene();
     assert!(!s.can_restart());
     s.scene = crate::screens::lobby::Lobby::scene();

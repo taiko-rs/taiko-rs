@@ -3,7 +3,7 @@ use super::*;
 impl State {
     /// The room's lobby is up.
     pub(super) fn in_lobby(&self) -> bool {
-        self.scene.screen().is_some_and(|s| s.room_lobby())
+        self.scene.room_lobby()
     }
 
     pub(super) fn event_chat_open(&self) -> bool {
@@ -898,13 +898,7 @@ impl State {
         s.contrib.clear();
         s.difficulty_menu = None;
         // Not in a position to play (single-player song, calibration): sit this one out.
-        if self.scene.is_play()
-            || self.scene.screen().is_some_and(|s| s.loads_song())
-            || self
-                .scene
-                .screen()
-                .is_some_and(|s| s.calibration().is_some())
-        {
+        if self.scene.is_play() || self.scene.loads_song() || self.scene.calibration().is_some() {
             screens::mp_wait::report_loaded(s, event.map(|(round, _)| round), false);
             return;
         }
@@ -1170,11 +1164,7 @@ impl State {
                         net::DefenseAct::TagIn { .. } => c.1 += 1,
                     }
                 }
-                if self
-                    .scene
-                    .screen()
-                    .is_some_and(|s| s.in_match() && s.holds_game())
-                {
+                if self.scene.in_match() && self.scene.holds_game() {
                     if let Some(game) = self.play.as_deref_mut() {
                         game.defense_act(from, act);
                     }
@@ -1193,10 +1183,8 @@ impl State {
                 if let Some(s) = &mut self.mp {
                     s.skip_votes = None;
                 }
-                if self
-                    .scene
-                    .screen()
-                    .is_some_and(|s| s.in_match() && s.holds_game())
+                if self.scene.in_match()
+                    && self.scene.holds_game()
                     && let Some(game) = self.play.as_deref_mut()
                     && game.skip(sound(&self.audio), self.play_offset)
                 {
@@ -1219,10 +1207,7 @@ impl State {
                 }
             }
             ServerMsg::Rejected(why) | ServerMsg::Disconnected(why) => {
-                let in_mp = self
-                    .scene
-                    .screen()
-                    .is_some_and(|s| s.in_room() || s.spectating());
+                let in_mp = self.scene.in_room() || self.scene.spectating();
                 self.toast(format!("multiplayer: {why}"));
                 self.stop_host_transfer();
                 self.auto_fetched = None;

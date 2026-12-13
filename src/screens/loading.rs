@@ -28,14 +28,14 @@ impl Loading {
         from: Option<f64>,
         to: Option<f64>,
     ) -> Scene {
-        Scene::Other(Box::new(Loading {
+        Scene::new(Loading {
             rx,
             label,
             entry,
             from,
             to,
             retry: false,
-        }))
+        })
     }
 }
 

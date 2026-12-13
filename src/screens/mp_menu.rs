@@ -12,7 +12,7 @@ pub(crate) struct MpMenu;
 
 impl MpMenu {
     pub(crate) fn scene() -> Scene {
-        Scene::Other(Box::new(MpMenu))
+        Scene::new(MpMenu)
     }
 }
 

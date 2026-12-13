@@ -9,7 +9,7 @@ pub(crate) struct MpResults;
 
 impl MpResults {
     pub(crate) fn scene() -> Scene {
-        Scene::Other(Box::new(MpResults))
+        Scene::new(MpResults)
     }
 }
 

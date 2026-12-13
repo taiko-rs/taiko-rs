@@ -37,7 +37,7 @@ impl MpWait {
         defense: bool,
         event: Option<(u8, taiko_proto::last_man::RoundRules)>,
     ) -> Scene {
-        Scene::Other(Box::new(MpWait {
+        Scene::new(MpWait {
             rx,
             loaded: None,
             start: None,
@@ -50,12 +50,12 @@ impl MpWait {
             fetching: None,
             waiting_visuals: event.map(|_| last_man::WaitingVisuals::default()),
             chat: EventChat::default(),
-        }))
+        })
     }
 
     /// The Last Man's card between rounds, before round `round` is prepared for us.
     pub(crate) fn fetching(round: u8) -> Scene {
-        Scene::Other(Box::new(MpWait {
+        Scene::new(MpWait {
             rx: Job::default(),
             loaded: None,
             start: None,
@@ -68,7 +68,7 @@ impl MpWait {
             fetching: Some(round),
             waiting_visuals: Some(last_man::WaitingVisuals::default()),
             chat: EventChat::default(),
-        }))
+        })
     }
 
     pub(crate) fn event_round(&self) -> Option<u8> {

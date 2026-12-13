@@ -115,7 +115,7 @@ impl State {
 
     /// Someone else's play is being watched (a friend's, or a match spectated).
     pub(super) fn watching(&self) -> bool {
-        self.scene.screen().is_some_and(|s| s.watching())
+        self.scene.watching()
     }
 
     /// The friends overlay (and notifications) can show: outside songs, and while watching
@@ -136,7 +136,7 @@ impl State {
             || self.select.menu.is_some()
             || self.select.clears_open
             || self.in_settings()
-            || self.scene.screen().is_some_and(|s| s.covers_social_tab());
+            || self.scene.covers_social_tab();
         let middle = if self.on_menu() {
             social::TAB_MENU_MIDDLE
         } else {
@@ -148,17 +148,16 @@ impl State {
     /// The map editor or its start screen: the friends chip replaces the edge tab there, and an
     /// open panel leaves the keys to the editor until one of its fields is clicked.
     pub(super) fn in_editor(&self) -> bool {
-        self.scene.screen().is_some_and(|s| s.editor())
+        self.scene.editor()
     }
 
     /// Where the friends overlay's chip goes in the editors' top bar (its left edge), on a
     /// screen `width` wide; None outside the editors.
     pub(super) fn editor_chip_x(&self, width: f32) -> Option<f32> {
-        match &self.scene {
-            Scene::Other(_) if self.scene.screen_is::<MapEditor>() => {
-                Some(editor::view::View::menu_end() + 6.0)
-            }
-            Scene::Other(s) => s.chip_from_right().map(|right| width - right),
+        if self.scene.screen_is::<MapEditor>() {
+            Some(editor::view::View::menu_end() + 6.0)
+        } else {
+            self.scene.chip_from_right().map(|right| width - right)
         }
     }
 
@@ -806,37 +805,34 @@ impl State {
                 .map(|m| m.label())
                 .unwrap_or_default()
         };
-        if let Some(activity) = self.scene.screen().and_then(|s| s.friends_activity()) {
+        if let Some(activity) = self.scene.friends_activity() {
             return activity;
         }
-        match &self.scene {
-            // The editor and its test plays (`editor_back` holds the editor while one runs)
-            // count as editing: a test play is the mapper checking their own work, there's
-            // nothing to watch, and flipping to "playing" would offer friends a Watch button.
-            _ if self.editor_back.is_some() && (self.scene.is_play() || self.loading_song()) => {
-                Activity::Editing {
-                    map: self
-                        .editor_back
-                        .as_ref()
-                        .map(|v| v.presence_label())
-                        .unwrap_or_default(),
-                }
+        // The editor and its test plays (`editor_back` holds the editor while one runs)
+        // count as editing: a test play is the mapper checking their own work, there's
+        // nothing to watch, and flipping to "playing" would offer friends a Watch button.
+        if self.editor_back.is_some() && (self.scene.is_play() || self.loading_song()) {
+            Activity::Editing {
+                map: self
+                    .editor_back
+                    .as_ref()
+                    .map(|v| v.presence_label())
+                    .unwrap_or_default(),
             }
-            Scene::Other(s)
-                if s.song_play().is_some() && self.game().is_some_and(|g| g.replay().is_none()) =>
-            {
-                Activity::Playing {
-                    map: s
-                        .song_play()
-                        .and_then(|(entry, _)| self.library.get(entry))
-                        .map(|e| e.label())
-                        .unwrap_or_default(),
-                }
+        } else if let Some((entry, _)) = self.scene.song_play()
+            && self.game().is_some_and(|g| g.replay().is_none())
+        {
+            Activity::Playing {
+                map: self
+                    .library
+                    .get(entry)
+                    .map(|e| e.label())
+                    .unwrap_or_default(),
             }
-            Scene::Other(s) if s.in_match() || s.spectating() => {
-                Activity::Match { map: lobby_map() }
-            }
-            _ => match &self.mp {
+        } else if self.scene.in_match() || self.scene.spectating() {
+            Activity::Match { map: lobby_map() }
+        } else {
+            match &self.mp {
                 Some(s) => Activity::Lobby {
                     room: s.online_room,
                     title: s
@@ -846,7 +842,7 @@ impl State {
                         .to_string(),
                 },
                 None => Activity::Menus,
-            },
+            }
         }
     }
 
