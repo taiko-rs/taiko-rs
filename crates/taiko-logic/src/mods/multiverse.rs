@@ -3,7 +3,7 @@ use super::{
         BarrelRoll, Blackout, Colorless, Crossfire, Echo, Elbow, Flashlight, Loop, Mania, Maze,
         Radar, Shapeshift, Spin, Spiral, Spotlight, Tilt, UTurn, Zigzag,
     },
-    ModDef,
+    ModDef, ModRule,
 };
 
 pub(super) const DEF: ModDef = ModDef {
@@ -19,5 +19,6 @@ pub(super) const DEF: ModDef = ModDef {
     obscures: true,
     in_rework: true,
     setup_tab: Some(1),
+    rules: ModRule::MULTIVERSE,
     ..ModDef::DEFAULT
 };

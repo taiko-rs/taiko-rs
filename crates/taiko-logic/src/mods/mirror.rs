@@ -1,4 +1,4 @@
-use super::ModDef;
+use super::{ModDef, ModRule};
 
 pub(super) const DEF: ModDef = ModDef {
     acronym: "MR",
@@ -7,5 +7,6 @@ pub(super) const DEF: ModDef = ModDef {
     multiplier: 1.02,
     shuffle_cost: Some(1),
     in_rework: true,
+    rules: ModRule::MIRROR,
     ..ModDef::DEFAULT
 };

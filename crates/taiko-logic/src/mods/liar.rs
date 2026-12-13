@@ -1,4 +1,4 @@
-use super::ModDef;
+use super::{ModDef, ModRule};
 
 pub(super) const DEF: ModDef = ModDef {
     acronym: "LI",
@@ -7,5 +7,6 @@ pub(super) const DEF: ModDef = ModDef {
     multiplier: 1.06,
     shuffle_cost: Some(1),
     obscures: true,
+    rules: ModRule::LIAR,
     ..ModDef::DEFAULT
 };

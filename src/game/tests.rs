@@ -1,6 +1,7 @@
 use super::hud_draw::HP_BAR_Y;
 use super::*;
 use crate::audio::Track;
+use crate::mods::{Mod, Mods};
 use crate::net::ItemText;
 use taiko_logic::defense::{Defense, DefenseAct, TeamState};
 use taiko_logic::shapeshift;
@@ -521,7 +522,7 @@ fn pulse_and_stutter_never_pull_notes_back_on_sv_heavy_maps() {
         let mut last = f32::INFINITY;
         let mut t = 6000.0;
         while t < 10_000.0 {
-            let warp = beat_warp(mods, beatmap::control_point_at(&cps, t), t);
+            let warp = beat_warp(mods.pipeline(), beatmap::control_point_at(&cps, t), t);
             let s = Scroll {
                 t,
                 speed: osu_speed_scale(640.0 + HIT_X),
@@ -1050,10 +1051,10 @@ fn baked_speeds_bend_the_maps_own() {
 fn drop_freezes_far_notes_and_releases_them_by_the_kiai() {
     let g = kiai_game("DR");
     let cp = g.map().control_points[0];
-    assert_eq!(g.extra_warp(6900.0, &cp, g.mods()), 0.0);
-    assert!((g.extra_warp(7500.0, &cp, g.mods()) - 500.0).abs() < 1e-9);
-    assert!(g.extra_warp(7999.0, &cp, g.mods()) < 1.0);
-    assert_eq!(g.extra_warp(8100.0, &cp, g.mods()), 0.0);
+    assert_eq!(g.extra_warp(6900.0, &cp, g.pipeline()), 0.0);
+    assert!((g.extra_warp(7500.0, &cp, g.pipeline()) - 500.0).abs() < 1e-9);
+    assert!(g.extra_warp(7999.0, &cp, g.pipeline()) < 1.0);
+    assert_eq!(g.extra_warp(8100.0, &cp, g.pipeline()), 0.0);
 }
 
 #[test]
@@ -1126,7 +1127,7 @@ fn a_faster_universe_shows_its_notes_further_out() {
             width: 853.3,
             ..Default::default()
         };
-        g.draw_field(&mut c, 1.0, Focus::FULL, &uni, g.mods());
+        g.draw_field(&mut c, 1.0, Focus::FULL, &uni, g.pipeline());
         far.push(g.view.visible.len());
     }
     assert!(far[1] < far[0], "notes on the lane at 1x and 1.5x: {far:?}");
@@ -1610,7 +1611,7 @@ fn rails_bend_the_lane_without_speeding_notes_up() {
         for mods in ["ZZ", "UT", "SI", "LP", "EB", "SS"] {
             let g = kiai_game(mods);
             for t in [0.0, 20_000.0, 50_000.0] {
-                let (rail, len, _, zoom) = g.rail_at(t, w, None, g.mods());
+                let (rail, len, _, zoom) = g.rail_at(t, w, None, g.pipeline());
                 assert!(zoom <= 1.0);
                 assert_eq!(lane_stretch(rail.is_some(), len, w), 1.0, "{mods} at {w}");
             }
@@ -1623,19 +1624,22 @@ fn rails_bend_the_lane_without_speeding_notes_up() {
 fn a_tko_lane_clip_bends_the_lane_over_the_players_own_and_keeps_note_speed() {
     let w = 853.3;
     let plain = game();
-    assert!(plain.rail_at(0.0, w, None, plain.mods()).0.is_none());
+    assert!(plain.rail_at(0.0, w, None, plain.pipeline()).0.is_none());
     for k in 0..LANE_SHAPES_OF_CLIPS.len() {
         for u in [0.25, 0.5, 1.0] {
-            let (rail, len, _, zoom) = plain.rail_at(0.0, w, Some((k, u)), plain.mods());
+            let (rail, len, _, zoom) = plain.rail_at(0.0, w, Some((k, u)), plain.pipeline());
             assert!(rail.is_some() && zoom <= 1.0 + 1e-6);
             assert_eq!(lane_stretch(true, len, w), 1.0, "shape {k} at {u}");
         }
     }
     let zz = kiai_game("ZZ");
-    let theirs = zz.rail_at(0.0, w, None, zz.mods()).1;
-    let map = zz.rail_at(0.0, w, Some((2, 1.0)), zz.mods()).1;
+    let theirs = zz.rail_at(0.0, w, None, zz.pipeline()).1;
+    let map = zz.rail_at(0.0, w, Some((2, 1.0)), zz.pipeline()).1;
     assert_ne!(theirs, map);
-    assert_eq!(map, plain.rail_at(0.0, w, Some((2, 1.0)), plain.mods()).1);
+    assert_eq!(
+        map,
+        plain.rail_at(0.0, w, Some((2, 1.0)), plain.pipeline()).1
+    );
 }
 
 #[test]

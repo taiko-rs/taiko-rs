@@ -1,4 +1,4 @@
-use super::ModDef;
+use super::{ModDef, ModRule};
 
 pub(super) const DEF: ModDef = ModDef {
     acronym: "BL",
@@ -7,5 +7,6 @@ pub(super) const DEF: ModDef = ModDef {
     multiplier: 1.06,
     shuffle_cost: Some(2),
     obscures: true,
+    rules: ModRule::BLINK,
     ..ModDef::DEFAULT
 };

@@ -216,7 +216,7 @@ struct ModDef {
     hp_hook: Option<ScalarHook>,
     scroll_mult: Option<f64>,
     unranked: bool,
-    rules: u32,
+    rules: u64,
     map_hooks: u32,
     speed_bake: u32,
     scroll_time: u8,
