@@ -2,7 +2,9 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Instant;
 
-use super::{Crumb, DefenseRun, Game, Judge, NoteState, Song, Sound, Stats, Tower, Windows};
+use super::{
+    Crumb, DefenseRun, Game, Judge, NoteState, PlayPhase, Song, Sound, Stats, Tower, Windows,
+};
 use crate::beatmap::Beatmap;
 use crate::difficulty::Graph;
 use crate::mods::{HalfRule, ModPipeline, Mods};
@@ -95,18 +97,32 @@ impl Game {
     }
 
     #[inline]
-    pub fn paused(&self) -> Option<usize> {
-        self.paused
+    pub fn phase(&self) -> PlayPhase {
+        self.phase
     }
 
     #[inline]
-    pub fn paused_at(&self) -> Instant {
-        self.paused_at
+    pub fn paused(&self) -> Option<usize> {
+        match self.phase {
+            PlayPhase::Paused { item, .. } => Some(item),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn paused_at(&self) -> Option<Instant> {
+        match self.phase {
+            PlayPhase::Paused { at, .. } => Some(at),
+            _ => None,
+        }
     }
 
     #[inline]
     pub fn resuming(&self) -> Option<(Instant, Instant)> {
-        self.resuming
+        match self.phase {
+            PlayPhase::Paused { resuming, .. } => resuming,
+            _ => None,
+        }
     }
 
     #[inline]
@@ -197,7 +213,10 @@ impl Game {
     /// `(map_ms, instant)` when play failed, or `None`.
     #[inline]
     pub fn failed_at(&self) -> Option<(f64, Instant)> {
-        self.failed
+        match self.phase {
+            PlayPhase::Failed { map_ms, at } => Some((map_ms, at)),
+            _ => None,
+        }
     }
 
     /// `(inputs, next_index)` replay state, or `None` during live play.

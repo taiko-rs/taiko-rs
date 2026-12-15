@@ -1,6 +1,7 @@
 use std::sync::Arc;
+use std::time::Instant;
 
-use super::{Game, Judge, Mash, Scoring, Song, Sound, TimelineLog};
+use super::{Game, Judge, Mash, PlayPhase, Scoring, Song, Sound, TimelineLog};
 use crate::autoplay;
 use crate::beatmap;
 use crate::difficulty::Graph;
@@ -109,7 +110,15 @@ impl Game {
     }
 
     pub fn set_pause_cursor(&mut self, item: usize) {
-        self.paused = Some(item);
+        if let PlayPhase::Paused { item: cur, .. } = &mut self.phase {
+            *cur = item;
+        } else {
+            self.phase = PlayPhase::Paused {
+                item,
+                at: Instant::now(),
+                resuming: None,
+            };
+        }
     }
 
     /// Drains and returns recorded `(map_ms, key)` inputs.

@@ -86,6 +86,13 @@ impl Game {
     }
 
     pub fn set_paused(&mut self, paused: Option<usize>) {
-        self.paused = paused;
+        self.phase = match paused {
+            Some(item) => PlayPhase::Paused {
+                item,
+                at: Instant::now(),
+                resuming: None,
+            },
+            None => PlayPhase::Active,
+        };
     }
 }
