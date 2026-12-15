@@ -677,6 +677,38 @@ impl State {
             .any(|layer| self.layer_key(layer, code, repeat, text, at, window))
     }
 
+    pub(crate) fn any_layer_blocks_keys(&self) -> bool {
+        LAYERS
+            .into_iter()
+            .any(|layer| self.layer_blocks_keys(layer))
+    }
+
+    fn layer_blocks_keys(&self, layer: Layer) -> bool {
+        match layer {
+            Layer::Restarting => self.restarting.is_some(),
+            Layer::Shot => self.shot_view.is_some(),
+            Layer::StartupUpdate => self.startup_update.is_some(),
+            Layer::Splash => self.splash.is_some(),
+            Layer::Quit => self.quit_asked,
+            Layer::Crash => self.crash_shown(),
+            Layer::Support => self.support_shown(),
+            Layer::Confirm => self.confirm.is_some(),
+            Layer::GuideBinding => self.guide.page.is_some() && self.guide.binding.is_some(),
+            Layer::Guide => self.guide.page.is_some(),
+            Layer::WindowKeys | Layer::Clipboard => false,
+            Layer::Terms => self.terms_showing(),
+            Layer::Changelog => self.changelog.is_some(),
+            Layer::Unlock => self.unlock.showing() && !self.in_song(),
+            Layer::Medals => self.medals.is_some(),
+            Layer::Profile => self.profile.is_some(),
+            Layer::Social => self.social.open,
+            Layer::Customization => self.customization_tab().is_some(),
+            Layer::PresetDeleting => self.mod_select.is_some() && self.preset_deleting.is_some(),
+            Layer::PresetNaming => self.mod_select.is_some() && self.preset_naming.is_some(),
+            Layer::ModSelect => self.mod_select.is_some(),
+        }
+    }
+
     fn layer_key(
         &mut self,
         layer: Layer,

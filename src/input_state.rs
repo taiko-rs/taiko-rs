@@ -1,6 +1,20 @@
 use super::*;
 
 impl State {
+    pub(crate) fn play_input_blocked(&self) -> bool {
+        self.any_layer_blocks_keys()
+            || !self.ime_preedit.is_empty()
+            || self.idle.amount() > 0.0
+            || self.mp.as_ref().is_some_and(|s| s.chat_input.is_some())
+            || self.input_focus.is_some()
+            || self.settings_ui.dropdown.is_some()
+            || self.settings_ui.binding.is_some()
+            || self.settings_ui.editing.is_some()
+            || self.settings_ui.choices.is_some()
+            || self.board_scope_open
+            || self.player.as_ref().is_some_and(|p| p.list_open)
+    }
+
     pub(super) fn button_key(&mut self, code: KeyCode, window: Option<&Window>) {
         self.clicked_key = true;
         self.key_inner(code, false, None, Instant::now(), window);

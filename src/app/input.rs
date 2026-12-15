@@ -80,47 +80,16 @@ fn drum_slot_in(packed: u64, code: KeyCode) -> Option<usize> {
 }
 
 fn fast_play_state(state: &State) -> Option<(u64, f32)> {
-    if !state.scene.plays_song() || state.backgrounded || !state.focused {
+    if !state.scene.plays_song()
+        || state.backgrounded
+        || !state.focused
+        || state.cfg.volumes().1 <= 0.0
+        || state.play_input_blocked()
+    {
         return None;
     }
     let game = state.play.as_deref()?;
-    if game.paused().is_some()
-        || game.failed_at().is_some()
-        || state.watching_play(game)
-        || game.pipeline().relax()
-        || game.pipeline().alternate()
-        || game.mute_hits()
-        || state.cfg.volumes().1 <= 0.0
-    {
-        return None;
-    }
-    if !state.ime_preedit.is_empty()
-        || state.idle.amount() > 0.0
-        || state.social.open
-        || state.mp.as_ref().is_some_and(|s| s.chat_input.is_some())
-        || state.input_focus.is_some()
-        || state.shot_view.is_some()
-        || state.quit_asked
-        || state.crash_shown()
-        || state.support_shown()
-        || state.confirm.is_some()
-        || state.restarting.is_some()
-        || state.startup_update.is_some()
-        || state.splash.is_some()
-        || state.guide.page.is_some()
-        || state.terms_showing()
-        || state.changelog.is_some()
-        || state.medals.is_some()
-        || state.profile.is_some()
-        || state.customization_tab().is_some()
-        || state.mod_select.is_some()
-        || state.settings_ui.dropdown.is_some()
-        || state.settings_ui.binding.is_some()
-        || state.settings_ui.editing.is_some()
-        || state.settings_ui.choices.is_some()
-        || state.board_scope_open
-        || state.player.as_ref().is_some_and(|p| p.list_open)
-    {
+    if !game.accepts_live_hitsound() || state.watching_play(game) {
         return None;
     }
     let mut packed = 0u64;
