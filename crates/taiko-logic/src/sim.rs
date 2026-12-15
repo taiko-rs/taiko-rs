@@ -501,6 +501,37 @@ impl EventHealth {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PlayPhase {
+    Active,
+    Paused {
+        item: usize,
+        at: Instant,
+        resuming: Option<(Instant, Instant)>,
+    },
+    Failed {
+        map_ms: f64,
+        at: Instant,
+    },
+}
+
+impl PlayPhase {
+    #[inline]
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Active)
+    }
+
+    #[inline]
+    pub fn is_paused(self) -> bool {
+        matches!(self, Self::Paused { .. })
+    }
+
+    #[inline]
+    pub fn is_failed(self) -> bool {
+        matches!(self, Self::Failed { .. })
+    }
+}
+
 pub struct Game {
     seed: u64,
     half: crate::mods::HalfRule,
@@ -531,9 +562,7 @@ pub struct Game {
     autoplay_style: crate::autoplay::Settings,
     auto_plan: Option<(crate::autoplay::Settings, Vec<Vec<usize>>)>,
     auto_sched: BTreeSet<(usize, usize)>,
-    paused: Option<usize>,
-    paused_at: Instant,
-    resuming: Option<(Instant, Instant)>,
+    phase: PlayPhase,
     played_ms: f64,
     played_at: Option<Instant>,
     last_frame_time: f64,
@@ -575,7 +604,6 @@ pub struct Game {
     event_health: Option<EventHealth>,
     hp_exempt: bool,
     hp_objects: bool,
-    failed: Option<(f64, Instant)>,
     fail_linger: f64,
     last_hand: Option<(bool, f64)>,
     quake_at: f64,
@@ -1122,9 +1150,7 @@ impl Game {
             autoplay_style: crate::autoplay::Settings::default(),
             auto_plan: None,
             auto_sched: BTreeSet::new(),
-            paused: None,
-            paused_at: Instant::now(),
-            resuming: None,
+            phase: PlayPhase::Active,
             played_ms: 0.0,
             played_at: None,
             last_frame_time: f64::NEG_INFINITY,
@@ -1164,7 +1190,6 @@ impl Game {
             event_health: None,
             hp_exempt: false,
             hp_objects: hit_count > 0,
-            failed: None,
             fail_linger: 1.6,
             last_hand: None,
             quake_at: f64::NEG_INFINITY,
@@ -1461,7 +1486,7 @@ impl Game {
     }
 
     pub fn failed(&self) -> bool {
-        self.failed.is_some()
+        self.phase.is_failed()
             || (self.pipeline.fails_below_half_hp()
                 && !self.hp_exempt
                 && !(self.scoring.lazer() && !self.hp_objects)
@@ -1469,7 +1494,7 @@ impl Game {
     }
 
     pub fn failed_early(&self) -> bool {
-        self.failed.is_some()
+        self.phase.is_failed()
     }
 
     pub(crate) fn add_score(&mut self, base: f64) {
@@ -1508,7 +1533,7 @@ impl Game {
     }
 
     pub(crate) fn add_bonus(&mut self, points: f64) {
-        if self.scoring.lazer() && self.failed.is_none() {
+        if self.scoring.lazer() && !self.phase.is_failed() {
             self.bonus_points += points;
             self.lazer_total();
         }
@@ -1574,7 +1599,7 @@ impl Game {
     }
 
     pub fn take_event_hit(&mut self, hp: f64) {
-        if self.event_health.is_some() && self.failed.is_none() {
+        if self.event_health.is_some() && !self.phase.is_failed() {
             self.change_active_health(-hp.clamp(0.0, 1.0), self.time);
         }
     }
@@ -1613,15 +1638,18 @@ impl Game {
     }
 
     pub(crate) fn fail(&mut self, t: f64) {
-        if self.failed.is_none() {
-            self.failed = Some((t, Instant::now()));
+        if !self.phase.is_failed() {
+            self.phase = PlayPhase::Failed {
+                map_ms: t,
+                at: Instant::now(),
+            };
         }
     }
 
     /// Advances clock and judging; returns `true` once the play has finished.
     pub fn update(&mut self, now: Instant, audio: Option<&dyn Audio>, offset: f64) -> bool {
         self.offset = offset;
-        let playing = self.paused.is_none() && self.resuming.is_none() && self.failed.is_none();
+        let playing = self.phase.is_active();
         if let Some(at) = self.played_at.filter(|_| playing) {
             // Cap stalled frame deltas (e.g. window drag or sleep) at 1 s.
             self.played_ms += now.saturating_duration_since(at).as_secs_f64().min(1.0) * 1000.0;
@@ -1631,10 +1659,15 @@ impl Game {
             let st = &self.stats;
             self.live_pp_value = live.update(st.great, st.ok, st.miss, st.max_combo);
         }
-        if self.resuming.is_some_and(|(_, end)| now >= end) {
+        if let PlayPhase::Paused {
+            resuming: Some((_, end)),
+            ..
+        } = self.phase
+            && now >= end
+        {
             self.resume(audio);
         }
-        if self.paused.is_some() || self.held {
+        if self.phase.is_paused() || self.held {
             self.clock.hold(now);
             self.time = self.speed.map(self.raw_time - offset);
             return false;
@@ -1652,7 +1685,7 @@ impl Game {
         }
         self.raw_time = raw;
         self.time = self.speed.map(raw - offset);
-        if let Some((_, at)) = self.failed {
+        if let PlayPhase::Failed { at, .. } = self.phase {
             return now.duration_since(at).as_secs_f64() > self.fail_linger;
         }
         if let Some(log) = &mut self.timeline
@@ -1681,7 +1714,7 @@ impl Game {
         self.cursor >= self.map.notes.len()
             && !self.map.notes.is_empty()
             && self.replay.is_none()
-            && self.failed.is_none()
+            && !self.phase.is_failed()
     }
 
     #[cfg(any(test, feature = "testing"))]
@@ -1736,8 +1769,7 @@ impl Game {
 
     pub fn autoplay(&mut self, audio: Option<&dyn Audio>) {
         let t = self.time;
-        let running =
-            self.paused.is_none() && self.resuming.is_none() && !self.held && self.failed.is_none();
+        let running = self.phase.is_active() && !self.held;
         if !running {
             self.auto_sched.clear();
             return;
@@ -1945,7 +1977,7 @@ impl Game {
         if let Some(a) = audio {
             self.track_ms = track.frames() as f64 / a.rate() as f64 * 1000.0;
             a.play(track.clone(), target);
-            a.set_paused(self.held || self.paused.is_some());
+            a.set_paused(self.held || self.phase.is_paused());
         }
         let clock_start = audio_start_raw(target, audio);
         self.drop_scheduled();
@@ -1958,25 +1990,29 @@ impl Game {
         self.drop_scheduled();
         self.cancel_resume();
         self.held = false;
-        if self.paused.is_none() {
-            self.paused = Some(0);
-            self.paused_at = Instant::now();
+        if self.phase.is_active() {
+            let now = Instant::now();
+            self.phase = PlayPhase::Paused {
+                item: 0,
+                at: now,
+                resuming: None,
+            };
             if let Some(a) = audio {
                 a.set_paused(true);
             }
             if let Some(log) = &mut self.timeline {
-                log.sample(self.paused_at, self.time);
-                log.paused = Some(log.ms(self.paused_at));
+                log.sample(now, self.time);
+                log.paused = Some(log.ms(now));
             }
         }
     }
 
     pub fn resume(&mut self, audio: Option<&dyn Audio>) {
         self.drop_scheduled();
-        self.resuming = None;
-        if self.paused.take().is_none() {
+        if !self.phase.is_paused() {
             return;
         }
+        self.phase = PlayPhase::Active;
         if let Some(a) = audio {
             a.set_paused(false);
         }
@@ -1992,15 +2028,17 @@ impl Game {
     pub fn resume_after(&mut self, delay: std::time::Duration, audio: Option<&dyn Audio>) {
         if delay.is_zero() {
             self.resume(audio);
-        } else if self.paused.is_some() {
+        } else if let PlayPhase::Paused { resuming, .. } = &mut self.phase {
             let now = Instant::now();
-            self.resuming = Some((now, now + delay));
+            *resuming = Some((now, now + delay));
         }
     }
 
     pub fn cancel_resume(&mut self) {
-        if self.resuming.take().is_some() {
-            self.paused_at = Instant::now();
+        if let PlayPhase::Paused { at, resuming, .. } = &mut self.phase
+            && resuming.take().is_some()
+        {
+            *at = Instant::now();
         }
     }
 
@@ -2167,7 +2205,9 @@ impl Game {
         self.strong = None;
         self.combo_break = None;
         self.hp = self.pipeline.initial_hp();
-        self.failed = None;
+        if self.phase.is_failed() {
+            self.phase = PlayPhase::Active;
+        }
         self.misses.clear();
         self.cracks.clear();
         self.crumbs.clear();
@@ -2321,7 +2361,7 @@ impl Game {
                         st.judged = Some(Judge::Miss);
                         st.judged_at = end;
                         self.explode(end);
-                    } else if self.scoring.lazer() && self.failed.is_none() {
+                    } else if self.scoring.lazer() && !self.phase.is_failed() {
                         if self.pipeline.active_health() {
                             self.change_active_health(
                                 -LAZER_SWELL_MISS_HP * self.active_drain(),
@@ -2342,7 +2382,7 @@ impl Game {
         let st = &mut self.state[i];
         st.judged = Some(judge);
         st.judged_at = t;
-        if self.failed.is_some() {
+        if self.phase.is_failed() {
             return;
         }
         // Stamp passive misses at window close so branch evaluation stays frame-rate independent.
@@ -2358,7 +2398,7 @@ impl Game {
             Judge::Ok => self.add_score(150.0 * combo_mult),
             Judge::Miss => {}
         }
-        if self.failed.is_none() {
+        if !self.phase.is_failed() {
             if self.pipeline.active_health() {
                 let great = self.active_hp_great
                     * self
@@ -2494,7 +2534,7 @@ impl Game {
     }
 
     pub fn release(&mut self, key: usize, at: Instant, offset: f64) {
-        if self.paused.is_some() || self.failed.is_some() || self.replay.is_some() {
+        if !self.phase.is_active() || self.replay.is_some() {
             return;
         }
         let t = self.speed.map(self.clock.at(at) - offset);
@@ -2504,7 +2544,7 @@ impl Game {
     }
 
     pub(crate) fn press_time(&mut self, key: usize, t: f64, audio: Option<&dyn Audio>) {
-        if self.failed.is_some() {
+        if self.phase.is_failed() {
             return;
         }
         // Alternate disallows same-hand consecutive hits within 2 s except during rolls/swells.
@@ -2566,7 +2606,7 @@ impl Game {
     pub fn set_time(&mut self, t: f64) {
         self.time = t;
         self.raw_time = self.speed.track(t) + self.offset;
-        if self.failed.is_some() {
+        if self.phase.is_failed() {
             return;
         }
         self.feed_replay(None);
@@ -2580,7 +2620,7 @@ impl Game {
     pub fn set_time_autoplay(&mut self, t: f64) {
         self.time = t;
         self.raw_time = self.speed.track(t) + self.offset;
-        if self.failed.is_some() {
+        if self.phase.is_failed() {
             return;
         }
         self.feed_autoplay(t);
@@ -2880,7 +2920,7 @@ impl Game {
         st.finished = true;
         st.judged = Some(if bomb { Judge::Miss } else { Judge::Great });
         st.judged_at = t;
-        if self.failed.is_some() {
+        if self.phase.is_failed() {
             return;
         }
         if bomb {
@@ -2893,7 +2933,7 @@ impl Game {
     }
 
     pub(crate) fn explode(&mut self, t: f64) {
-        if self.failed.is_some() {
+        if self.phase.is_failed() {
             return;
         }
         self.stats.bombs += 1;
