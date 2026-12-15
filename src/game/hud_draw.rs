@@ -122,8 +122,14 @@ impl Play {
                     "приготовьтесь   (Esc: назад в меню)"
                 ),
             );
-        } else if let Some(cursor) = self.game.paused().filter(|_| !self.view.watched) {
-            let t = progress(self.game.paused_at(), 180.0);
+        } else if let taiko_logic::sim::PlayPhase::Paused {
+            item: cursor,
+            at: paused_at,
+            ..
+        } = self.game.phase()
+            && !self.view.watched
+        {
+            let t = progress(paused_at, 180.0);
             c.rect(0.0, 0.0, w, 480.0, rgba(0x0b0b10, 0.78 * t));
             let rise = (1.0 - t) * 12.0;
             let phone = crate::mobile::active();
@@ -196,7 +202,7 @@ impl Play {
             });
             for (i, item) in items.enumerate() {
                 let ti = progress(
-                    self.game.paused_at() + std::time::Duration::from_millis(25 * i as u64),
+                    paused_at + std::time::Duration::from_millis(25 * i as u64),
                     180.0,
                 );
                 let y = py + 88.0 + i as f32 * row_h + (1.0 - ti) * 18.0;
@@ -243,10 +249,7 @@ impl Play {
                 );
                 c.fade_since(row, ti, 1.0);
             }
-            let th = progress(
-                self.game.paused_at() + std::time::Duration::from_millis(220),
-                150.0,
-            );
+            let th = progress(paused_at + std::time::Duration::from_millis(220), 150.0);
             let hint = tr!(
                 "Up/Down + Enter    Esc: continue",
                 "上下 + Enter    Esc: 続ける",

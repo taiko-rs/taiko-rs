@@ -189,12 +189,19 @@ fn play_time_leaves_out_pauses_and_the_resume_countdown() {
     g.update(at(1000), None, 0.0);
     g.update(at(1500), None, 0.0);
     assert!((g.played_ms - 1500.0).abs() < 1.0, "{}", g.played_ms);
-    g.paused = Some(0);
+    g.phase = PlayPhase::Paused {
+        item: 0,
+        at: t0,
+        resuming: None,
+    };
     g.update(at(9000), None, 0.0);
-    g.paused = None;
-    g.resuming = Some((at(9000), at(12_000)));
+    g.phase = PlayPhase::Paused {
+        item: 0,
+        at: t0,
+        resuming: Some((at(9000), at(12_000))),
+    };
     g.update(at(11_000), None, 0.0);
-    g.resuming = None;
+    g.phase = PlayPhase::Active;
     g.update(at(12_000), None, 0.0);
     g.update(at(12_500), None, 0.0);
     assert!((g.played_ms - 2000.0).abs() < 1.0, "{}", g.played_ms);
@@ -1754,7 +1761,49 @@ fn a_bomb_hit_breaks_the_combo_and_one_let_by_costs_nothing() {
     let map = hit.map.clone();
     let mut sd = Game::with_mods(map, Arc::new(Silence), None, crate::mods::Mods::parse("SD"));
     press_through(&mut sd, &[dons[0], (500.0, 1)]);
-    assert!(sd.failed.is_some());
+    assert!(sd.phase.is_failed());
+}
+
+#[test]
+fn play_phase_transitions_keep_paused_and_failed_mutually_exclusive() {
+    let mut g = game();
+    assert_eq!(g.phase(), PlayPhase::Active);
+    g.pause(None);
+    assert!(matches!(
+        g.phase(),
+        PlayPhase::Paused {
+            item: 0,
+            resuming: None,
+            ..
+        }
+    ));
+    g.set_pause_cursor(2);
+    g.resume_after(std::time::Duration::from_secs(1), None);
+    assert!(matches!(
+        g.phase(),
+        PlayPhase::Paused {
+            item: 2,
+            resuming: Some(_),
+            ..
+        }
+    ));
+    g.cancel_resume();
+    assert!(matches!(
+        g.phase(),
+        PlayPhase::Paused {
+            item: 2,
+            resuming: None,
+            ..
+        }
+    ));
+    g.resume(None);
+    assert_eq!(g.phase(), PlayPhase::Active);
+
+    g.fail(1234.0);
+    assert!(matches!(g.phase(), PlayPhase::Failed { map_ms, .. } if map_ms == 1234.0));
+    g.pause(None);
+    assert!(g.phase().is_failed());
+    assert!(g.paused().is_none());
 }
 
 #[test]
