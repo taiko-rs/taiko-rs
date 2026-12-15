@@ -91,6 +91,7 @@ pub(crate) fn state() -> State {
     s.window_h = 1080.0;
     s.mouse = (-1000.0, -1000.0);
     s.event_clock = Some(1_797_087_600 - 8_040);
+    s.season_date = Some((6, 1));
     s
 }
 
