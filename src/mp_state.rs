@@ -849,6 +849,17 @@ impl State {
         }
     }
 
+    fn load_room_track(
+        &mut self,
+        entry: usize,
+        rate: f64,
+        mods: Mods,
+        last_man: bool,
+    ) -> Job<Loaded> {
+        let keep_pitch = last_man || self.cfg.rate_keep_pitch;
+        self.load(entry, (rate, keep_pitch), mods, true, None)
+    }
+
     pub(super) fn prepare_room_map(
         &mut self,
         map: net::MapInfo,
@@ -866,7 +877,9 @@ impl State {
                 let i = s
                     .difficulty
                     .filter(|d| {
-                        map.freestyle && library::freestyle_choices(&self.library, host).contains(d)
+                        event.is_none()
+                            && map.freestyle
+                            && library::freestyle_choices(&self.library, host).contains(d)
                     })
                     .unwrap_or(host);
                 self.stop_audio();
@@ -875,7 +888,7 @@ impl State {
                 }
                 self.picking_lobby_map = false;
                 self.preview.show_background_for(&self.library[i]);
-                let mods = if multiplayer::host_picks_mods(&map) {
+                let mods = if event.is_some() || multiplayer::host_picks_mods(&map) {
                     Mods::from_list(&map.mods).playable()
                 } else {
                     Mods::from_list(&map.mods)
@@ -883,7 +896,7 @@ impl State {
                         .shared()
                         .plus(self.cfg.mods.free())
                 };
-                let rx = self.load_with(i, map.rate, mods);
+                let rx = self.load_room_track(i, map.rate, mods, event.is_some());
                 let mut waiting = MpWait::scene(rx, i, map.from, map.defense.is_some(), event);
                 if let (Some(card), Some(old)) = (
                     waiting.screen_mut::<MpWait>(),
@@ -1044,7 +1057,8 @@ impl State {
                 match find_map(&self.library, &map) {
                     Some(i) => {
                         let start = s.client.local_instant(at);
-                        let focus = if s.last_man.is_some() {
+                        let last_man = s.last_man.is_some();
+                        let focus = if last_man {
                             None
                         } else {
                             players.first().map(|player| player.0)
@@ -1052,7 +1066,7 @@ impl State {
                         self.stop_audio();
                         self.preview.show_background_for(&self.library[i]);
                         let mods = Mods::from_list(&map.mods);
-                        let rx = self.load_with(i, map.rate, mods);
+                        let rx = self.load_room_track(i, map.rate, mods, last_man);
                         self.scene = Spectate::scene(Box::new(SpectateView {
                             rx,
                             loaded: None,

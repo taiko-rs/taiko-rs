@@ -452,7 +452,7 @@ impl Screen for Spectate {
                     .and_then(|s| s.players.iter().find(|p| p.id == *id))
                     .map(|p| Mods::from_list(&p.mods).free())
                     .unwrap_or(Mods::NONE);
-                let mut mods = if crate::multiplayer::host_picks_mods(&v.map) {
+                let mut mods = if last_man || crate::multiplayer::host_picks_mods(&v.map) {
                     v.mods
                 } else {
                     v.mods.shared().plus(own)
@@ -472,7 +472,7 @@ impl Screen for Spectate {
                         mods,
                         v.map.seed.unwrap_or(0),
                     )
-                    .with_settings(&crate::game::settings()),
+                    .with_settings(&multiplayer::room_settings(last_man)),
                 );
                 use_mod_settings(&mut g, &v.map);
                 if let Some(d) = v.map.defense {
@@ -527,7 +527,11 @@ impl Screen for Spectate {
                 tr!("joining the match..."),
             );
         }
-        let scroll = state.cfg.scroll_speed;
+        let scroll = if event_room.is_some() {
+            last_man::SCROLL_SPEED
+        } else {
+            state.cfg.scroll_speed
+        };
         for (id, g) in &mut v.games {
             if alive
                 .as_ref()
