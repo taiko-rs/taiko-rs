@@ -1426,6 +1426,7 @@ fn room_msg(map: Option<net::MapInfo>, in_match: bool) -> ServerMsg {
 fn a_guest_plays_a_whole_match() {
     let room = FakeRoom::new();
     let (mut s, _songs, mut now) = guest("mp-match", maps::basics(), &room);
+    s.cfg.scroll_speed = 1.9;
     let mut log = String::new();
     let map = lobby_map(&s);
     room.send(&room_msg(Some(map.clone()), false));
@@ -1459,6 +1460,7 @@ fn a_guest_plays_a_whole_match() {
         wait_for(&mut s, &mut now, |s| scene_name(s) == "MpPlay"),
         "the match starts"
     );
+    assert_eq!(harness::game(&s).unwrap().scroll_speed(), 1.9);
     let _ = writeln!(log, "start: {}", scene_name(&s));
     let beatmap = harness::game(&s).unwrap().map().clone();
     let presses = maps::presses(&beatmap, Player::Perfect);
@@ -5958,6 +5960,7 @@ fn a_last_man_round_plays_at_its_own_rate_and_mods_whatever_song_select_holds() 
     config.rate = 1.4;
     config.mods.toggle(mods::Mod::Hidden);
     config.scroll_speed = 1.7;
+    config.od_override = 17.0;
     let mut s = state_with(config, songs.entries());
     let mut now = Instant::now();
     ready(&mut s, &mut now);
@@ -5967,7 +5970,10 @@ fn a_last_man_round_plays_at_its_own_rate_and_mods_whatever_song_select_holds() 
     let game = harness::game(&s).unwrap();
     assert_eq!(game.rate(), 1.0);
     assert_eq!(game.mods().list(), ["AH"]);
-    assert_eq!(game.scroll_speed(), 1.7);
+    assert_eq!(game.scroll_speed(), 1.0);
+    assert_eq!(game.od_override(), od_override::DEFAULT);
+    assert_eq!(s.cfg.scroll_speed, 1.7);
+    assert_eq!(s.cfg.od_override, 17.0);
 }
 
 #[test]
