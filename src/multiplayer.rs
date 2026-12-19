@@ -4071,6 +4071,17 @@ pub(crate) fn mod_settings(mods: Mods) -> (Option<String>, Option<String>) {
     (universes, shapes)
 }
 
+pub(crate) fn room_settings(last_man: bool) -> crate::game::Settings {
+    if last_man {
+        crate::game::Settings {
+            log: crate::audiolog::sink(),
+            ..Default::default()
+        }
+    } else {
+        crate::game::settings()
+    }
+}
+
 pub(crate) fn use_mod_settings(game: &mut Game, map: &net::MapInfo) {
     game.use_mod_settings(
         map.multiverse.as_deref().map(multiverse::parse),
