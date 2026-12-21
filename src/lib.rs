@@ -158,7 +158,9 @@ mod wanted_charts;
 mod wayland_dnd;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
@@ -1690,27 +1692,6 @@ impl State {
                 tr!("skins go in {dir}", "スキンは{dir}に置きます", "скины кладутся в {dir}"; [] [dir]),
             );
         }
-    }
-
-    fn append_maps(&mut self, fresh: Vec<Entry>) {
-        let start = self.library.len();
-        self.library.extend(fresh);
-        self.library_indices.extend(&self.library, start);
-        self.journey.invalidate_library_index();
-        self.apply_cached_statuses();
-        self.status_sweep_due = Some(Instant::now() + Duration::from_secs(10));
-        if let Some(info) = &self.mapinfo {
-            info.extend(
-                self.library[start..]
-                    .iter()
-                    .enumerate()
-                    .map(|(k, e)| (start + k, e.path.clone(), e.modified, e.size))
-                    .collect(),
-            );
-            self.mapinfo_sorted = false;
-        }
-        self.list_collections();
-        self.select.refilter(&self.library);
     }
 
     fn file_drag(&mut self, drag: FileDrag) {
