@@ -42,13 +42,16 @@ env:
 
 jobs:
   desktop:
-    name: Desktop (${{ matrix.os }})
+    name: Desktop (${{ matrix.os }})${{ matrix.shard && format(' {0}/2', matrix.shard) || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((inputs.linux_only || (github.event_name == 'pull_request' && github.base_ref == 'dev')) && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-latest", "macos-latest"]') }}
+        include: >-
+          ${{ fromJSON((inputs.linux_only || (github.event_name == 'pull_request' && github.base_ref == 'dev'))
+            && '[{"os":"ubuntu-24.04"}]'
+            || '[{"os":"ubuntu-24.04"}, {"os":"macos-latest"}, {"os":"windows-latest","shard":1}, {"os":"windows-latest","shard":2}]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,16 +63,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: pre-merge-desktop
-          save-if: ${{ github.event_name == 'push' && !inputs.ref }}
+          save-if: ${{ github.event_name == 'push' && !inputs.ref && matrix.shard != 2 }}
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang pkg-config libasound2-dev libpipewire-0.3-dev libudev-dev
 
       - name: Build application and test binaries
+        if: matrix.shard != 2
         run: cargo build --profile ci-test --locked --all-targets
 
       - name: Lint
+        if: matrix.shard != 2
         run: cargo clippy --profile ci-test --locked --all-targets -- -D warnings
 
       - uses: taiki-e/install-action@v2
@@ -79,17 +84,20 @@ jobs:
       # The client regression suite (docs/regression-tests.md) on its own, so a failure is
       # named as one; the full run below skips it. Each test runs in its own process.
       - name: Client regression suite
-        run: "cargo nextest run --cargo-profile ci-test --locked --lib --no-fail-fast regression::"
+        run: >-
+          cargo nextest run --cargo-profile ci-test --locked --lib --no-fail-fast
+          ${{ matrix.shard && format('--partition hash:{0}/2', matrix.shard) || '' }} regression::
 
       - name: Upload changed golden output
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: regression-snapshots-${{ matrix.os }}
+          name: regression-snapshots-${{ matrix.os }}-${{ strategy.job-index }}
           path: src/regression/snapshots/*.snap.new
           if-no-files-found: ignore
 
       - name: Run prebuilt tests
+        if: matrix.shard != 2
         run: "cargo nextest run --cargo-profile ci-test --locked --all-targets --no-fail-fast -- --skip regression::"
 
   android:

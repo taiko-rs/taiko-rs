@@ -16,11 +16,14 @@ New commits cancel the previous run for the same pull request.
 
 ## Build reuse
 
-Each desktop job uses one runner, target directory, and `ci-test` profile for all
-three steps. `cargo build --all-targets` compiles the application and test binaries once.
-Clippy then analyzes the source, and `cargo nextest run --all-targets` executes the
-already-built test binaries, each test in its own process. Clippy still needs its own
-compiler analysis; it cannot lint an executable.
+Linux, macOS and the first Windows job build all targets once with the `ci-test` profile.
+Clippy analyzes the source and nextest runs the built tests in separate processes.
+
+Windows splits `regression::` across two parallel runners with nextest's
+`--partition hash:1/2` and `--partition hash:2/2`. The second runner restores the same
+dependency cache and builds only the library tests. The first runs Clippy, executes the
+non-regression tests and saves the cache on pushes. Both partitions must pass the
+`Pre-merge checks` gate. Linux and macOS each run the entire suite.
 
 The client is a Cargo workspace: the game (`.`) and the crates split out of it
 (`crates/taiko-logic`, the rules with no window, GPU, sound or network; `crates/taiko-proto`,
