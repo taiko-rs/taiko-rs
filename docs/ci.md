@@ -35,12 +35,19 @@ The CI profile keeps debug assertions and unwinding enabled, omits debug symbols
 incremental data, and optimizes dependencies. Using the same panic strategy for application
 and test targets avoids building dependencies again for tests.
 
-The `Release build` workflow runs on pushes to the main/dev branches and manual dispatch,
-not on pull requests. Production release optimization, desktop packaging, and installer
-checks happen there, so PRs do not repeat the same tests/builds in two workflows. It runs no
-tests: Pre-merge ran them before the merge. The installer checks (`linux-install-check`,
-`macos-install-check`) run on stable only; dev's `dev-build` is published from the four
-builds alone.
+## Release and installer checks
+
+`Release build` packages pushes to stable and dev, and supports manual dispatch.
+Stable publication requires all four builds and the installer checks. The Windows
+build tests its installer. The Apple Silicon runner tests the universal archive
+immediately after packaging it. A separate Intel Mac tests the same archive.
+Linux tests its archive on a fresh runner. Dev publishes after the four builds.
+
+After a successful stable release, `Published installer checks` runs the public
+install commands on fresh Windows, Linux and macOS runners. Each job checks that
+`latest` still points to the triggering release commit and fetches the installer
+script at that commit. A failure here requires investigation even though the
+release is already public.
 
 ## Build caches
 
