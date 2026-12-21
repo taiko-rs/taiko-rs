@@ -261,6 +261,58 @@ fn online_journey_uses_the_recommended_file_instead_of_an_old_local_difficulty()
     let current_path = folder.join("current.osu");
     std::fs::write(&current_path, &current).unwrap();
 
+    let playing = play_online_recommendation(&songs, &recommended);
+    assert_eq!(
+        playing, current_path,
+        "the same set and difficulty name cannot substitute an older file"
+    );
+    assert_eq!(
+        download::md5_hex(&std::fs::read(&playing).unwrap()),
+        recommended.md5
+    );
+    assert!(
+        songs.paths[0].is_file(),
+        "the player's old copy is preserved"
+    );
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn online_journey_plays_the_custom_chart_by_hash_and_rejects_an_older_revision() {
+    let songs = Songs::new("journey-custom", &maps::all()[..1]);
+    let current = chart_as(&songs.paths[0], "Custom Journey", "Oni");
+    let hash = net::map_hash(current.as_bytes());
+    let set = download::SetInfo {
+        id: 991131 + std::process::id(),
+        title: "Custom Journey".into(),
+        artist: "Artist".into(),
+        custom: Some(Default::default()),
+        ..Default::default()
+    };
+    let custom_id = set.id;
+    let mut recommended = item(&set.title, "Oni", custom_id);
+    recommended.set_id = None;
+    recommended.custom_id = Some(custom_id);
+    recommended.map_hash = Some(hash);
+    recommended.md5 = format!("{custom_id:016x}{hash:016x}");
+
+    let folder = config::journey_cache_dir().join(set.folder_name());
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("Oni.tko");
+    std::fs::write(&path, &current).unwrap();
+    let archive = custom::preview_archive(&set);
+    std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
+    std::fs::write(&archive, download::pack_folder(&folder).unwrap()).unwrap();
+    std::fs::write(&path, format!("{current}\n// older revision\n")).unwrap();
+
+    let playing = play_online_recommendation(&songs, &recommended);
+    assert_eq!(playing, path);
+    assert_eq!(std::fs::read_to_string(playing).unwrap(), current);
+    let _ = std::fs::remove_dir_all(archive.parent().unwrap());
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+fn play_online_recommendation(songs: &Songs, recommended: &online::JourneyItem) -> PathBuf {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let reply = online::Reply::Journey(online::JourneyBatch {
@@ -294,26 +346,20 @@ fn online_journey_uses_the_recommended_file_instead_of_an_old_local_difficulty()
     s.journey_supported = true;
     s.click(hit::Hit::JourneyButton, None);
     frames_until(&mut s, &mut now, |s| {
-        s.journey.current().is_some_and(|q| q.source.is_ready())
+        s.journey
+            .current()
+            .is_some_and(|q| q.source.is_ready() || matches!(q.source, MapSource::Failed(_)))
     });
     server.join().unwrap();
+    if let MapSource::Failed(error) = &s.journey.current().unwrap().source {
+        panic!("Journey failed to prepare the recommended chart: {error}");
+    }
     assert!(s.journey.current().unwrap().source.is_ready());
     press(&mut s, KeyCode::Enter, now);
     let playing = s.scene.screen().unwrap().map_entry().unwrap();
-    assert_eq!(
-        s.library[playing].path, current_path,
-        "the same set and difficulty name cannot substitute an older file"
-    );
-    assert_eq!(
-        download::md5_hex(&std::fs::read(&s.library[playing].path).unwrap()),
-        recommended.md5
-    );
-    assert!(
-        songs.paths[0].is_file(),
-        "the player's old copy is preserved"
-    );
+    let path = s.library[playing].path.clone();
     s.journey.stop();
-    let _ = std::fs::remove_dir_all(folder);
+    path
 }
 
 #[test]
