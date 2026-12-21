@@ -1033,6 +1033,10 @@ fn library_candidates(item: &JourneyItem, library: &[Entry]) -> Vec<PathBuf> {
 }
 
 fn expected_md5(item: &JourneyItem) -> Option<&str> {
+    // Custom recommendations use the set ID and map hash as a 32-digit key in the md5 field.
+    if item.custom_id.is_some() && item.map_hash.is_some() {
+        return None;
+    }
     let md5 = item.md5.as_str();
     (md5.len() == 32 && md5.bytes().all(|b| b.is_ascii_hexdigit())).then_some(md5)
 }
