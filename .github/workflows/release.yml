@@ -138,6 +138,10 @@ jobs:
       - name: Build and package
         run: macos/package.sh
 
+      - name: Test installation on Apple Silicon
+        if: github.ref == 'refs/heads/worktree-taiko-client'
+        run: sh .github/scripts/check-macos-install.sh
+
       - uses: actions/upload-artifact@v4
         with:
           name: macos
@@ -211,34 +215,17 @@ jobs:
           sh install.sh --uninstall
           test ! -e ~/.local/bin/taiko-rs
 
-  # install.sh against the archive just built, on both of the binary's architectures, before
-  # anything is published. Starting it writes the settings, which proves it runs (the runner may
-  # have no GPU, so it may exit right after). Stable only, like linux-install-check.
   macos-install-check:
     needs: macos
     if: github.ref == 'refs/heads/worktree-taiko-client'
-    strategy:
-      matrix:
-        os: [macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: macos
-      - name: Install from the build
-        run: |
-          TAIKO_RS_URL="file://$PWD/taiko-rs-macos.tar.gz" sh install.sh --no-launch
-          app=/Applications/taiko-rs.app
-          codesign --verify --strict "$app"
-          "$app/Contents/MacOS/taiko-rs" --help
-          "$app/Contents/MacOS/taiko-rs" &
-          pid=$!
-          sleep 8
-          kill "$pid" 2>/dev/null || true
-          test -f ~/.config/taiko-rs/config.txt
-          sh install.sh --uninstall
-          test ! -e "$app"
+      - name: Test installation on Intel
+        run: sh .github/scripts/check-macos-install.sh
 
   publish:
     needs: [windows, linux, linux-install-check, macos, macos-install-check, android]
