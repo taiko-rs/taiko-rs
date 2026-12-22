@@ -151,6 +151,7 @@ fn status_heading(code: u8) -> (&'static str, u32) {
         APPROVED => ("Approved", 0x6ecb63),
         QUALIFIED => ("Qualified", 0x4fb4ff),
         LOVED => ("Loved", 0xff66aa),
+        LOVED_HERE => ("Loved here", 0xff66aa),
         PENDING | GRAVEYARD => ("Pending / Graveyard", 0xb0a06a),
         NOT_SUBMITTED => ("Not submitted", 0x8a8aa0),
         CUSTOM => ("taiko.rs custom", 0x9b6cff),
@@ -420,7 +421,7 @@ impl Select {
             return crate::search::NOT_SUBMITTED;
         }
         match e.set_id() {
-            Some(_) if loved_here(&self.server_loved, e) => crate::search::LOVED,
+            Some(_) if loved_here(&self.server_loved, e) => crate::search::LOVED_HERE,
             set => self
                 .status
                 .get(&e.path)

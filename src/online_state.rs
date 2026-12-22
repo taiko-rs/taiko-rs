@@ -246,6 +246,7 @@ impl State {
                     genre_id: None,
                     language_id: None,
                     custom: None,
+                    ..download::SetInfo::default()
                 });
                 if let Some(l) = &mut self.score_link {
                     l.downloading = Some(Instant::now());
@@ -2478,6 +2479,7 @@ impl State {
             genre_id: None,
             language_id: None,
             custom: None,
+            ..download::SetInfo::default()
         };
         self.toast(format!("updating {} - {}...", set.artist, set.title));
         self.select.updates.insert(id, ui::SetUpdate::Updating);

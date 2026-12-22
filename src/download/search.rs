@@ -39,6 +39,12 @@ struct ApiSet {
     genre_id: Option<u8>,
     #[serde(default)]
     language_id: Option<u8>,
+    #[serde(default)]
+    tags: String,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    bpm: f32,
 }
 
 #[derive(Deserialize)]
@@ -53,6 +59,14 @@ struct ApiMap {
     mode: Option<String>,
     #[serde(default)]
     difficulty_rating: f32,
+    #[serde(default)]
+    bpm: Option<f32>,
+    #[serde(default)]
+    accuracy: f32,
+    #[serde(default)]
+    drain: f32,
+    #[serde(default)]
+    total_length: u32,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +88,10 @@ fn collect_taiko_sets(sets: Vec<ApiSet>) -> (Vec<SetInfo>, usize) {
                     id: b.id,
                     version: b.version.clone(),
                     stars: b.difficulty_rating,
+                    bpm: b.bpm.unwrap_or(s.bpm),
+                    od: b.accuracy,
+                    hp: b.drain,
+                    length_s: b.total_length,
                 })
                 .collect();
             diffs.sort_by(|a, b| a.stars.total_cmp(&b.stars));
@@ -90,6 +108,8 @@ fn collect_taiko_sets(sets: Vec<ApiSet>) -> (Vec<SetInfo>, usize) {
                 ranked_date: s.ranked_date.unwrap_or_default(),
                 genre_id: s.genre_id,
                 language_id: s.language_id,
+                tags: s.tags,
+                source: s.source,
                 custom: None,
             })
         })
@@ -164,6 +184,19 @@ fn nekoha_status(status: i32) -> Option<&'static str> {
 pub const PAGE: usize = 50;
 const NEKOHA_PAGE: usize = 100;
 
+fn build_mirror_query(parsed: &crate::search::Query, server_filter: bool) -> String {
+    let text = parsed.remote_text();
+    if server_filter && let Some(expr) = parsed.meilisearch_filter() {
+        if text.is_empty() {
+            format!("[{expr}]")
+        } else {
+            format!("{text} [{expr}]")
+        }
+    } else {
+        text
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn search_status_from(
     agent: &ureq::Agent,
@@ -176,20 +209,35 @@ pub(crate) fn search_status_from(
     page: usize,
 ) -> Result<(Vec<SetInfo>, bool), String> {
     let (sort, desc) = sort;
+    let parsed = crate::search::Query::parse(query);
+    let want_genre_lang = !filter.is_any();
+    let want_server_filter = parsed.meilisearch_filter().is_some();
     let names: Vec<&str> = mirrors.iter().map(|m| m.name).collect();
     let mut order = router
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .ordered(&names, Instant::now());
-    if !filter.is_any() {
+    if want_genre_lang || want_server_filter {
         order.sort_by_key(|&idx| {
-            !matches!(
-                mirrors[idx].search_style,
+            let (has_gl, has_sf) = match mirrors[idx].search_style {
                 SearchStyle::V2 {
-                    server_genre_lang: true,
+                    server_genre_lang,
+                    server_filter,
                     ..
-                }
-            )
+                } => (server_genre_lang, server_filter),
+                SearchStyle::Nekoha => (false, false),
+            };
+            match (want_server_filter, want_genre_lang) {
+                (true, true) => match (has_sf, has_gl) {
+                    (true, true) => 0u8,
+                    (true, false) => 1,
+                    (false, true) => 2,
+                    (false, false) => 3,
+                },
+                (true, false) => u8::from(!has_sf),
+                (false, true) => u8::from(!has_gl),
+                (false, false) => 0,
+            }
         });
     }
     let mut errors = Vec::new();
@@ -202,11 +250,13 @@ pub(crate) fn search_status_from(
                 amount_key,
                 server_sort,
                 server_genre_lang,
+                server_filter,
             } => {
+                let q = build_mirror_query(&parsed, server_filter);
                 let mut req = agent
                     .get(m.search)
                     .header("User-Agent", USER_AGENT)
-                    .query(query_key, query)
+                    .query(query_key, &q)
                     .query("mode", "1")
                     .query(amount_key, PAGE.to_string())
                     .query("offset", (page * PAGE).to_string());
@@ -231,13 +281,14 @@ pub(crate) fn search_status_from(
             }
             SearchStyle::Nekoha => {
                 // Nekoha returns fixed 100-set pages; slice out the 50-set window matching V2 pagination.
+                let q = parsed.remote_text();
                 let mut req = agent
                     .get(m.search)
                     .header("User-Agent", USER_AGENT)
                     .query("mode", "taiko")
                     .query("page", nekoha_page(page).0.to_string());
-                if !query.trim().is_empty() {
-                    req = req.query("q", query);
+                if !q.trim().is_empty() {
+                    req = req.query("q", &q);
                 }
                 if let Some(st) = status.and_then(nekoha_status) {
                     req = req.query("status", st);
@@ -276,6 +327,9 @@ pub(crate) fn search_status_from(
                 }
                 if !filter.is_any() && !server_filtered {
                     sets.retain(|s| filter.matches(s));
+                }
+                if parsed.has_filters() {
+                    sets.retain(|s| matches_set(s, &parsed, false, false));
                 }
                 return Ok((sets, count >= page_size));
             }
@@ -650,18 +704,63 @@ fn mirror_set(
     Err(errors.join("; "))
 }
 
+pub(crate) fn matches_set(
+    set: &SetInfo,
+    query: &crate::search::Query,
+    is_loved_here: bool,
+    is_epic: bool,
+) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let status = if let Some(custom) = &set.custom {
+        if custom.approved {
+            crate::search::CUSTOM_APPROVED
+        } else {
+            crate::search::CUSTOM
+        }
+    } else if is_loved_here {
+        crate::search::LOVED_HERE
+    } else {
+        crate::search::status_code(&set.status).unwrap_or(crate::search::UNKNOWN)
+    };
+    let check_diff = |d: Option<&Diff>| -> bool {
+        let version = d.map(|d| d.version.as_str()).unwrap_or("");
+        let meta = crate::beatmap::Meta {
+            artist: set.artist.clone(),
+            title: set.title.clone(),
+            creator: set.creator.clone(),
+            version: version.to_string(),
+            tags: set.tags.clone(),
+            source: set.source.clone(),
+            od: d.map_or(0.0, |d| f64::from(d.od)),
+            hp: d.map_or(0.0, |d| f64::from(d.hp)),
+            set_id: Some(set.id),
+            beatmap_id: d.and_then(|d| (d.id > 0 && set.custom.is_none()).then_some(d.id)),
+            ..crate::beatmap::Meta::default()
+        };
+        let label = format!("{} - {} [{}]", set.artist, set.title, version);
+        let text = crate::search::Text::new(&meta, &label);
+        let facts = crate::search::Facts {
+            stars: d.and_then(|d| (d.stars > 0.0).then_some(f64::from(d.stars))),
+            length_s: d.and_then(|d| (d.length_s > 0).then_some(f64::from(d.length_s))),
+            bpm: d.and_then(|d| (d.bpm > 0.0).then_some(f64::from(d.bpm))),
+            played_days: None,
+            status,
+            epic: is_epic,
+        };
+        query.matches_text(&meta, &text, &facts)
+    };
+    if set.diffs.is_empty() {
+        check_diff(None)
+    } else {
+        set.diffs.iter().any(|d| check_diff(Some(d)))
+    }
+}
+
 pub(super) fn matches_query(set: &SetInfo, query: &str) -> bool {
-    let haystack = std::iter::once(set.artist.as_str())
-        .chain([set.title.as_str(), set.creator.as_str()])
-        .chain(set.diffs.iter().map(|d| d.version.as_str()))
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
-    let id = set.id.to_string();
-    query
-        .to_lowercase()
-        .split_whitespace()
-        .all(|word| word == id || haystack.contains(word))
+    let parsed = crate::search::Query::parse(query);
+    matches_set(set, &parsed, true, false)
 }
 
 pub fn sort_sets(sets: &mut [SetInfo], sort: SortKey, desc: bool) {

@@ -630,6 +630,7 @@ fn a_loved_here_search_matches_every_word_anywhere_or_the_set_id() {
             id: 1,
             version: "Inner Oni".into(),
             stars: 6.0,
+            ..Diff::default()
         }],
         ..SetInfo::default()
     };
@@ -1470,4 +1471,78 @@ fn genre_and_language_filters_parse_and_filter_sets() {
     };
     assert!(!english_metal.matches(&sets[0]));
     assert!(english_metal.matches(&sets[1]));
+}
+
+#[test]
+fn matches_set_applies_numeric_text_and_status_filters_per_diff() {
+    let osu_set = SetInfo {
+        id: 1164599,
+        artist: "Camellia".into(),
+        title: "Feelin Sky".into(),
+        creator: "Mapper".into(),
+        status: "ranked".into(),
+        tags: "speedcore electronic".into(),
+        diffs: vec![
+            Diff {
+                id: 10,
+                version: "Muzukashii".into(),
+                stars: 3.5,
+                bpm: 200.0,
+                od: 9.0,
+                hp: 5.0,
+                length_s: 140,
+            },
+            Diff {
+                id: 11,
+                version: "Inner Oni".into(),
+                stars: 7.2,
+                bpm: 200.0,
+                od: 6.0,
+                hp: 7.0,
+                length_s: 140,
+            },
+        ],
+        ..SetInfo::default()
+    };
+    let check = |q: &str, lh: bool, epic: bool| {
+        super::search::matches_set(&osu_set, &crate::search::Query::parse(q), lh, epic)
+    };
+    assert!(check("stars>7 bpm>=200 length<2:30", false, false));
+    assert!(check("od=9 stars<4", false, false));
+    // Must match on one difficulty, not split across two different difficulties.
+    assert!(!check("stars>7 od>=9", false, false));
+    assert!(check("creator=map tag=speedcore", false, false));
+    assert!(check("status=lh", true, false));
+    assert!(!check("status=loved", true, false));
+    assert!(check("status=epic status=lh", true, true));
+
+    let custom_approved = SetInfo {
+        id: 42,
+        artist: "Artist".into(),
+        title: "Custom Song".into(),
+        creator: "Author".into(),
+        status: "custom approved".into(),
+        diffs: vec![Diff {
+            id: 1,
+            version: "Oni".into(),
+            ..Diff::default()
+        }],
+        custom: Some(CustomSet {
+            approved: true,
+            ..CustomSet::default()
+        }),
+        ..SetInfo::default()
+    };
+    assert!(super::search::matches_set(
+        &custom_approved,
+        &crate::search::Query::parse("status=ca"),
+        false,
+        false
+    ));
+    assert!(!super::search::matches_set(
+        &custom_approved,
+        &crate::search::Query::parse("status=custom_unapproved"),
+        false,
+        false
+    ));
 }

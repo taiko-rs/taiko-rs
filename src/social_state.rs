@@ -100,6 +100,7 @@ impl State {
                     genre_id: None,
                     language_id: None,
                     custom: None,
+                    ..download::SetInfo::default()
                 });
                 self.toast(download::download_text(None));
             }

@@ -29,6 +29,7 @@ pub(crate) use jobs::{download_text, fetch_set, lobby_set, map_download};
 pub use media::{CLIP_PREFIX, clip_in, cover_name, covers_dir, fetch_cover, fetch_preview};
 #[cfg(test)]
 pub(crate) use mirrors::mirror_cooling;
+pub(crate) use search::matches_set;
 pub use search::{loved_here, search, set_by_id, set_status, sort_sets};
 pub use types::{Category, CustomSet, Diff, OsuGenre, OsuLanguage, SearchFilter, SetInfo, SortKey};
 

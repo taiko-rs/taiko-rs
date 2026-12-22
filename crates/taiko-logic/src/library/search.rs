@@ -9,6 +9,8 @@ pub const LOVED: u8 = 7;
 pub const CUSTOM: u8 = 8;
 pub const CUSTOM_APPROVED: u8 = 9;
 pub const TJA: u8 = 10;
+/// An osu! map loved on the taiko.rs server (distinct from osu!'s `LOVED`).
+pub const LOVED_HERE: u8 = 11;
 
 pub fn status_code(name: &str) -> Option<u8> {
     Some(match name {
@@ -184,11 +186,21 @@ fn length(s: &str) -> Option<(f64, f64)> {
 }
 
 fn statuses(s: &str) -> Option<Vec<u8>> {
-    let names: [(&str, &[u8]); 12] = [
+    let s = s.replace([' ', '_', '-'], "");
+    if s.is_empty() {
+        return None;
+    }
+    match s.as_str() {
+        "lh" => return Some(vec![LOVED_HERE]),
+        "ca" => return Some(vec![CUSTOM_APPROVED]),
+        _ => {}
+    }
+    let names: [(&str, &[u8]); 14] = [
         ("ranked", &[RANKED]),
         ("approved", &[APPROVED]),
         ("qualified", &[QUALIFIED]),
         ("loved", &[LOVED]),
+        ("lovedhere", &[LOVED_HERE]),
         ("pending", &[PENDING]),
         ("wip", &[PENDING]),
         // osu!.db can't tell graveyard from pending.
@@ -197,12 +209,9 @@ fn statuses(s: &str) -> Option<Vec<u8>> {
         ("unknown", &[UNKNOWN]),
         ("custom", &[CUSTOM, CUSTOM_APPROVED]),
         ("customapproved", &[CUSTOM_APPROVED]),
+        ("customunapproved", &[CUSTOM]),
         ("tja", &[TJA]),
     ];
-    let s = s.replace([' ', '_', '-'], "");
-    if s.is_empty() {
-        return None;
-    }
     names
         .iter()
         .find(|(name, _)| name.starts_with(&s))
@@ -316,7 +325,149 @@ impl Text {
     }
 }
 
+fn fmt_filter_num(v: f64) -> String {
+    let rounded = (v * 1_000_000.0).round() / 1_000_000.0;
+    let s = format!("{rounded:.6}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() || s == "-0" {
+        "0".to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+fn is_filter_key(key: &str) -> bool {
+    matches!(
+        key.to_lowercase().as_str(),
+        "star"
+            | "stars"
+            | "sr"
+            | "od"
+            | "hp"
+            | "bpm"
+            | "length"
+            | "len"
+            | "played"
+            | "id"
+            | "bid"
+            | "beatmapid"
+            | "mapid"
+            | "set"
+            | "setid"
+            | "sid"
+            | "beatmapset"
+            | "beatmapsetid"
+            | "status"
+            | "creator"
+            | "mapper"
+            | "author"
+            | "artist"
+            | "title"
+            | "diff"
+            | "version"
+            | "tag"
+            | "tags"
+            | "source"
+            | "collection"
+            | "col"
+    )
+}
+
 impl Query {
+    /// Whether `raw` ends with an incomplete filter token like `star>`, `od=`, or `status=`
+    /// (typing in progress, before a value has been entered).
+    pub fn has_incomplete_filter(raw: &str) -> bool {
+        let Some(last) = tokens(raw).pop() else {
+            return false;
+        };
+        let Some((key, _, value)) = split(&last) else {
+            return false;
+        };
+        value.is_empty() && is_filter_key(key)
+    }
+
+    /// Plain text terms to send to a remote search API: bare words plus positive text-field values
+    /// (`artist=`, `title=`, `creator=`, `diff=`, `tag=`, `source=`).
+    pub fn remote_text(&self) -> String {
+        let mut parts: Vec<&str> = self.words.iter().map(String::as_str).collect();
+        for c in &self.conds {
+            if let Cond::Text {
+                negated: false,
+                value,
+                ..
+            } = c
+            {
+                parts.push(value.as_str());
+            }
+        }
+        parts.join(" ")
+    }
+
+    /// Whether the query has any parsed filter condition beyond plain words.
+    pub fn has_filters(&self) -> bool {
+        !self.conds.is_empty()
+    }
+
+    /// Meilisearch filter expression (without outer brackets) for osu! mirrors that support
+    /// `[...]` bracket filtering (`osu.direct`, `mirror.hinamizawa.ai`).
+    pub fn meilisearch_filter(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        for c in &self.conds {
+            let Cond::Num {
+                key,
+                op,
+                value,
+                tolerance,
+            } = c
+            else {
+                continue;
+            };
+            let field = match key {
+                Num::Stars => "beatmaps.difficulty_rating",
+                Num::Od => "beatmaps.accuracy",
+                Num::Hp => "beatmaps.drain",
+                Num::Bpm => "beatmaps.bpm",
+                Num::Length => "beatmaps.total_length",
+                Num::SetId => "id",
+                Num::BeatmapId | Num::Played => continue,
+            };
+            match op {
+                Op::Gt => parts.push(format!("{field}>{}", fmt_filter_num(*value))),
+                Op::Ge => parts.push(format!("{field}>={}", fmt_filter_num(*value))),
+                Op::Lt => parts.push(format!("{field}<{}", fmt_filter_num(*value))),
+                Op::Le => parts.push(format!("{field}<={}", fmt_filter_num(*value))),
+                Op::Eq if *key == Num::SetId => parts.push(format!("{field}={}", *value as u64)),
+                Op::Eq => {
+                    let lo = (value - tolerance).max(0.0);
+                    let hi = value + tolerance;
+                    parts.push(format!(
+                        "{field}>={} AND {field}<={}",
+                        fmt_filter_num(lo),
+                        fmt_filter_num(hi)
+                    ));
+                }
+                Op::Ne if *key == Num::SetId => parts.push(format!("{field}!={}", *value as u64)),
+                Op::Ne => {}
+            }
+        }
+        (!parts.is_empty()).then(|| parts.join(" AND "))
+    }
+
+    /// Positive `status=` target codes in the query, if any (e.g. `status=lh` -> `[LOVED_HERE]`).
+    pub fn positive_status_codes(&self) -> Option<&[u8]> {
+        self.conds.iter().find_map(|c| match c {
+            Cond::Status { op: Op::Eq, codes } => Some(codes.as_slice()),
+            _ => None,
+        })
+    }
+
+    /// Whether the query positively asks for `status=epic`.
+    pub fn asks_epic_positive(&self) -> bool {
+        self.conds
+            .iter()
+            .any(|c| matches!(c, Cond::Epic { negated: false }))
+    }
+
     /// Whether the query asks about the EPIC mark (`Facts::epic`): working it out for every map
     /// costs a search, so a client leaves it false when nothing asks.
     pub fn asks_epic(&self) -> bool {
@@ -459,6 +610,8 @@ impl Query {
                         let rank = |c: u8| {
                             if c == GRAVEYARD {
                                 PENDING as f64
+                            } else if c == LOVED_HERE {
+                                LOVED as f64
                             } else if c >= CUSTOM {
                                 NOT_SUBMITTED as f64
                             } else {
@@ -794,5 +947,85 @@ mod tests {
         };
         assert!(!Query::parse("sr>1").matches(&meta(), "", &analysing));
         assert!(Query::parse("sr>1").needs_info() && !Query::parse("od>1 status=r").needs_info());
+    }
+
+    #[test]
+    fn loved_and_loved_here_statuses_are_searched_separately() {
+        let osu_loved = Facts {
+            status: LOVED,
+            ..facts()
+        };
+        let loved_here = Facts {
+            status: LOVED_HERE,
+            ..facts()
+        };
+        for q in ["status=l", "status=lov", "status=loved", "status!=lh"] {
+            assert!(Query::parse(q).matches(&meta(), "", &osu_loved), "{q}");
+            assert!(!Query::parse(q).matches(&meta(), "", &loved_here), "{q}");
+        }
+        for q in [
+            "status=lh",
+            "status=loved_here",
+            "status=loved-here",
+            "status=lovedhere",
+            "status=loved_h",
+            "status!=loved",
+        ] {
+            assert!(Query::parse(q).matches(&meta(), "", &loved_here), "{q}");
+            assert!(!Query::parse(q).matches(&meta(), "", &osu_loved), "{q}");
+        }
+        assert!(Query::parse("status>=r").matches(&meta(), "", &osu_loved));
+        assert!(Query::parse("status>=r").matches(&meta(), "", &loved_here));
+    }
+
+    #[test]
+    fn custom_status_annotations_separate_approved_and_unapproved() {
+        let custom = Facts {
+            status: CUSTOM,
+            ..facts()
+        };
+        let approved = Facts {
+            status: CUSTOM_APPROVED,
+            ..facts()
+        };
+        for q in ["status=c", "status=custom"] {
+            assert!(Query::parse(q).matches(&meta(), "", &custom), "{q}");
+            assert!(Query::parse(q).matches(&meta(), "", &approved), "{q}");
+        }
+        for q in ["status=ca", "status=custom_approved", "status=custom_a"] {
+            assert!(!Query::parse(q).matches(&meta(), "", &custom), "{q}");
+            assert!(Query::parse(q).matches(&meta(), "", &approved), "{q}");
+        }
+        for q in ["status=custom_unapproved", "status=custom_u"] {
+            assert!(Query::parse(q).matches(&meta(), "", &custom), "{q}");
+            assert!(!Query::parse(q).matches(&meta(), "", &approved), "{q}");
+        }
+    }
+
+    #[test]
+    fn meilisearch_filter_and_remote_text_translate_query_for_mirrors() {
+        let q = Query::parse("Camellia stars>5 bpm>=180 od=8 length<2:30");
+        assert_eq!(q.remote_text(), "camellia");
+        assert_eq!(
+            q.meilisearch_filter().as_deref(),
+            Some(
+                "beatmaps.difficulty_rating>5 AND beatmaps.bpm>=180 AND beatmaps.accuracy>=7.5 AND beatmaps.accuracy<=8.5 AND beatmaps.total_length<150"
+            )
+        );
+        let q2 = Query::parse("creator=skidooskei stars=5.2 set=1164599 hp>=6");
+        assert_eq!(q2.remote_text(), "skidooskei");
+        assert_eq!(
+            q2.meilisearch_filter().as_deref(),
+            Some(
+                "beatmaps.difficulty_rating>=5.15 AND beatmaps.difficulty_rating<=5.25 AND id=1164599 AND beatmaps.drain>=6"
+            )
+        );
+        assert!(Query::has_incomplete_filter("star>"));
+        assert!(Query::has_incomplete_filter("camellia od="));
+        assert!(Query::has_incomplete_filter("status="));
+        assert!(Query::has_incomplete_filter("bpm<="));
+        assert!(!Query::has_incomplete_filter("star>5"));
+        assert!(!Query::has_incomplete_filter("camellia"));
+        assert!(!Query::has_incomplete_filter("unknown="));
     }
 }

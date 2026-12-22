@@ -1083,6 +1083,7 @@ fn item_to_set_info(item: &JourneyItem) -> Option<download::SetInfo> {
         genre_id: None,
         language_id: None,
         custom,
+        ..download::SetInfo::default()
     })
 }
 

@@ -857,6 +857,7 @@ fn assert_every_screen_fits() {
                     id: 0,
                     version: format!("Hyperdimensional Inner Oni {d}"),
                     stars: 6.5 + d as f32,
+                    ..download::Diff::default()
                 })
                 .collect(),
             play_count: 1_234_567,
@@ -865,6 +866,8 @@ fn assert_every_screen_fits() {
             ranked_date: "2024-01-01T00:00:00Z".into(),
             genre_id: None,
             language_id: None,
+            tags: String::new(),
+            source: String::new(),
             custom: None,
         })
         .collect();
