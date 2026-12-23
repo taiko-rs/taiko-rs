@@ -69,127 +69,194 @@ fn pause_quit_during_journey_returns_to_journey_and_exit_clears_state() {
     s.journey_go_offline();
     s.journey_pick_level(2);
     assert!(s.journey.active);
-    s.journey.in_play = true;
-
-    s.show_select();
+    press(&mut s, KeyCode::Enter, now);
+    assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
+    assert!(s.playing_journey());
+    press(&mut s, KeyCode::Escape, now);
+    now += Duration::from_millis(400);
+    frame(&mut s, now);
+    let quit = hit::Hit::PauseItem(game::PAUSE_ITEMS - 1);
+    assert!(s.hits.iter().any(|h| h.hit == quit));
+    s.click(quit, None);
+    assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Journey"));
     assert!(s.journey.active, "Pause -> Quit returns to Journey");
-    assert!(!s.journey.in_play, "show_select must clear in_play");
-    assert_eq!(s.scene.name(), "Journey");
+    assert!(!s.journey.in_play, "quitting must clear in_play");
 
-    s.exit_journey();
-    assert!(!s.journey.active, "exit_journey must stop Journey");
+    press(&mut s, KeyCode::Escape, now);
+    assert_eq!(scene_name(&s), "Select");
+    assert!(!s.journey.active);
     assert!(!s.journey.in_play);
 }
 
 #[test]
 fn results_screen_next_and_save_on_like_in_journey() {
-    let songs = Songs::new("journey-results", &maps::all());
+    let songs = Songs::new("journey-results", &[maps::basics()]);
     let mut s = state_with(harness::config(), songs.entries());
     let mut now = Instant::now();
     ready(&mut s, &mut now);
 
-    s.open_journey();
-    s.journey_go_offline();
-    s.journey_pick_level(2);
-    let step_before = s.journey.step;
-
-    let base = std::env::temp_dir().join(format!("taiko-journey-res-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
-    let cached_dir = base.join("999 Test Artist - Test Song");
-    std::fs::create_dir_all(&cached_dir).unwrap();
-    let osu_path = cached_dir.join("test.osu");
-    std::fs::copy(&s.library[0].path, &osu_path).unwrap();
-
-    let item = online::JourneyItem {
-        md5: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
-        map_hash: None,
-        set_id: Some(999),
-        custom_id: None,
-        title: "Test Song".into(),
-        artist: "Test Artist".into(),
-        creator: "Tester".into(),
-        version: s.library[0].meta.version.clone(),
-        stars: 4.5,
-        bpm: 180.0,
-        length_ms: 60_000,
-        rate: None,
-        role: "main".into(),
-        reason: "Fits your comfort level".into(),
-        scroll_velocity: 0.45,
-        profile: Default::default(),
-    };
-    s.journey.in_play = true;
-    s.journey.playing_cached = Some((cached_dir.clone(), item));
+    let name = "999 Test Artist - Test Song";
+    let (cached_dir, entry) = cached_set(
+        name,
+        &songs.paths[0],
+        "Test Song",
+        &[("test.osu", "Oni")],
+        "Oni",
+    );
+    let chart = std::fs::read(&entry.path).unwrap();
+    let mut current = item("Test Song", "Oni", 999);
+    current.md5 = download::md5_hex(&chart);
+    let next = item("Next", "Oni", 1000);
+    journey_with(
+        &mut s,
+        vec![
+            QueuedMap {
+                item: current,
+                source: MapSource::Cached {
+                    folder: cached_dir.clone(),
+                    entry: Box::new(entry),
+                },
+            },
+            QueuedMap {
+                item: next.clone(),
+                source: MapSource::Local(songs.paths[0].clone()),
+            },
+        ],
+    );
+    s.cfg.online_token = "tok".into();
     s.cfg.journey_save_to = JourneySaveTo::Osu;
-    let osu_dest = base.join("osu-songs");
-    std::fs::create_dir_all(&osu_dest).unwrap();
-    library::set_songs_folder(Some(osu_dest.clone()));
-
-    s.journey_save_current();
+    let step_before = s.journey.step;
+    press(&mut s, KeyCode::Enter, now);
+    assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Play"));
+    let presses = maps::presses(harness::game(&s).unwrap().map(), maps::Player::Perfect);
+    super::flows::play_out(&mut s, &mut now, &presses);
+    assert!(wait_for(&mut s, &mut now, |s| scene_name(s) == "Results"));
+    frame(&mut s, now);
+    assert!(s.journey.playing_cached.is_some());
+    assert!(s.hits.iter().any(|h| h.hit == hit::Hit::Key(KeyCode::KeyL)));
+    let saved = songs.dir.join(name).join("test.osu");
+    assert!(!saved.exists());
+    library::set_songs_folder(Some(songs.dir.clone()));
+    press(&mut s, KeyCode::KeyL, now);
+    library::set_songs_folder(None);
+    let results = s
+        .scene
+        .screen_as::<crate::screens::results::ResultsScreen>()
+        .unwrap();
+    assert_eq!(results.results.vote, Some(online::MapVote::Like));
     assert!(s.journey.playing_cached.is_none());
-    assert!(osu_dest.join("999 Test Artist - Test Song").is_dir());
+    assert_eq!(std::fs::read(saved).unwrap(), chart);
     assert!(!cached_dir.exists());
 
-    s.journey_next_from_results(false);
+    assert!(s.hits.iter().any(|h| h.hit == hit::Hit::JourneyNext));
+    s.click(hit::Hit::JourneyNext, None);
     assert_eq!(s.journey.step, step_before + 1);
     assert_eq!(s.scene.name(), "Journey");
+    assert_eq!(s.journey.current().unwrap().item.md5, next.md5);
+    assert_eq!(
+        s.journey.history.last().unwrap().outcome,
+        PastOutcome::Passed
+    );
+}
 
-    library::set_songs_folder(None);
-    let _ = std::fs::remove_dir_all(&base);
+struct JourneyServer {
+    listener: TcpListener,
+    items: Vec<online::JourneyItem>,
+    fetches: usize,
+    skipped: Vec<String>,
+}
+
+impl JourneyServer {
+    fn open(s: &mut State, items: Vec<online::JourneyItem>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        s.cfg.online_server = listener.local_addr().unwrap().to_string();
+        s.cfg.online_token = "tok".into();
+        s.journey_supported = true;
+        s.click(hit::Hit::JourneyButton, None);
+        Self {
+            listener,
+            items,
+            fetches: 0,
+            skipped: Vec::new(),
+        }
+    }
+
+    fn poll(&mut self) {
+        let (mut stream, _) = match self.listener.accept() {
+            Ok(pair) => pair,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
+            Err(e) => panic!("accept Journey request: {e}"),
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let line = online::read_line(&mut BufReader::new(&stream)).unwrap();
+        let request = serde_json::from_str::<online::Envelope>(&line)
+            .unwrap()
+            .request;
+        let reply = match request {
+            online::Request::JourneyNext { token, .. } => {
+                assert_eq!(token, "tok");
+                self.fetches += 1;
+                online::Reply::Journey(online::JourneyBatch {
+                    comfort_stars: 5.0,
+                    items: std::mem::take(&mut self.items),
+                    ..Default::default()
+                })
+            }
+            online::Request::JourneySkip { token, md5, .. } => {
+                assert_eq!(token, "tok");
+                self.skipped.push(md5);
+                online::Reply::Counted
+            }
+            _ => online::Reply::Error("unexpected request".into()),
+        };
+        online::write_line(&mut stream, &reply).unwrap();
+    }
+
+    fn wait_for_batch(&mut self, s: &mut State, now: &mut Instant) {
+        frames_until(s, now, |s| {
+            self.poll();
+            self.fetches > 0 && s.journey.fetching.is_none()
+        });
+        assert!(s.journey.error.is_none(), "{:?}", s.journey.error);
+    }
+
+    fn drain(&mut self) {
+        // Skip uses a detached sender, so keep accepting after the foreground action returns.
+        let until = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < until {
+            self.poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
 }
 
 #[test]
 fn online_journey_fetches_once_and_does_not_spam_when_pool_exhausted() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let calls_srv = calls.clone();
-
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_ok() && !line.is_empty() {
-                calls_srv.fetch_add(1, Ordering::SeqCst);
-                let reply = online::Reply::Journey(online::JourneyBatch {
-                    needs_level: false,
-                    comfort_stars: 5.0,
-                    items: Vec::new(),
-                    ..Default::default()
-                });
-                let mut w = stream;
-                let _ = writeln!(w, "{}", serde_json::to_string(&reply).unwrap());
-                let _ = w.flush();
-            }
-        }
-    });
-
     let songs = Songs::new("journey-online", &maps::all());
-    let mut cfg = harness::config();
-    cfg.online_server = format!("127.0.0.1:{}", addr.port());
-    cfg.online_token = "tok".into();
-    let mut s = state_with(cfg, songs.entries());
-    s.journey_supported = true;
+    let mut s = state_with(harness::config(), songs.entries());
     let mut now = Instant::now();
     ready(&mut s, &mut now);
-
-    s.open_journey();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline && !s.journey.pool_exhausted {
-        now += Duration::from_millis(16);
-        frame(&mut s, now);
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let mut server = JourneyServer::open(&mut s, Vec::new());
+    server.wait_for_batch(&mut s, &mut now);
     assert!(
         s.journey.pool_exhausted,
         "empty server batch marks pool_exhausted"
     );
-    let count_after = calls.load(Ordering::SeqCst);
     for _ in 0..10 {
         now += Duration::from_millis(16);
         frame(&mut s, now);
+        server.poll();
+        assert!(s.journey.fetching.is_none());
     }
-    assert_eq!(calls.load(Ordering::SeqCst), count_after);
+    server.drain();
+    assert_eq!(server.fetches, 1);
 }
 
 #[test]
@@ -198,33 +265,30 @@ fn failed_download_play_advances_without_sending_skip() {
     let mut s = state_with(harness::config(), songs.entries());
     let mut now = Instant::now();
     ready(&mut s, &mut now);
-
-    s.open_journey();
-    s.journey.needs_level = false;
-    s.journey.queue.clear();
-    s.journey.queue.push_back(QueuedMap {
-        item: online::JourneyItem {
-            md5: "deadbeefdeadbeefdeadbeefdeadbeef".into(),
-            map_hash: None,
-            set_id: Some(12345),
-            custom_id: None,
-            title: "Broken".into(),
-            artist: "Nobody".into(),
-            creator: "Nobody".into(),
-            version: "Oni".into(),
-            stars: 4.0,
-            bpm: 160.0,
-            length_ms: 60_000,
-            rate: None,
-            role: "main".into(),
-            reason: "Fits".into(),
-            scroll_velocity: 0.45,
-            profile: Default::default(),
+    let mut server = JourneyServer::open(&mut s, Vec::new());
+    server.wait_for_batch(&mut s, &mut now);
+    let next = item("Playable", "Oni", 12346);
+    s.journey.queue.extend([
+        QueuedMap {
+            item: item("Broken", "Oni", 12345),
+            source: MapSource::Failed("network error".into()),
         },
-        source: MapSource::Failed("network error".into()),
-    });
-    s.journey_play_current();
+        QueuedMap {
+            item: next.clone(),
+            source: MapSource::Local(songs.paths[0].clone()),
+        },
+    ]);
+    press(&mut s, KeyCode::Enter, now);
     assert_eq!(s.journey.step, 1);
+    assert_eq!(s.journey.current().unwrap().item.md5, next.md5);
+    press(&mut s, KeyCode::Tab, now);
+    assert_eq!(s.journey.step, 2);
+    frames_until(&mut s, &mut now, |_| {
+        server.poll();
+        !server.skipped.is_empty()
+    });
+    server.drain();
+    assert_eq!(server.skipped, [next.md5]);
 }
 
 #[test]
@@ -242,42 +306,14 @@ fn online_journey_uses_the_recommended_file_instead_of_an_old_local_difficulty()
     let current_path = folder.join("current.osu");
     std::fs::write(&current_path, &current).unwrap();
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let reply = online::Reply::Journey(online::JourneyBatch {
-        needs_level: false,
-        comfort_stars: 5.0,
-        items: vec![recommended.clone()],
-        ..Default::default()
-    });
-    let server = std::thread::spawn(move || {
-        for mut stream in listener.incoming().flatten() {
-            stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
-            let mut request = String::new();
-            if BufReader::new(stream.try_clone().unwrap())
-                .read_line(&mut request)
-                .is_ok()
-                && request.contains("JourneyNext")
-            {
-                writeln!(stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
-                break;
-            }
-        }
-    });
-
     let mut s = state_with(harness::config(), songs.entries());
     let mut now = Instant::now();
     ready(&mut s, &mut now);
-    s.cfg.online_server = address.to_string();
-    s.cfg.online_token = "tok".into();
-    s.journey_supported = true;
-    s.click(hit::Hit::JourneyButton, None);
+    let mut server = JourneyServer::open(&mut s, vec![recommended.clone()]);
+    server.wait_for_batch(&mut s, &mut now);
     frames_until(&mut s, &mut now, |s| {
         s.journey.current().is_some_and(|q| q.source.is_ready())
     });
-    server.join().unwrap();
     assert!(s.journey.current().unwrap().source.is_ready());
     press(&mut s, KeyCode::Enter, now);
     let playing = s.scene.map_entry().unwrap();
@@ -742,9 +778,14 @@ fn flaky_server(fail: usize) -> (String, Arc<AtomicUsize>) {
     (format!("127.0.0.1:{}", addr.port()), calls)
 }
 
-fn frames_until(s: &mut State, now: &mut Instant, done: impl Fn(&State) -> bool) {
+#[track_caller]
+fn frames_until(s: &mut State, now: &mut Instant, mut done: impl FnMut(&State) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline && !done(s) {
+    while !done(s) {
+        assert!(
+            Instant::now() < deadline,
+            "Journey did not reach the expected state in 3 s"
+        );
         *now += Duration::from_millis(16);
         frame(s, *now);
         std::thread::sleep(Duration::from_millis(10));
