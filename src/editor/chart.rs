@@ -1533,6 +1533,22 @@ pub(crate) mod tests {
 
         let empty = format::write(MAP, &Default::default()).unwrap();
         let empty_chart = Chart::parse_tko(&empty).unwrap();
+        let older = empty.replace(
+            &format!("TkoVersion: {TKO_VERSION}"),
+            &format!("TkoVersion: {}", TKO_VERSION - 1),
+        );
+        assert_eq!(format::version_of(&older), Some(TKO_VERSION - 1));
+        assert!(format::split(&older).1.is_some());
+        assert_eq!(
+            Chart::parse_file(&older).unwrap().gimmick,
+            empty_chart.gimmick
+        );
+        assert!(
+            check_round_trip(&empty_chart, &older)
+                .unwrap_err()
+                .contains("TkoVersion")
+        );
+
         let (without_section, _) = format::split(&empty);
         assert!(check_round_trip(&empty_chart, &without_section).is_err());
     }
