@@ -368,32 +368,41 @@ fn the_preview_is_not_grabbed_outside_effects_or_without_a_tko() {
 #[test]
 fn a_blocks_graph_stays_inside_it_zoomed_far_out() {
     let mut v = clips_view();
-    for (a, b) in [(1000.0, 1300.0), (2000.0, 2700.0), (4000.0, 8000.0)] {
-        let id = clip_on(&mut v, 0, a, b);
-        v.ed.set_clip(id, false, |c| c.amount = 0.5);
+    // One block per row lets us identify its columns even if they escape horizontally.
+    for (lane, a, b) in [
+        (0, 1000.0, 1300.0),
+        (1, 2000.0, 2700.0),
+        (2, 4000.0, 8000.0),
+    ] {
+        let id = clip_on(&mut v, lane, a, b);
+        assert!(v.ed.set_clip(id, false, |c| c.amount = 0.5));
     }
+    assert_eq!(v.ed.clips().len(), 3);
     for zoom in [80.0, 30.0, 4.0] {
         v.ms_per_px = zoom;
         v.view_start = 0.0;
         let c = draw(&mut v);
+        let mut visible_graphs = 0;
         for cl in v.ed.clips() {
             let (a, b) = (v.x_of(cl.start), v.x_of(cl.end));
             let ry = v.row_y(cl.lane);
+            let mut columns = 0;
             for s in c.shapes.iter().filter(|s| {
-                // The graph's columns: in the block's row, drawn at 0.55.
-                (s.fill[3] - 0.55).abs() < 1e-3
-                    && s.center[1] > ry
-                    && s.center[1] < ry + v.row_h()
-                    && s.center[0] >= a - 3.0
-                    && s.center[0] <= b + 3.0
+                (s.fill[3] - 0.55).abs() < 1e-3 && s.center[1] > ry && s.center[1] < ry + v.row_h()
             }) {
+                columns += 1;
                 let (l, r) = (s.center[0] - s.half[0], s.center[0] + s.half[0]);
                 assert!(
                     l >= a && r <= b,
                     "zoom {zoom}: a column at {l}..{r} outside the block {a}..{b}"
                 );
             }
+            if b - a >= 24.0 && b <= v.layout.graph[0] + v.layout.graph[2] {
+                assert!(columns > 0, "zoom {zoom}: missing graph in {a}..{b}");
+                visible_graphs += 1;
+            }
         }
+        assert!(visible_graphs > 0, "zoom {zoom}: no wide block tested");
     }
 }
 

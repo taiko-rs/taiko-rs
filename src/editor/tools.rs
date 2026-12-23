@@ -397,22 +397,27 @@ mod tests {
         let Some(dir) = std::env::var_os("TAIKO_CORPUS") else {
             panic!("set TAIKO_CORPUS to a folder of .osu files");
         };
-        let (mut maps, mut ran) = (0, 0);
-        for entry in std::fs::read_dir(dir).unwrap().flatten().take(120) {
-            let path = entry.path();
+        let mut runs = GimmickTool::ALL.map(|tool| (tool, 0));
+        let mut svt_runs = 0;
+        let mut paths: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "osu"))
+            .collect();
+        paths.sort();
+        let mut maps = 0;
+        for path in paths {
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            if path.extension().is_none_or(|e| e != "osu") {
-                continue;
-            }
             let chart = Chart::parse(&text);
             if chart.objects.len() < 8 || chart.timing.is_empty() {
                 continue;
             }
             maps += 1;
             let mid = chart.objects[chart.objects.len() / 2].time;
-            for tool in GimmickTool::ALL {
+            for (tool, count) in &mut runs {
+                let tool = *tool;
                 let mut e = Editor::new(chart.clone(), path.clone());
                 e.time = mid;
                 let ids: Vec<u64> = e
@@ -432,7 +437,7 @@ mod tests {
                 let Ok(said) = e.apply_gimmick(tool, target) else {
                     continue;
                 };
-                ran += 1;
+                *count += 1;
                 let name = path.display();
                 assert!(e.chart.validate().is_ok(), "{name} {tool:?} {said}");
                 let out = e.chart.to_text().unwrap();
@@ -463,13 +468,23 @@ mod tests {
                 && !plan.timing.is_empty()
             {
                 e.commit_plan(plan);
-                ran += 1;
+                svt_runs += 1;
                 assert!(crate::beatmap::from_text(&e.chart.to_text().unwrap()).is_ok());
                 assert!(e.undo());
                 assert_eq!(e.chart.to_text().unwrap(), before);
             }
+            if maps == 120 {
+                break;
+            }
         }
-        println!("{maps} maps, {ran} tool runs");
-        assert!(maps > 0 && ran > 0);
+        println!("{maps} maps, {runs:?}, {svt_runs} SVT runs");
+        assert!(maps > 0, "no maps with timing and at least eight objects");
+        for (tool, count) in runs {
+            assert!(
+                count > 0,
+                "no successful {tool:?} application on {maps} maps"
+            );
+        }
+        assert!(svt_runs > 0, "no successful SVT application on {maps} maps");
     }
 }

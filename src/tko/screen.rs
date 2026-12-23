@@ -698,16 +698,28 @@ mod tests {
         };
         let (a, b) = (run(5000.0), run(5000.0));
         assert!(a.shapes.len() > 9, "some slice was torn");
-        assert_eq!(a.clips.len(), b.clips.len());
+        assert!(!a.clips.is_empty());
+        assert_eq!(a.clips, b.clips);
         assert_eq!(
             a.shapes.iter().map(|s| s.center).collect::<Vec<_>>(),
             b.shapes.iter().map(|s| s.center).collect::<Vec<_>>()
         );
+        let mut next = 9;
+        let row_height = VIRTUAL_HEIGHT / 12.0;
         for (range, [x, y, w, h]) in &a.clips {
-            assert!(range.start >= 9 && range.end <= a.shapes.len());
+            assert_eq!(range.start, next);
+            assert!(!range.is_empty() && range.end <= a.shapes.len());
+            next = range.end;
             assert_eq!((*x, *w), (0.0, 640.0));
             assert!(*y >= 0.0 && y + h <= VIRTUAL_HEIGHT + 0.01);
+            assert_eq!(*h, row_height);
+            assert_eq!(*y % row_height, 0.0);
+            for shape in &a.shapes[range.clone()] {
+                assert!(shape.center[1] + shape.half[1] > *y);
+                assert!(shape.center[1] - shape.half[1] < y + h);
+            }
         }
+        assert_eq!(next, a.shapes.len());
         let other = run(5000.0 + 10.0 * GLITCH_STEP_MS);
         assert_ne!(
             a.shapes

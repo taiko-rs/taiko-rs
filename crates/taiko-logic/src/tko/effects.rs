@@ -930,8 +930,14 @@ mod tests {
             notes: vec![1000.0],
             ..Group::default()
         });
+        let mut expected_note = NOTE_DEFAULTS;
         for spec in &NOTE_PARAMS {
-            let v = (spec.param.min + spec.param.max) * 0.5;
+            let v = if spec.param.default == spec.param.max {
+                spec.param.min
+            } else {
+                spec.param.max
+            };
+            expected_note[spec.prop.index()] = v;
             g.key_note(
                 0,
                 spec.prop,
@@ -950,16 +956,32 @@ mod tests {
         }
 
         for spec in &COPY_PARAMS {
-            let clip = Clip::new(ClipTarget::Copy(0, spec.prop), 0.0, 1000.0);
+            let mut clip = Clip::new(ClipTarget::Copy(0, spec.prop), 0.0, 2000.0);
+            clip.id = g.clips.len() as u32 + 1;
+            clip.amount = 0.5;
             assert_eq!(clip.target(), Some(ClipTarget::Copy(0, spec.prop)));
+            g.clips.push(clip);
         }
 
         let text = format::write(SAMPLE_OSU, &g).unwrap();
         let parsed = format::read(&text).unwrap().gimmick;
         assert_eq!(parsed, g);
 
-        let rt = Runtime::new(Arc::new(parsed), [1000.0].into_iter(), 0.0);
+        let mut rt = Runtime::new(Arc::new(parsed), [1000.0].into_iter(), 0.0);
+        rt.prepare(1000.0);
+        assert_eq!(
+            rt.note(0, 1000.0),
+            Some(NoteFx::from_values(&expected_note))
+        );
         let fx = rt.field(1000.0);
+        for spec in &COPY_PARAMS {
+            assert_eq!(
+                fx.copies[0].get(spec.prop),
+                spec.param.default + 0.5,
+                "{:?}",
+                spec.prop
+            );
+        }
         for spec in &FIELD_PARAMS {
             let expected = g.field_track(spec.prop).unwrap().keys[0].v;
             assert!(
