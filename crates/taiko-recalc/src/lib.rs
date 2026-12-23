@@ -16,6 +16,7 @@ struct Line {
 }
 
 /// `pp` is `None` for plays whose mods no longer award pp.
+#[cfg_attr(test, derive(Deserialize))]
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Recalculated {
     pub pp: Option<f64>,
@@ -179,12 +180,17 @@ mod tests {
         let mut text = String::from(
             "osu file format v14\n\n[General]\nMode: 1\n\n[Metadata]\nArtist:A\nTitle:T\nVersion:V\n\n[Difficulty]\nHPDrainRate:5\nCircleSize:5\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,300,4,1,0,100,1,0\n\n[HitObjects]\n",
         );
+        let mut other = text.replace("Title:T", "Title:Other");
         for k in 0..400 {
-            text += &format!(
+            let note = format!(
                 "256,192,{},1,{},0:0:0:0:\n",
                 1000 + k * 150,
                 if k % 3 == 0 { 2 } else { 0 }
             );
+            text += &note;
+            if k < 300 {
+                other += &note;
+            }
         }
         let path = dir.join("set/map.osu");
         std::fs::write(&path, &text).unwrap();
@@ -196,8 +202,28 @@ mod tests {
         assert_eq!(by_label.get("A - T [V]"), Some(&path));
 
         let line = r#"{"id":5,"player":"a","score":{"player":"A","map":"A - T [V]","map_hash":1,"score":1,"accuracy":1.0,"max_combo":200,"miss":0,"rate":1.0,"mods":["HA"],"pp":900.0,"date":1,"great":200,"ok":0}}"#;
+        let scores = dir.join("scores.jsonl");
+        let output = dir.join("recalculated.json");
+        let other_path = dir.join("set/other.osu");
+        std::fs::write(&other_path, &other).unwrap();
+        let mut exact: serde_json::Value = serde_json::from_str(line).unwrap();
+        exact["id"] = 6.into();
+        exact["score"]["map_hash"] = beatmap::map_hash(other.as_bytes()).into();
+        std::fs::write(&scores, format!("{line}\n{exact}\n")).unwrap();
+        run(&[&scores, &output, &dir].map(|p| p.to_str().unwrap().to_owned())).unwrap();
         let line: Line = serde_json::from_str(line).unwrap();
+        assert!(!by_hash.contains_key(&line.score.map_hash));
         let half = recalculate(&line.score, &path).unwrap();
+        let other_play = recalculate(&line.score, &other_path).unwrap();
+        assert_ne!(half, other_play);
+        let results: BTreeMap<u64, Recalculated> =
+            serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+        assert_eq!(results.len(), 2);
+        for (id, expected) in [(5, &half), (6, &other_play)] {
+            let actual = &results[&id];
+            assert!((actual.pp.unwrap() - expected.pp.unwrap()).abs() < 1e-8);
+            assert!((actual.stars.unwrap() - expected.stars.unwrap()).abs() < 1e-8);
+        }
         let full = stars::star_rating(text.as_bytes(), 1.0).unwrap();
         assert!(
             half.stars.unwrap() < full && half.pp.unwrap() < 900.0,
