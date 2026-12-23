@@ -1228,11 +1228,28 @@ fn multiverse_fewer_fields_balances_switches_spacing_and_draw_count() {
 
 #[test]
 fn mod_shots() {
-    let Some(dir) = std::env::var_os("TAIKO_MOD_SHOTS") else {
-        return;
+    let dir = std::env::var_os("TAIKO_MOD_SHOTS").map(std::path::PathBuf::from);
+    if let Some(dir) = &dir {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let check_frame = |c: &Canvas, name: &str| {
+        assert!(
+            c.shapes.iter().any(|shape| {
+                shape.fill[3] > 0.0
+                    && shape.half[0] > 0.0
+                    && shape.half[1] > 0.0
+                    && shape.center[0] + shape.half[0] > 0.0
+                    && shape.center[0] - shape.half[0] < c.width
+                    && shape.center[1] + shape.half[1] > 0.0
+                    && shape.center[1] - shape.half[1] < crate::render::VIRTUAL_HEIGHT
+            }),
+            "empty playfield in {name}"
+        );
+        if let Some(dir) = &dir {
+            let (w, h, rgb) = crate::debug::rasterize(c, 1.0);
+            crate::debug::write_png(&dir.join(name), w, h, &rgb).unwrap();
+        }
     };
-    let dir = std::path::PathBuf::from(dir);
-    std::fs::create_dir_all(&dir).unwrap();
     for m in crate::mods::ALL {
         let mut g = kiai_game(m.acronym());
         let mut c = Canvas::default();
@@ -1242,9 +1259,7 @@ fn mod_shots() {
             g.put_at(t);
             c.clear(853.3);
             g.draw_playfield(&mut c, 1.0);
-            let (w, h, rgb) = crate::debug::rasterize(&c, 1.0);
-            crate::debug::write_png(&dir.join(format!("{}-{t}.png", m.acronym())), w, h, &rgb)
-                .unwrap();
+            check_frame(&c, &format!("{}-{t}.png", m.acronym()));
         }
         if ["SK", "PY", "LI", "DY", "SH", "SR", "CR"].contains(&m.acronym()) {
             let mut g = rhythm_game(m.acronym());
@@ -1262,14 +1277,7 @@ fn mod_shots() {
                 g.put_at(t);
                 c.clear(853.3);
                 g.draw_playfield(&mut c, 1.0);
-                let (w, h, rgb) = crate::debug::rasterize(&c, 1.0);
-                crate::debug::write_png(
-                    &dir.join(format!("{}-rhythm-{t}.png", m.acronym())),
-                    w,
-                    h,
-                    &rgb,
-                )
-                .unwrap();
+                check_frame(&c, &format!("{}-rhythm-{t}.png", m.acronym()));
             }
         }
         if let Some(&at) = g.scares().first() {
@@ -1277,8 +1285,7 @@ fn mod_shots() {
             c.clear(853.3);
             g.draw_playfield(&mut c, 1.0);
             g.draw_hud(&mut c);
-            let (w, h, rgb) = crate::debug::rasterize(&c, 1.0);
-            crate::debug::write_png(&dir.join("scare.png"), w, h, &rgb).unwrap();
+            check_frame(&c, "scare.png");
         }
     }
     let mut map = beatmap::calibration_map(500.0, 0, 64);
@@ -1351,9 +1358,7 @@ fn mod_shots() {
             c.clear(853.3);
             g.draw_playfield(&mut c, 1.0);
             g.draw_hud(&mut c);
-            let (w, h, rgb) = crate::debug::rasterize(&c, 1.0);
-            let name = format!("defense-{}-{t}.png", lang.code());
-            crate::debug::write_png(&dir.join(name), w, h, &rgb).unwrap();
+            check_frame(&c, &format!("defense-{}-{t}.png", lang.code()));
             for width in [640.0, 853.3, 1100.0] {
                 let mut a = Canvas {
                     audit: true,
