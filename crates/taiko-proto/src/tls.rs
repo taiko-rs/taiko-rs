@@ -294,8 +294,18 @@ mod tests {
 
     #[test]
     fn closing_the_plain_side_closes_the_other() {
-        let plain = connect_with(echo_server(), client_config(TEST_CA).unwrap(), HOST).unwrap();
+        let (client, server) = loopback().unwrap();
+        let config = server_config_of(TEST_CERT.to_vec(), TEST_KEY.to_vec()).unwrap();
+        let accepting = std::thread::spawn(move || accept(server, config));
+        let mut plain = connect_with(client, client_config(TEST_CA).unwrap(), HOST).unwrap();
+        let mut peer = accepting.join().unwrap().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        plain.write_all(b"x").unwrap();
+        let mut byte = [0];
+        peer.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"x");
         plain.shutdown(Shutdown::Both).unwrap();
+        assert_eq!(peer.read(&mut byte).unwrap(), 0, "peer expected EOF");
     }
 
     #[test]
