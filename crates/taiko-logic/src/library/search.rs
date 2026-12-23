@@ -480,6 +480,18 @@ impl Query {
         self.conds.iter().any(|c| matches!(c, Cond::Status { .. }))
     }
 
+    pub fn asks_od_or_hp(&self) -> bool {
+        self.conds.iter().any(|c| {
+            matches!(
+                c,
+                Cond::Num {
+                    key: Num::Od | Num::Hp,
+                    ..
+                }
+            )
+        })
+    }
+
     /// Whether the query filters on when maps were last played (`played`, `unplayed`).
     pub fn asks_played(&self) -> bool {
         self.conds.iter().any(|c| {

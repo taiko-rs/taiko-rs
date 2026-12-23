@@ -375,11 +375,21 @@ pub fn search(
     sort: crate::download::SortKey,
     desc: bool,
 ) -> Result<Vec<SetInfo>, String> {
+    search_from(WEBSITE, query, approved, sort, desc)
+}
+
+pub(crate) fn search_from(
+    website: &str,
+    query: &str,
+    approved: bool,
+    sort: crate::download::SortKey,
+    desc: bool,
+) -> Result<Vec<SetInfo>, String> {
     use crate::download::SortKey;
-    crate::offline::internet()?;
+    crate::offline::url(website)?;
     let parsed = crate::search::Query::parse(query);
     let text_query = parsed.remote_text();
-    let mut reply = ureq::get(format!("{WEBSITE}/api/custom"))
+    let mut reply = ureq::get(format!("{website}/api/custom"))
         .query("q", text_query.trim())
         .config()
         .timeout_global(Some(Duration::from_secs(20)))

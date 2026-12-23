@@ -4025,6 +4025,35 @@ fn failing_mirror_switches_search_permanently_to_nekoha_fallback() {
 }
 
 #[test]
+fn custom_search_rejects_missing_stats() {
+    let response = br#"[{"id":42,"title":"Song","approved":true,
+        "diffs":[{"version":"Oni","hash":"1","tko":false,"approved":true,"mappers":[]}]}]"#;
+    let (base, _requests) = mirror_server(vec![("/api/custom?q=song", response.to_vec())]);
+    let search = |filter: &str| {
+        crate::custom::search_from(
+            &base,
+            &format!("Song {filter}"),
+            true,
+            crate::download::SortKey::Relevance,
+            false,
+        )
+        .unwrap()
+    };
+    assert_eq!(search("set=42 status=ca")[0].id, 42);
+    for filter in [
+        "stars<1",
+        "bpm<100",
+        "length<1m",
+        "od=0",
+        "hp<1",
+        "od!=5",
+        "hp!=5",
+    ] {
+        assert!(search(filter).is_empty(), "{filter}");
+    }
+}
+
+#[test]
 fn download_search_filters_route_to_server_filter_mirror_and_fallback_locally() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());

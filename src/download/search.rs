@@ -714,6 +714,9 @@ pub(crate) fn matches_set(
         return true;
     }
     let status = if let Some(custom) = &set.custom {
+        if query.asks_od_or_hp() {
+            return false;
+        }
         if custom.approved {
             crate::search::CUSTOM_APPROVED
         } else {
