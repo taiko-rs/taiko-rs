@@ -143,7 +143,7 @@ impl LogoEgg {
         let t = now - self.broken? - BACK_MS;
         (0.0..CRUNCH_MS)
             .contains(&t)
-            .then(|| 1.0 - (t / CRUNCH_MS) as f32)
+            .then_some(1.0 - (t / CRUNCH_MS) as f32)
     }
 
     fn draw(&mut self, c: &mut Canvas, now: f64, x: f32, y: f32, size: f32) {
