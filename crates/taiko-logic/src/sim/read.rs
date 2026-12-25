@@ -221,8 +221,7 @@ impl Game {
 
     #[inline]
     pub fn accepts_live_hitsound(&self) -> bool {
-        self.paused.is_none()
-            && self.failed.is_none()
+        self.phase.is_active()
             && !self.pipeline.relax()
             && !self.pipeline.alternate()
             && !self.mute_hits
