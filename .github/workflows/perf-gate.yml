@@ -1,10 +1,10 @@
 name: Perf gate
 
 # The client's main requirement is speed (docs/client-architecture.md, 4.12). Every pull request
-# that touches the client runs the perf audit (src/perf_audit.rs) on its base and its head, in
-# turns on the same runner, and fails when a case got more than 10 % slower
-# (.github/scripts/perf-gate.py). A slowdown that is meant (and explained in the description)
-# is accepted with the `perf-regression-ok` label; re-run the job after adding it.
+# that touches the client runs the perf audit (src/perf_audit.rs) on its base and its head under
+# Valgrind Callgrind and fails when a case uses more than 5 % more instructions
+# (.github/scripts/perf-gate.py). A slowdown that is meant (and explained in the description) is
+# accepted with the `perf-regression-ok` label; re-run the job after adding it.
 
 on:
   # A push to stable only builds the head, to warm the cache the pull requests start from (one
@@ -34,7 +34,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
   CARGO_HUSKY_DONT_INSTALL_HOOKS: "true"
-  AUDIT: "cargo test --profile perf-audit --locked --lib perf_audit:: -- --ignored --nocapture --test-threads=1"
 
 jobs:
   perf:
@@ -52,7 +51,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
 
       - name: Install Linux build dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang pkg-config libasound2-dev libpipewire-0.3-dev libudev-dev
+        run: sudo apt-get update && sudo apt-get install -y clang pkg-config libasound2-dev libpipewire-0.3-dev libudev-dev valgrind
 
       - name: Warm the cache
         if: github.event_name == 'push'
@@ -98,43 +97,76 @@ jobs:
             exit 1
           fi
 
-      - name: Run the audit, base and head in turns
+      - name: Run the audit under Callgrind
         if: github.event_name != 'push'
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          BASE_TARGET: ${{ runner.temp }}/base-target
         run: |
-          mkdir -p perf-logs
-          for round in 1 2 3; do
-            (cd "$RUNNER_TEMP/base" && CARGO_TARGET_DIR="$RUNNER_TEMP/base-target" $AUDIT) > "perf-logs/base-$round.log" 2>&1 || true
-            $AUDIT > "perf-logs/head-$round.log" 2>&1
-          done
+          set -euo pipefail
+          find_bin() {
+            local dir="$1" target="$2"
+            (cd "$dir" && CARGO_TARGET_DIR="$target" cargo test --profile perf-audit --locked -p taiko-rs --lib --no-run --message-format=json) \
+              | python3 -c 'import json,sys
+          for line in sys.stdin:
+              m = json.loads(line)
+              t = m.get("target", {})
+              if m.get("reason") == "compiler-artifact" and m.get("executable") and t.get("name") == "taiko_rs" and "lib" in t.get("kind", []):
+                  print(m["executable"])
+                  break'
+          }
 
-      # A runner's noise can last for several rounds (a frame case once read +24 % and then +1 %
-      # on a re-run of the same code). A slowdown has to hold over two more rounds, head first,
-      # to fail: the lowest p50 of all five is compared.
+          BASE_BIN="$(find_bin "$RUNNER_TEMP/base" "$BASE_TARGET")"
+          HEAD_BIN="$(find_bin "$PWD" "$CARGO_TARGET_DIR")"
+          test -x "$BASE_BIN"
+          test -x "$HEAD_BIN"
+          echo "base bin: $BASE_BIN"
+          echo "head bin: $HEAD_BIN"
+
+          mkdir -p perf-logs/base perf-logs/head
+          AUDIT_ARGS=(
+            perf_audit::
+            --ignored
+            --nocapture
+            --test-threads=1
+            --skip perf_audit::session_hitches
+            --skip perf_audit::song_memory
+            --skip perf_audit::input_mutex_contention
+            --skip perf_audit::async_skin_handoff
+          )
+          CG_ARGS=(
+            --tool=callgrind
+            --instr-atstart=no
+            --cache-sim=yes
+          )
+
+          (cd "$RUNNER_TEMP/base" && valgrind "${CG_ARGS[@]}" \
+            --callgrind-out-file="$GITHUB_WORKSPACE/perf-logs/base/callgrind.out.%p" \
+            "$BASE_BIN" "${AUDIT_ARGS[@]}") > perf-logs/base.log 2>&1 || true
+
+          if ! valgrind "${CG_ARGS[@]}" \
+            --callgrind-out-file="$GITHUB_WORKSPACE/perf-logs/head/callgrind.out.%p" \
+            "$HEAD_BIN" "${AUDIT_ARGS[@]}" > perf-logs/head.log 2>&1; then
+            cat perf-logs/head.log
+            exit 1
+          fi
+
       - name: Compare
         if: github.event_name != 'push'
-        id: compare
-        continue-on-error: true
         env:
-          WAIVED: ${{ contains(github.event.pull_request.labels.*.name, 'perf-regression-ok') }}
-        run: python3 .github/scripts/perf-gate.py --base perf-logs/base-*.log --head perf-logs/head-*.log
-
-      - name: Confirm a slowdown with two more rounds
-        if: steps.compare.outcome == 'failure'
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
           WAIVED: ${{ contains(github.event.pull_request.labels.*.name, 'perf-regression-ok') }}
         run: |
-          for round in 4 5; do
-            $AUDIT > "perf-logs/head-$round.log" 2>&1
-            (cd "$RUNNER_TEMP/base" && CARGO_TARGET_DIR="$RUNNER_TEMP/base-target" $AUDIT) > "perf-logs/base-$round.log" 2>&1 || true
-          done
-          python3 .github/scripts/perf-gate.py --base perf-logs/base-*.log --head perf-logs/head-*.log
+          python3 .github/scripts/perf-gate.py \
+            --callgrind-base perf-logs/base \
+            --callgrind-head perf-logs/head \
+            --base perf-logs/base.log \
+            --head perf-logs/head.log
 
       - name: Upload the audit logs
         if: always() && github.event_name != 'push'
         uses: actions/upload-artifact@v4
         with:
           name: perf-logs
-          path: perf-logs/
+          path: |
+            perf-logs/base.log
+            perf-logs/head.log

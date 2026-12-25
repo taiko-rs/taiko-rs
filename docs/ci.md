@@ -92,26 +92,25 @@ request: its checks would never run.
 The `Perf gate` workflow (`.github/workflows/perf-gate.yml`) runs on pull requests that touch
 the client. It builds the pull request's base and head with the `perf-audit` profile (at the
 same time: with one codegen unit each build keeps one core busy), runs the
-[performance audit](performance-audit.md) three times for each, in turns on the same runner, and
-compares them with `.github/scripts/perf-gate.py`:
+[performance audit](performance-audit.md) once for each under Valgrind Callgrind
+(`--instr-atstart=no --cache-sim=yes`), and compares them with `.github/scripts/perf-gate.py`:
 
-- A case's value is the lowest p50 of its three runs: noise only ever adds time. On identical
-  builds this stays within 5 %, where a single run or the median of three can be 10–20 % off.
-- When a case looks slower, two more rounds run (head first this time) and the five runs of each
-  side decide. A runner's noise can last several rounds: `frame/select` once read +24 % and
-  then +1 % on a re-run of the same code. A pull request that slows nothing pays no extra time.
-- A case fails when head is more than 10 % **and** more than 2 µs slower than base. Cases that
-  time other threads, locks or the disk (`mutex/`, `skin/async/worker-completion`,
-  `hash/first/`, `game/prepare/`) are reported but never fail, and so is
-  `select/title-sort/50000`: its ~20 ms of allocations swing 10–30 % on runners, and
-  `select/title-sort/10000` gates the same sort.
+- Each case enables Callgrind instrumentation around its hot path via Valgrind client requests
+  and dumps deterministic instruction (`Ir`) and simulated cache counters, eliminating runner
+  wall-clock noise.
+- Multi-threaded, lock-contention and RSS probes (`session_hitches`, `song_memory`,
+  `input_mutex_contention`, `async_skin_handoff`) are skipped under Callgrind; they remain
+  available for local wall-clock runs.
+- A case fails when head uses more than 5 % **and** more than 500 more instructions (`Ir`) per
+  call than base. Estimated cycles (`Est. Cycles`) are reported alongside `Ir`.
 - Cases only the head has are listed as new; changed counts (shapes drawn) are listed too.
-- The table lands in the job summary, and the raw logs in the `perf-logs` artifact.
+- The table lands in the job summary, and the stdout logs in the `perf-logs` artifact.
 
 A slowdown that is meant (explained in the pull request) is accepted with the
-`perf-regression-ok` label; re-run the job after adding it. To try the comparison locally, save
-the audit's output from each build and run
-`python3 .github/scripts/perf-gate.py --base base-*.log --head head-*.log`.
+`perf-regression-ok` label; re-run the job after adding it. Running `perf_audit` outside
+Valgrind keeps the original wall-clock mode, and
+`python3 .github/scripts/perf-gate.py --base base-*.log --head head-*.log` still compares
+wall-clock logs locally.
 
 ## Require checks before merging
 
