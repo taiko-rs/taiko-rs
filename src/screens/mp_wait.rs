@@ -226,7 +226,7 @@ impl Screen for MpWait {
             }
             let mut game = Play::new(
                 Game::with_seed(map, track, sound(&state.audio), mods, seed)
-                    .with_settings(&crate::game::settings()),
+                    .with_settings(&multiplayer::room_settings(self.event.is_some())),
             );
             if let (Some(d), Some(s)) = (defense, &state.mp) {
                 let (team, me) = multiplayer::defense_team(s);
@@ -248,7 +248,11 @@ impl Screen for MpWait {
             if let Some(event) = state.mp.as_mut().and_then(|room| room.last_man.as_mut()) {
                 event.apply_loading_hits(&mut game);
             }
-            game.set_scroll_speed(state.cfg.scroll_speed);
+            game.set_scroll_speed(if self.event.is_some() {
+                last_man::SCROLL_SPEED
+            } else {
+                state.cfg.scroll_speed
+            });
             let played_path = (!self.gone)
                 .then(|| state.library.get(self.entry))
                 .flatten()

@@ -13,6 +13,8 @@ use crate::screens::{lobby::Lobby, mp_wait::MpWait};
 use crate::style::{self, Icon};
 use crate::{Game, State, multiplayer, net};
 
+pub(crate) const SCROLL_SPEED: f64 = 1.0;
+
 const REPORT_INTERVAL: Duration = Duration::from_millis(220);
 const REJOIN_FOR: Duration = Duration::from_secs(30);
 const REJOIN_RETRY: Duration = Duration::from_secs(2);
@@ -1194,7 +1196,7 @@ impl State {
                     entry,
                     playing: index,
                     preview: &mut self.preview,
-                    scroll_speed: self.cfg.scroll_speed,
+                    scroll_speed: SCROLL_SPEED,
                     difficulties: Vec::new(),
                     own: Some((map.version.clone(), stats.or_else(|| map.stats.clone()))),
                 })
