@@ -914,7 +914,7 @@ impl Renderer {
     /// Average GPU time per frame (ms) since the last call, when it is being measured.
     pub fn take_gpu_ms(&mut self) -> Option<f64> {
         let t = self.gpu_timer.as_mut()?;
-        let avg = (t.frames > 0).then(|| t.total_ms / t.frames as f64);
+        let avg = (t.frames > 0).then_some(t.total_ms / t.frames as f64);
         (t.total_ms, t.frames) = (0.0, 0);
         avg
     }

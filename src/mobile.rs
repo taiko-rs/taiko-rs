@@ -81,43 +81,6 @@ pub fn active() -> bool {
     cfg!(target_os = "android") || phone_for_tests::on()
 }
 
-#[cfg(test)]
-pub mod phone_for_tests {
-    use std::cell::Cell;
-
-    thread_local! {
-        static ON: Cell<bool> = const { Cell::new(false) };
-    }
-
-    pub fn set(on: bool) {
-        ON.with(|o| o.set(on));
-    }
-
-    pub fn on() -> bool {
-        ON.with(Cell::get)
-    }
-
-    #[test]
-    fn the_phone_switch_is_this_thread_s_own() {
-        set(true);
-        assert!(super::active());
-        std::thread::spawn(|| {
-            assert!(!super::active(), "another thread got the phone's interface")
-        })
-        .join()
-        .unwrap();
-        set(false);
-        assert!(!super::active());
-    }
-}
-
-#[cfg(not(test))]
-mod phone_for_tests {
-    pub const fn on() -> bool {
-        false
-    }
-}
-
 const SMALL: f32 = 12.0;
 const MEDIUM: f32 = 18.0;
 const BAR_H: f32 = 48.0;
@@ -1855,5 +1818,42 @@ impl State {
             c.text(14.0, y + 44.0, SMALL, rgba(0xa8a8bc, 1.0), &by);
         }
         c.clip_since(start, 0.0, TOP, w, h);
+    }
+}
+
+#[cfg(not(test))]
+mod phone_for_tests {
+    pub const fn on() -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+pub mod phone_for_tests {
+    use std::cell::Cell;
+
+    thread_local! {
+        static ON: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub fn set(on: bool) {
+        ON.with(|o| o.set(on));
+    }
+
+    pub fn on() -> bool {
+        ON.with(Cell::get)
+    }
+
+    #[test]
+    fn the_phone_switch_is_this_thread_s_own() {
+        set(true);
+        assert!(super::active());
+        std::thread::spawn(|| {
+            assert!(!super::active(), "another thread got the phone's interface")
+        })
+        .join()
+        .unwrap();
+        set(false);
+        assert!(!super::active());
     }
 }

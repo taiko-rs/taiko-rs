@@ -335,7 +335,7 @@ impl Marathon {
     }
 
     pub fn average_accuracy(&self) -> Option<f64> {
-        (self.passed > 0).then(|| self.accuracy_sum / self.passed as f64)
+        (self.passed > 0).then_some(self.accuracy_sum / self.passed as f64)
     }
 
     pub fn duration(&self, now: Instant) -> Duration {

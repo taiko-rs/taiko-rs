@@ -116,7 +116,7 @@ impl TimingPoint {
     }
 
     pub fn bpm(&self) -> Option<f64> {
-        (self.is_red() && self.beat_length > 0.0).then(|| 60_000.0 / self.beat_length)
+        (self.is_red() && self.beat_length > 0.0).then_some(60_000.0 / self.beat_length)
     }
 
     pub fn sv(&self) -> f64 {
