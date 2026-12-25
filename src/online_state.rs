@@ -2581,38 +2581,6 @@ impl State {
         }
     }
 
-    pub(super) fn reread_set(&mut self, folder: &std::path::Path) {
-        let mut fresh: std::collections::HashMap<PathBuf, Entry> =
-            library::scan(&[folder.to_path_buf()], &AtomicUsize::new(0), &mut |_| {})
-                .into_iter()
-                .map(|e| (e.path.clone(), e))
-                .collect();
-        let mut changed = Vec::new();
-        for (i, e) in self.library.iter_mut().enumerate() {
-            if e.path.parent() != Some(folder) {
-                continue;
-            }
-            match fresh.remove(&e.path) {
-                Some(new) => {
-                    *e = new;
-                    self.select.gone.remove(&e.path);
-                    self.select.edited.remove(&e.path);
-                    changed.push((i, e.path.clone(), e.modified, e.size));
-                }
-                None => {
-                    self.select.gone.insert(e.path.clone());
-                }
-            }
-        }
-        if !changed.is_empty() {
-            self.invalidate_library_indices();
-        }
-        self.maps_rewritten(changed);
-        let mut added: Vec<Entry> = fresh.into_values().collect();
-        added.sort_by(|a, b| a.path.cmp(&b.path));
-        self.append_maps(added);
-    }
-
     pub(super) fn reveal_maps(&mut self, maps: Vec<PathBuf>) {
         if !(self.scene.is_play() || self.scene.in_match()) && self.mp.is_none() {
             self.select.reveal(&self.library, maps);
@@ -2622,71 +2590,8 @@ impl State {
     }
 
     pub(super) fn add_downloaded(&mut self, set: &download::SetInfo, folder: &std::path::Path) {
-        let mut scanned: std::collections::HashMap<PathBuf, Entry> =
-            library::scan(&[folder.to_path_buf()], &AtomicUsize::new(0), &mut |_| {})
-                .into_iter()
-                .map(|e| (e.path.clone(), e))
-                .collect();
-        // Files unpacked over ones of the same name (a newer version of the set imported over
-        // the old) are read anew in place: their old header and hash would stay otherwise, and
-        // plays would go to the old version's leaderboard.
-        let mut changed = Vec::new();
-        for (i, e) in self.library.iter_mut().enumerate() {
-            if !e.path.starts_with(folder) {
-                continue;
-            }
-            match scanned.remove(&e.path) {
-                Some(new) if (new.size, new.modified) != (e.size, e.modified) => {
-                    *e = new;
-                    self.select.edited.remove(&e.path);
-                    self.select.gone.remove(&e.path);
-                    changed.push((i, e.path.clone(), e.modified, e.size));
-                }
-                Some(_) => {}
-                None if !e.path.exists() => {
-                    self.select.gone.insert(e.path.clone());
-                }
-                None => {}
-            }
-        }
-        let rewritten = changed.len();
-        if rewritten > 0 {
-            self.invalidate_library_indices();
-        }
-        self.maps_rewritten(changed);
-        let mut fresh: Vec<Entry> = scanned.into_values().collect();
-        fresh.sort_by(|a, b| a.path.cmp(&b.path));
-        let maps = if fresh.is_empty() {
-            main_maps(self.library.iter().filter(|e| e.path.starts_with(folder)))
-        } else {
-            main_maps(fresh.iter())
-        };
-        let n = fresh.len();
-        self.append_maps(fresh);
-        match &set.custom {
-            Some(custom) => {
-                self.select
-                    .custom_folder
-                    .insert(folder.to_path_buf(), set.id);
-                if custom.approved {
-                    self.select.custom_approved.insert(set.id);
-                }
-                self.select.refilter(&self.library);
-            }
-            None => match custom::sidecar_id(folder) {
-                Some(id) => {
-                    self.select.custom_folder.insert(folder.to_path_buf(), id);
-                    self.select.custom_updates.remove(&id);
-                    self.select.edited.retain(|p| !p.starts_with(folder));
-                    self.custom_asked = None;
-                    self.select.refilter(&self.library);
-                }
-                None => {
-                    self.library_indices
-                        .record_install(&self.library, &self.select.gone, set.id)
-                }
-            },
-        }
+        let installed = self.install_download(set, folder);
+        let n = installed.added;
         eprintln!(
             "downloaded set {} into {} ({n} maps)",
             set.id,
@@ -2706,9 +2611,9 @@ impl State {
                 );
             }
         }
-        self.reveal_maps(maps);
+        self.reveal_maps(installed.reveal);
         let text = lobby_note.unwrap_or_else(|| match set.artist.is_empty() {
-            true if n == 0 && rewritten > 0 => format!("updated {}", set.title),
+            true if n == 0 && installed.rewritten > 0 => format!("updated {}", set.title),
             true if n == 0 => format!("{} is already in the list", set.title),
             true => format!("imported {} ({n} maps)", set.title),
             false => format!("downloaded {} - {}", set.artist, set.title),

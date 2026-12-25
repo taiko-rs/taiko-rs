@@ -1,3 +1,4 @@
+mod downloads;
 mod install;
 mod scan;
 

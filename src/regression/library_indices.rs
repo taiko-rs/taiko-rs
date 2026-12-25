@@ -212,3 +212,127 @@ fn disconnect_before_any_result_finishes_startup_with_an_empty_list() {
     assert!(state.select.scanning.is_none());
     assert_indices(&mut state);
 }
+
+fn pending_install(
+    state: &mut State,
+    id: u32,
+    update: bool,
+) -> std::sync::mpsc::Sender<Result<std::path::PathBuf, String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    state.downloads.push(crate::download::Job {
+        set: crate::download::SetInfo {
+            id,
+            ..Default::default()
+        },
+        done: Arc::default(),
+        total: Arc::default(),
+        rx,
+        maps: Vec::new(),
+        update,
+        cancel: Arc::default(),
+        old_version: Arc::default(),
+    });
+    tx
+}
+
+#[test]
+fn a_late_download_reveals_the_completed_folder_and_appends_in_path_order() {
+    let songs = super::harness::Songs::new("late-install", &[]);
+    let folder = songs.dir.join("123 duplicate");
+    std::fs::create_dir_all(&folder).unwrap();
+    for file in ["z.osu", "a.osu"] {
+        std::fs::write(folder.join(file), super::maps::basics().text()).unwrap();
+    }
+    let mut state = state_with(config(), vec![entry(123, 0, false), entry(456, 0, false)]);
+    state.poll_scan();
+    assert_indices(&mut state);
+    let original = state.library_indices.folders();
+    state
+        .select
+        .select_path(&state.library, &state.library[0].path);
+    let tx = pending_install(&mut state, 123, false);
+    state
+        .select
+        .select_path(&state.library, &state.library[1].path);
+    assert_eq!(state.select.selected(), Some(1));
+    tx.send(Ok(folder.clone())).unwrap();
+    state.poll_downloads();
+    assert!(state.downloads.is_empty());
+    assert_eq!(state.library[2].path, folder.join("a.osu"));
+    assert_eq!(state.library[3].path, folder.join("z.osu"));
+    assert_eq!(state.select.selected(), Some(2));
+    assert_indices(&mut state);
+    assert_eq!(state.library_indices.set_entries(123), [0, 2, 3]);
+    assert_eq!(
+        state.library_indices.folder_entries(&folder),
+        Some(&[2, 3][..])
+    );
+    assert_eq!(&state.library_indices.folders()[..2], original.as_slice());
+}
+
+#[test]
+fn updating_then_reimporting_a_removed_map_reuses_its_slot() {
+    let songs = super::harness::Songs::new("install-replace", &[]);
+    let folder = songs.dir.join("123 original");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("map.osu");
+    let chart = super::maps::basics().text();
+    std::fs::write(&path, &chart).unwrap();
+    let mut state = state_with(config(), vec![entry(456, 0, false)]);
+    state.poll_scan();
+    let tx = pending_install(&mut state, 123, false);
+    tx.send(Ok(folder.clone())).unwrap();
+    state.poll_downloads();
+    assert_indices(&mut state);
+    assert_eq!(state.library_indices.set_entries(123), [1]);
+
+    state.select.edited.insert(path.clone());
+    std::fs::remove_file(&path).unwrap();
+    let tx = pending_install(&mut state, 123, true);
+    tx.send(Ok(folder.clone())).unwrap();
+    state.poll_downloads();
+    assert!(state.select.gone.contains(&path));
+    assert_indices(&mut state);
+    assert!(!state.installed_sets().contains(&123));
+
+    std::fs::write(&path, chart.replace("BeatmapSetID:-1", "BeatmapSetID:789")).unwrap();
+    let tx = pending_install(&mut state, 789, false);
+    tx.send(Ok(folder)).unwrap();
+    state.poll_downloads();
+    assert_eq!(state.library.len(), 2);
+    assert_eq!(state.library[1].path, path);
+    assert!(!state.select.gone.contains(&path));
+    assert!(!state.select.edited.contains(&path));
+    assert_indices(&mut state);
+    assert_eq!(state.library_indices.set_entries(789), [1]);
+    assert!(state.library_indices.set_entries(123).is_empty());
+}
+
+#[test]
+fn only_an_update_replaces_unchanged_entries_and_leaves_nested_slots_alone() {
+    let songs = super::harness::Songs::new("install-scope", &[super::maps::basics()]);
+    let path = songs.paths[0].clone();
+    let folder = path.parent().unwrap();
+    let nested = folder.join("nested/missing.osu");
+    let mut entries = songs.entries();
+    entries.push(Entry::new(nested.clone(), entry(123, 0, false).meta));
+    let mut state = state_with(config(), entries);
+    state.poll_scan();
+    state.select.edited.insert(path.clone());
+    assert_indices(&mut state);
+
+    let tx = pending_install(&mut state, 0, true);
+    tx.send(Ok(folder.to_owned())).unwrap();
+    state.poll_downloads();
+    assert!(!state.select.edited.contains(&path));
+    assert!(!state.select.gone.contains(&nested));
+    assert_indices(&mut state);
+
+    state.select.edited.insert(path.clone());
+    let tx = pending_install(&mut state, 0, false);
+    tx.send(Ok(folder.to_owned())).unwrap();
+    state.poll_downloads();
+    assert!(state.select.edited.contains(&path));
+    assert!(state.select.gone.contains(&nested));
+    assert_indices(&mut state);
+}
