@@ -137,6 +137,22 @@ def compare_callgrind(args):
         emit(text)
         return 1
 
+    # Guard against Callgrind counter underflow (u64::MAX) or zero-count instrumentation bugs.
+    invalid = [
+        f'`{n}` (Ir={ir:,.0f})'
+        for n, (ir, _) in sorted(head.items())
+        if ir <= 0 or ir >= 10**15
+    ]
+    if invalid:
+        text = (
+            '## Perf gate (Callgrind)\n\n'
+            '**Error:** invalid Callgrind Ir counts in head: '
+            + ', '.join(invalid)
+            + '\n'
+        )
+        emit(text)
+        return 1
+
     threshold = args.threshold if args.threshold is not None else float(os.environ.get('THRESHOLD', '0.05'))
     floor_ir = args.floor_ir
     rows, failures, notes = [], [], []

@@ -115,6 +115,21 @@ class PerfGateCallgrindTests(unittest.TestCase):
             self.assertEqual(res.returncode, 1)
             self.assertIn('no Callgrind measurements found in head', res.stdout)
 
+    def test_errors_on_zero_or_underflow_ir_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bdir = os.path.join(tmp, 'base')
+            hdir = os.path.join(tmp, 'head')
+            os.makedirs(bdir)
+            os.makedirs(hdir)
+            write_cg(hdir, 'callgrind.out.2.1', 'Client Request: bad/zero batch=1', 0)
+            write_cg(hdir, 'callgrind.out.2.2', 'Client Request: bad/underflow batch=1', (1 << 64) - 1)
+
+            res = run_gate(['--callgrind-base', bdir, '--callgrind-head', hdir])
+            self.assertEqual(res.returncode, 1)
+            self.assertIn('invalid Callgrind Ir counts in head', res.stdout)
+            self.assertIn('`bad/zero`', res.stdout)
+            self.assertIn('`bad/underflow`', res.stdout)
+
     def test_reports_changed_shape_counts_from_logs(self):
         with tempfile.TemporaryDirectory() as tmp:
             bdir = os.path.join(tmp, 'base')
