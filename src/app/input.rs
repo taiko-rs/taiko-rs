@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock};
 use std::time::Instant;
 
 use winit::keyboard::{Key, KeyCode, NamedKey};
@@ -22,7 +22,7 @@ pub(crate) struct FastInput {
     // Published with Release after `volume` so Acquire readers see a consistent pair.
     packed_keys: AtomicU64,
     volume: AtomicU32,
-    audio: Option<audio::AudioTrigger>,
+    audio: RwLock<Option<audio::AudioTrigger>>,
 }
 
 impl FastInput {
@@ -30,11 +30,23 @@ impl FastInput {
         Self {
             packed_keys: AtomicU64::new(0),
             volume: AtomicU32::new(1.0f32.to_bits()),
-            audio,
+            audio: RwLock::new(audio),
         }
     }
 
     pub(crate) fn sync(&self, state: &State) {
+        let audio_matches = {
+            let current = self.audio.read().unwrap_or_else(|e| e.into_inner());
+            match (&*current, &state.audio) {
+                (None, None) => true,
+                (Some(trigger), Some(engine)) => trigger.matches(engine),
+                _ => false,
+            }
+        };
+        if !audio_matches {
+            let mut current = self.audio.write().unwrap_or_else(|e| e.into_inner());
+            *current = state.audio.as_ref().map(audio::Engine::trigger);
+        }
         match fast_play_state(state) {
             Some((packed, volume)) => {
                 self.volume.store(volume.to_bits(), Ordering::Relaxed);
@@ -60,7 +72,8 @@ impl FastInput {
         if repeat {
             return Some(false);
         }
-        let Some(trigger) = &self.audio else {
+        let audio = self.audio.read().unwrap_or_else(|e| e.into_inner());
+        let Some(trigger) = audio.as_ref() else {
             return Some(false);
         };
         let sfx = if slot == 0 || slot == 3 {
@@ -402,5 +415,75 @@ mod fast_input_tests {
         assert_eq!(inputs[2].1, 3);
         assert!(inputs[0].0 < inputs[1].0);
         assert!(inputs[1].0 < inputs[2].0);
+    }
+
+    #[test]
+    fn recreating_audio_engine_updates_fast_input_trigger() {
+        let (mut s, fast, old_rx) = active_play_with_audio();
+        let queue = InputQueue::default();
+        let drum = s.cfg.keys[1];
+
+        let new_engine = audio::Engine::silent_for_tests(48_000);
+        let new_rx = new_engine.commands_for_tests();
+        s.audio = Some(new_engine);
+        fast.sync(&s);
+
+        assert_eq!(fast.try_handle_press(drum, false), Some(true));
+        assert!(
+            drain_sfx(&old_rx).is_empty(),
+            "hitsound must not go to the replaced audio engine"
+        );
+        let sent = drain_sfx(&new_rx);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, audio::Sfx::Don);
+
+        queue.push(TimestampedInput::KeyPress {
+            code: drum,
+            logical: Key::Character("f".into()),
+            repeat: false,
+            text: Some("f".into()),
+            at: Instant::now(),
+            hitsound_played: true,
+        });
+        queue.drain_into(&mut s, None);
+        assert!(drain_sfx(&new_rx).is_empty());
+
+        s.audio = None;
+        fast.sync(&s);
+        assert_eq!(fast.try_handle_press(drum, false), Some(false));
+    }
+
+    #[test]
+    fn big_note_finisher_plays_finish_layer_without_doubling_base_hit() {
+        use crate::game::Audio as _;
+
+        let (s, _, rx) = active_play_with_audio();
+        let suppressed = audio::sound_without_hits(&s.audio).expect("audio engine");
+
+        suppressed.sfx_at(crate::game::Sound::Don, 0.8);
+        suppressed.sfx_at(crate::game::Sound::Kat, 0.8);
+        assert!(drain_sfx(&rx).is_empty());
+
+        suppressed.sfx_at(crate::game::Sound::BigDon, 0.75);
+        suppressed.sfx_at(crate::game::Sound::BigKat, 0.5);
+        suppressed.sfx_at(crate::game::Sound::ComboBreak, 1.0);
+        let got = drain_sfx(&rx);
+        assert_eq!(
+            got,
+            vec![
+                (audio::Sfx::Finish, 0.75),
+                (audio::Sfx::Finish, 0.5),
+                (audio::Sfx::ComboBreak, 1.0),
+            ]
+        );
+
+        let custom = audio::hitsound_set(
+            48_000,
+            audio::Custom {
+                finish: Some(vec![0.25, -0.25]),
+                ..Default::default()
+            },
+        );
+        assert_eq!(&*custom[audio::Sfx::Finish as usize], &[0.25, -0.25]);
     }
 }

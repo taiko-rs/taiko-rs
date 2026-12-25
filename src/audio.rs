@@ -51,6 +51,7 @@ pub enum Sfx {
     MatchStart,
     LastManTick,
     LastManGo,
+    Finish,
 }
 
 impl Sfx {
@@ -80,7 +81,7 @@ impl From<crate::game::Sound> for Sfx {
     }
 }
 
-pub type Sounds = [Arc<[f32]>; Sfx::LastManGo as usize + 1];
+pub type Sounds = [Arc<[f32]>; Sfx::Finish as usize + 1];
 
 pub(crate) enum Cmd {
     Play {
@@ -380,6 +381,10 @@ impl AudioTrigger {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .send(Cmd::Sfx(s, volume));
+    }
+
+    pub(crate) fn matches(&self, engine: &Engine) -> bool {
+        Arc::ptr_eq(&self.commands, &engine.commands)
     }
 }
 
@@ -1371,14 +1376,14 @@ impl crate::game::Audio for SuppressHitAudio<'_> {
     }
 
     fn sfx_at(&self, s: crate::game::Sound, volume: f32) {
-        if !matches!(
-            s,
-            crate::game::Sound::Don
-                | crate::game::Sound::Kat
-                | crate::game::Sound::BigDon
-                | crate::game::Sound::BigKat
-        ) {
-            self.0.sfx_at(s.into(), volume);
+        match s {
+            crate::game::Sound::Don | crate::game::Sound::Kat => {}
+            crate::game::Sound::BigDon | crate::game::Sound::BigKat => {
+                self.0.sfx_at(Sfx::Finish, volume);
+            }
+            other => {
+                self.0.sfx_at(other.into(), volume);
+            }
         }
     }
 
@@ -2638,6 +2643,7 @@ pub fn hitsound_set(rate: u32, custom: Custom) -> Sounds {
             bells(rate, &MATCH_START, 0.9),
             countdown_tick(rate),
             bells(rate, &[(0.0, 1568.0), (0.0, 2349.0)], 0.58),
+            finish.clone(),
         ]
         .map(Arc::from);
         let value = Arc::new(Builtin {
@@ -2660,6 +2666,9 @@ pub fn hitsound_set(rate: u32, custom: Custom) -> Sounds {
         .finish
         .map(Arc::from)
         .unwrap_or_else(|| builtin.finish.clone());
+    if custom_finish {
+        sounds[Sfx::Finish as usize] = finish.clone();
+    }
     if custom_don || custom_finish {
         sounds[Sfx::BigDon as usize] = mix(&sounds[Sfx::Don as usize], &finish).into();
     }
