@@ -5086,6 +5086,17 @@ fn play_mp_notes(
     stop_at_note: Option<usize>,
     from_ms: Option<f64>,
 ) {
+    play_mp_notes_with(s, now, player, stop_at_note, from_ms, |_| {});
+}
+
+fn play_mp_notes_with(
+    s: &mut State,
+    now: &mut Instant,
+    player: Player,
+    stop_at_note: Option<usize>,
+    from_ms: Option<f64>,
+    check: impl Fn(&State),
+) {
     let beatmap = harness::game(s).unwrap().map().clone();
     let stop_ms = stop_at_note.and_then(|n| beatmap.notes.get(n).map(|note| note.time - 5.0));
     let mut presses = maps::presses(&beatmap, player);
@@ -5095,6 +5106,7 @@ fn play_mp_notes(
     let keys = s.cfg.keys;
     let mut next = 0;
     while harness::game(s).is_some_and(|g| stop_ms.is_none_or(|limit| g.time() < limit)) {
+        check(s);
         let horizon = *now + Duration::from_millis(4);
         while let Some(&(t, k)) = presses.get(next) {
             if stop_ms.is_some_and(|limit| t >= limit) {
@@ -6038,8 +6050,11 @@ fn a_last_man_round_does_not_fetch_the_next_chart_while_it_plays() {
     next.set_id = Some(987_654);
     prepare_last_man(&mut s, &mut now, &room, last_man_rules(10_000), Some(next));
     start_prepared_last_man(&mut s, &mut now, &room);
-    assert!(s.downloads.is_empty());
-    assert!(!s.lobby_lookup.is_busy());
+    assert_eq!(scene_name(&s), "MpPlay");
+    play_mp_notes_with(&mut s, &mut now, Player::Perfect, None, None, |s| {
+        assert!(s.downloads.is_empty());
+        assert!(!s.lobby_lookup.is_busy());
+    });
 }
 
 #[test]
@@ -7969,6 +7984,42 @@ fn a_dropped_last_man_link_is_joined_again_without_leaving_the_screen() {
         .lock()
         .unwrap()
         .is_empty()));
+    assert_eq!(scene_name(&s), before);
+}
+
+#[test]
+fn a_rejoined_last_man_link_receives_fresh_state_without_leaving_song_select() {
+    let songs = Songs::new("last-man-rejoin-in-place", &[maps::basics()]);
+    let replacement = FakeRoom::with_online_event(Some(42));
+    let mut cfg = harness::config();
+    cfg.online_server = replacement.addr.clone();
+    cfg.online_token = "token".into();
+    let mut s = state_with(cfg, songs.entries());
+    let mut now = Instant::now();
+    ready(&mut s, &mut now);
+
+    let room = FakeRoom::new();
+    prepare_last_man(&mut s, &mut now, &room, last_man_rules(10_000), None);
+    s.mp.as_mut().unwrap().online_room = Some(42);
+    s.scene = SongSelect::scene();
+    let before = scene_name(&s);
+    room.close();
+    assert!(wait_for(&mut s, &mut now, |_| replacement
+        .out
+        .lock()
+        .unwrap()
+        .is_some()));
+    replacement.send(&ServerMsg::Welcome { id: 2 });
+    let mut fresh = last_man_snapshot(false);
+    fresh.round = 7;
+    replacement.send(&ServerMsg::LastManState(fresh));
+    assert!(wait_for(&mut s, &mut now, |s| s.mp.as_ref().is_some_and(
+        |mp| mp.online_room == Some(42)
+            && mp
+                .last_man
+                .as_ref()
+                .is_some_and(|event| event.snapshot.round == 7)
+    )));
     assert_eq!(scene_name(&s), before);
 }
 

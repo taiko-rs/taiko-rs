@@ -2561,18 +2561,21 @@ mod tests {
 
     #[test]
     fn oversized_message_drops_the_connection() {
+        use std::io::ErrorKind::{ConnectionAborted, ConnectionReset};
+
         let server = host(0, false).unwrap();
         let port = server.port;
         let mut raw = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let junk = vec![b'x'; (MAX_LINE as usize) + 10];
-        let _ = raw.write_all(&junk);
+        raw.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        raw.write_all(&junk).unwrap();
         raw.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut buf = [0u8; 16];
-        let res = std::io::Read::read(&mut raw, &mut buf);
-        assert!(
-            matches!(res, Ok(0) | Err(_)),
-            "connection still open: {res:?}"
-        );
+        match std::io::Read::read(&mut raw, &mut buf) {
+            Ok(0) => {}
+            Err(e) if matches!(e.kind(), ConnectionReset | ConnectionAborted) => {}
+            result => panic!("expected disconnect after oversized message, got {result:?}"),
+        }
     }
 
     #[test]
@@ -2605,11 +2608,29 @@ mod tests {
                 }
             )
         });
-        b.send(ClientMsg::StartGuessr { rounds: 5 });
-        thread::sleep(Duration::from_millis(100));
+        b.send(ClientMsg::StartGuessr { rounds: 1 });
+        b.send(ClientMsg::Mods(vec!["HD".into()]));
+        let room = wait_for(&mut a, |m| match m {
+            ServerMsg::GuessRound { .. } => true,
+            ServerMsg::Room { players, .. } => {
+                players.iter().any(|p| p.name == "bob" && p.mods == ["HD"])
+            }
+            _ => false,
+        });
+        assert!(
+            matches!(
+                room,
+                ServerMsg::Room {
+                    in_match: false,
+                    ..
+                }
+            ),
+            "guest started a game: {room:?}"
+        );
         a.send(ClientMsg::StartGuessr { rounds: 5 });
         let ServerMsg::GuessRound {
             round: 1,
+            rounds: 5,
             hash,
             from,
             ..
@@ -3239,7 +3260,23 @@ mod tests {
             );
         }
         a.send(ClientMsg::Skipped);
-        thread::sleep(Duration::from_millis(100));
+        a.send(ClientMsg::Live(Live {
+            great: 1,
+            ..Live::default()
+        }));
+        for c in [&mut a, &mut b] {
+            let room = wait_for(c, |m| match m {
+                ServerMsg::SkipVotes { .. } | ServerMsg::SkipNow => true,
+                ServerMsg::Room { players, .. } => players
+                    .iter()
+                    .any(|p| p.name == "alice" && p.live.great == 1),
+                _ => false,
+            });
+            assert!(
+                matches!(room, ServerMsg::Room { .. }),
+                "duplicate vote took effect: {room:?}"
+            );
+        }
         b.send(ClientMsg::Skipped);
         for c in [&mut a, &mut b] {
             let vote = wait_for(c, |m| {

@@ -955,7 +955,11 @@ mod tests {
 
     #[test]
     fn built_structures_parse_in_the_game() {
-        let mut chart = Chart::parse(crate::editor::chart::tests::MAP);
+        use crate::beatmap::{Kind, OSU_TIMING_MS, from_text};
+        use crate::editor::chart::tests::MAP;
+
+        let original = from_text(MAP).unwrap();
+        let mut chart = Chart::parse(MAP);
         let b = barline_note(1000, &chart.timing.clone(), &cfg(), NoteKind::Kat);
         for p in b.timing {
             chart.insert_timing(p);
@@ -982,7 +986,31 @@ mod tests {
         }
         chart.validate().unwrap();
         let text = chart.to_text().unwrap();
-        let map = crate::beatmap::from_text(&text).expect("the game reads it");
-        assert!(!map.notes.is_empty());
+        let map = from_text(&text).expect("the game reads it");
+        assert_eq!(map.notes.len(), original.notes.len() + 3);
+        let bars: Vec<_> = map
+            .barlines
+            .iter()
+            .map(|bar| bar.time - OSU_TIMING_MS)
+            .filter(|t| (995.0..=1005.0).contains(t))
+            .collect();
+        assert_eq!(bars, [995.0, 997.0, 999.0, 1000.0, 1001.0, 1003.0, 1005.0]);
+        for time in [1000.0, 3000.0] {
+            let kat = map
+                .notes
+                .iter()
+                .find(|n| n.time == time + OSU_TIMING_MS && n.kind == Kind::Kat)
+                .expect("generated kat");
+            assert!(kat.velocity > original.notes[0].velocity);
+        }
+        let slider = map
+            .notes
+            .iter()
+            .find(|n| n.time == 3002.0 + OSU_TIMING_MS)
+            .expect("fake slider after the kat");
+        assert_eq!(slider.kind, Kind::Roll);
+        assert!(slider.big && slider.tiny && slider.fake_fades);
+        assert_eq!(slider.fake_length, 0.001);
+        assert_eq!(slider.velocity, original.notes[0].velocity);
     }
 }

@@ -182,6 +182,24 @@ fn clicks_in_the_interface_editor() {
 
 #[test]
 fn clicks_in_the_playfield_editor() {
+    let songs = Songs::new("layout-drag", &[maps::basics()]);
+    let mut now = Instant::now();
+    let mut s = on_screen(&songs, |s, _| s.open_layout_editor(), &mut now);
+    let (w, h) = (f64::from(s.window_w), f64::from(s.window_h));
+    assert_eq!(s.cfg.playfield_area, Area::FULL);
+    s.mouse_moved(w - 1.0, h - 1.0);
+    s.mouse_button(true, None);
+    s.mouse_moved(w * 0.75 - 1.0, h * 0.75 - 1.0);
+    s.mouse_button(false, None);
+    assert_eq!(s.cfg.playfield_area.to_config(), "0.000,0.000,0.750,0.750");
+    s.mouse_moved(w * 0.25, h * 0.25);
+    s.mouse_button(true, None);
+    s.mouse_moved(w * 0.375, h * 0.375);
+    s.mouse_button(false, None);
+    press(&mut s, KeyCode::Enter, now);
+    assert_eq!(scene_name(&s), "Select");
+    s.open_layout_editor();
+    assert_eq!(s.cfg.playfield_area.to_config(), "0.125,0.125,0.750,0.750");
     assert_snapshot(
         "clicks-playfield-editor",
         &clicks("layout-edit", |s, _| s.open_layout_editor()),

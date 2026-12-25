@@ -344,8 +344,13 @@ mod tests {
         assert_eq!(w.columns(0.0, 1000.0, 5), vec![Column::default(); 5]);
         let quiet = Wave::build(&vec![0.0; 9600], 48_000.0, 1.0);
         assert!(quiet.columns(0.0, 100.0, 5).iter().all(|c| c.peak == 0.0));
-        let mut canvas = Canvas::default();
-        quiet.draw(&mut canvas, [0.0, 0.0, 100.0, 40.0], 0.0, 100.0, 1.0);
+        for wave in [w, quiet] {
+            let mut canvas = Canvas::default();
+            wave.draw(&mut canvas, [0.0, 0.0, 100.0, 40.0], 0.0, 100.0, 1.0);
+            assert_eq!(canvas.shapes.len(), 1, "only the centre line");
+            assert_eq!(canvas.shapes[0].center, [50.0, 20.0]);
+            assert_eq!(canvas.shapes[0].half, [50.0, 0.25]);
+        }
     }
 
     #[test]
