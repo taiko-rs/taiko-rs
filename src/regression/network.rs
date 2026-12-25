@@ -3913,6 +3913,7 @@ fn failing_mirror_switches_search_permanently_to_nekoha_fallback() {
                 amount_key: "amount",
                 server_sort: true,
                 server_genre_lang: false,
+                server_filter: true,
             },
             set: "",
             download: "",
@@ -3934,6 +3935,7 @@ fn failing_mirror_switches_search_permanently_to_nekoha_fallback() {
                 amount_key: "limit",
                 server_sort: false,
                 server_genre_lang: false,
+                server_filter: false,
             },
             set: "",
             download: "",
@@ -4023,6 +4025,175 @@ fn failing_mirror_switches_search_permanently_to_nekoha_fallback() {
 }
 
 #[test]
+fn custom_search_rejects_missing_stats() {
+    let response = br#"[{"id":42,"title":"Song","approved":true,
+        "diffs":[{"version":"Oni","hash":"1","tko":false,"approved":true,"mappers":[]}]}]"#;
+    let (base, _requests) = mirror_server(vec![("/api/custom?q=song", response.to_vec())]);
+    let search = |filter: &str| {
+        crate::custom::search_from(
+            &base,
+            &format!("Song {filter}"),
+            true,
+            crate::download::SortKey::Relevance,
+            false,
+        )
+        .unwrap()
+    };
+    assert_eq!(search("set=42 status=ca")[0].id, 42);
+    for filter in [
+        "stars<1",
+        "bpm<100",
+        "length<1m",
+        "od=0",
+        "hp<1",
+        "od!=5",
+        "hp!=5",
+    ] {
+        assert!(search(filter).is_empty(), "{filter}");
+    }
+}
+
+#[test]
+fn download_search_filters_route_to_server_filter_mirror_and_fallback_locally() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let (tx, asked) = std::sync::mpsc::channel();
+    let block_direct = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let block_direct_srv = std::sync::Arc::clone(&block_direct);
+    std::thread::spawn(move || {
+        let v2_body = serde_json::json!([
+            {
+                "id": 1001, "artist": "Camellia", "title": "Fast", "creator": "Mapper",
+                "status": "ranked", "bpm": 200.0,
+                "beatmaps": [
+                    {"id": 1, "version": "Oni", "mode_int": 1, "difficulty_rating": 6.8, "bpm": 200.0, "accuracy": 8.0, "drain": 5.0, "total_length": 120}
+                ]
+            },
+            {
+                "id": 1002, "artist": "Camellia", "title": "StdOnlyHard", "creator": "Mapper",
+                "status": "ranked", "bpm": 200.0,
+                "beatmaps": [
+                    {"id": 2, "version": "Std", "mode_int": 0, "difficulty_rating": 7.5, "bpm": 200.0, "accuracy": 8.0, "drain": 5.0, "total_length": 120},
+                    {"id": 3, "version": "Kantan", "mode_int": 1, "difficulty_rating": 2.1, "bpm": 200.0, "accuracy": 5.0, "drain": 5.0, "total_length": 120}
+                ]
+            }
+        ])
+        .to_string();
+        let nekoha_body = format!(r#"{{"beatmapsets":{v2_body}}}"#);
+        while let Ok((stream, _)) = listener.accept() {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut out = stream;
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap_or(0) == 0 || header.trim().is_empty() {
+                    break;
+                }
+            }
+            let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+            let _ = tx.send(path.clone());
+            let reply = if path.starts_with("/direct/") {
+                if block_direct_srv.load(std::sync::atomic::Ordering::Relaxed) {
+                    "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{v2_body}",
+                        v2_body.len()
+                    )
+                }
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{nekoha_body}",
+                    nekoha_body.len()
+                )
+            };
+            let _ = out.write_all(reply.as_bytes());
+        }
+    });
+
+    let nekoha_search: &'static str = Box::leak(format!("{base}/nekoha/search").into_boxed_str());
+    let direct_search: &'static str = Box::leak(format!("{base}/direct/search").into_boxed_str());
+    // Nekoha is ranked first, but numeric filters must route to the server-filtering mirror first.
+    let mirrors = [
+        crate::download::Mirror {
+            name: "mirror.nekoha.moe",
+            search: nekoha_search,
+            search_style: crate::download::SearchStyle::Nekoha,
+            set: "",
+            download: "",
+            osu: "",
+        },
+        crate::download::Mirror {
+            name: "osu.direct",
+            search: direct_search,
+            search_style: crate::download::SearchStyle::V2 {
+                query_key: "query",
+                amount_key: "amount",
+                server_sort: true,
+                server_genre_lang: false,
+                server_filter: true,
+            },
+            set: "",
+            download: "",
+            osu: "",
+        },
+    ];
+    let defaults: Vec<String> = mirrors.iter().map(|m| m.name.to_string()).collect();
+    let router = std::sync::Mutex::new(crate::download::MirrorRouter::new(defaults, None));
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(5)))
+        .build()
+        .into();
+
+    let (sets, _) = crate::download::search_status_from(
+        &agent,
+        &mirrors,
+        &router,
+        "Camellia stars>=6 bpm>=180",
+        Some(1),
+        (crate::download::SortKey::Relevance, true),
+        crate::download::SearchFilter::default(),
+        0,
+    )
+    .unwrap();
+    // Set 1002 is dropped because only its osu!standard diff is >=6*, not its taiko diff.
+    assert_eq!(sets.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1001]);
+    let round1: Vec<String> = asked.try_iter().collect();
+    assert_eq!(round1.len(), 1);
+    assert!(round1[0].starts_with("/direct/search?"));
+    assert!(
+        round1[0].contains("beatmaps.difficulty_rating") && round1[0].contains("beatmaps.bpm"),
+        "expected server-side Meilisearch filter in URL: {}",
+        round1[0]
+    );
+
+    // When the server-filtering mirror is blocked, fall back to Nekoha with plain text and local filter.
+    block_direct.store(true, std::sync::atomic::Ordering::Relaxed);
+    let (sets2, _) = crate::download::search_status_from(
+        &agent,
+        &mirrors,
+        &router,
+        "Camellia stars>=6 bpm>=180",
+        Some(1),
+        (crate::download::SortKey::Relevance, true),
+        crate::download::SearchFilter::default(),
+        0,
+    )
+    .unwrap();
+    assert_eq!(sets2.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1001]);
+    let round2: Vec<String> = asked.try_iter().collect();
+    assert_eq!(round2.len(), 2);
+    assert!(round2[0].starts_with("/direct/search?"));
+    assert!(round2[1].starts_with("/nekoha/search?"));
+    assert!(round2[1].contains("q=camellia"));
+    assert!(!round2[1].contains("beatmaps.difficulty_rating"));
+}
+
+#[test]
 fn blocked_mirror_is_skipped_on_subsequent_set_status_lookups() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
@@ -4065,6 +4236,7 @@ fn blocked_mirror_is_skipped_on_subsequent_set_status_lookups() {
                 amount_key: "limit",
                 server_sort: false,
                 server_genre_lang: false,
+                server_filter: false,
             },
             set: blocked_set,
             download: "",
@@ -5706,6 +5878,7 @@ fn a_map_downloaded_in_the_last_man_lobby_is_reported_for_the_event() {
         genre_id: None,
         language_id: None,
         custom: None,
+        ..download::SetInfo::default()
     };
     s.add_downloaded(&set, downloaded.path.parent().unwrap());
     assert!(

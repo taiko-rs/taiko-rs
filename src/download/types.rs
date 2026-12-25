@@ -340,6 +340,8 @@ pub struct SetInfo {
     pub ranked_date: String,
     pub genre_id: Option<u8>,
     pub language_id: Option<u8>,
+    pub tags: String,
+    pub source: String,
     /// `None` for an osu! set.
     pub custom: Option<CustomSet>,
 }
@@ -355,12 +357,16 @@ pub struct CustomSet {
     pub background: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Diff {
     /// osu! beatmap ID (0 when unknown).
     pub id: u32,
     pub version: String,
     pub stars: f32,
+    pub bpm: f32,
+    pub od: f32,
+    pub hp: f32,
+    pub length_s: u32,
 }
 
 impl SetInfo {

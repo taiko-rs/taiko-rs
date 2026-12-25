@@ -1281,6 +1281,7 @@ impl State {
                 genre_id: None,
                 language_id: None,
                 custom: None,
+                ..download::SetInfo::default()
             }),
             None => {
                 self.lobby_lookup = Job::spawn(move || {
@@ -1457,6 +1458,7 @@ impl State {
                 genre_id: None,
                 language_id: None,
                 custom: None,
+                ..download::SetInfo::default()
             };
             self.stop_host_transfer();
             let (job, feed) = download::receive(

@@ -445,6 +445,7 @@ pub fn import(
         genre_id: None,
         language_id: None,
         custom: None,
+        ..SetInfo::default()
     };
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {

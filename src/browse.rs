@@ -250,11 +250,14 @@ impl Browse {
 
     fn fetch(&mut self, query: String, page: usize) {
         let (tx, rx) = mpsc::channel();
-        let (category, sort, desc) = (self.category, self.sort, self.desc);
+        let parsed = crate::search::Query::parse(&query);
+        let category = effective_category(self.category, &parsed);
+        let (sort, desc) = (self.sort, self.desc);
         let filter = SearchFilter {
             genre: self.genre,
             language: self.language,
         };
+        let loved_set = self.loved_here.clone();
         let loved: Option<Vec<u32>> = self
             .loved_here
             .as_ref()
@@ -267,7 +270,8 @@ impl Browse {
         std::thread::spawn(move || {
             let found = match (category, loved) {
                 (Category::Epic, _) => {
-                    epic_sets(&epic, &epic_custom, &query, sort, desc).map(|sets| (sets, false))
+                    epic_sets(&epic, &epic_custom, loved_set.as_ref(), &query, sort, desc)
+                        .map(|sets| (sets, false))
                 }
                 (Category::LovedHere, None) => {
                     Err("the taiko.rs server hasn't said which maps are loved there yet".into())
@@ -758,6 +762,7 @@ impl Browse {
         self.poll_preview(now);
         if self.opened.is_none()
             && self.edited.is_some_and(|t| now - t >= TYPE_DELAY)
+            && !crate::search::Query::has_incomplete_filter(&self.query)
             && self.searched.as_deref() != Some(self.query.trim())
         {
             self.search_now();
@@ -1714,22 +1719,63 @@ fn pill(c: &mut Canvas, x: f32, y: f32, label: &str, color: u32) -> f32 {
     w
 }
 
+fn effective_category(current: Category, parsed: &crate::search::Query) -> Category {
+    if parsed.asks_epic_positive() {
+        return Category::Epic;
+    }
+    if current == Category::Epic {
+        return Category::Epic;
+    }
+    let Some(codes) = parsed.positive_status_codes() else {
+        return current;
+    };
+    match codes {
+        [crate::search::LOVED_HERE] => Category::LovedHere,
+        [crate::search::CUSTOM_APPROVED] => Category::CustomApproved,
+        [crate::search::CUSTOM, crate::search::CUSTOM_APPROVED] | [crate::search::CUSTOM] => {
+            Category::Custom
+        }
+        [crate::search::RANKED] | [crate::search::APPROVED] => Category::Ranked,
+        [crate::search::QUALIFIED] => Category::Qualified,
+        [crate::search::LOVED] => Category::Loved,
+        [crate::search::PENDING] => Category::Pending,
+        [crate::search::GRAVEYARD, crate::search::PENDING] | [crate::search::GRAVEYARD] => {
+            Category::Graveyard
+        }
+        _ => current,
+    }
+}
+
 fn epic_sets(
     ids: &[u32],
     custom: &HashSet<u32>,
+    loved_here: Option<&HashSet<u32>>,
     query: &str,
     sort: SortKey,
     desc: bool,
 ) -> Result<Vec<SetInfo>, String> {
+    let parsed = crate::search::Query::parse(query);
     let mut sets = if ids.is_empty() {
         Vec::new()
     } else {
-        download::loved_here(ids, query, sort, desc, &|_, _, _| {})?
+        download::loved_here(ids, "", sort, desc, &|_, _, _| {})?
+            .into_iter()
+            .filter(|s| {
+                let is_lh = loved_here.is_some_and(|l| l.contains(&s.id));
+                download::matches_set(s, &parsed, is_lh, true)
+            })
+            .collect()
     };
     if !custom.is_empty() {
-        let found = crate::custom::search(query, false, sort, desc)?;
-        sets.extend(found.into_iter().filter(|s| custom.contains(&s.id)));
+        let text_query = parsed.remote_text();
+        let found = crate::custom::search(&text_query, false, sort, desc)?;
+        sets.extend(
+            found.into_iter().filter(|s| {
+                custom.contains(&s.id) && download::matches_set(s, &parsed, false, true)
+            }),
+        );
     }
+    download::sort_sets(&mut sets, sort, desc);
     Ok(sets)
 }
 
@@ -1795,6 +1841,7 @@ mod tests {
                     id,
                     version: id.to_string(),
                     stars: id as f32,
+                    ..Diff::default()
                 })
                 .collect(),
             ..set(7)
@@ -1983,5 +2030,51 @@ mod tests {
         }
         assert_eq!(b.results.iter().map(|s| s.id).collect::<Vec<_>>(), vec![2]);
         assert!(b.exiting.is_empty());
+    }
+
+    #[test]
+    fn effective_category_routes_status_annotations_and_keeps_epic() {
+        let route =
+            |cat: Category, q: &str| effective_category(cat, &crate::search::Query::parse(q));
+        assert_eq!(
+            route(Category::HasLeaderboard, "status=lh stars>5"),
+            Category::LovedHere
+        );
+        assert_eq!(
+            route(Category::HasLeaderboard, "status=loved_here"),
+            Category::LovedHere
+        );
+        assert_eq!(
+            route(Category::HasLeaderboard, "status=loved"),
+            Category::Loved
+        );
+        assert_eq!(
+            route(Category::HasLeaderboard, "status=ca"),
+            Category::CustomApproved
+        );
+        assert_eq!(
+            route(Category::HasLeaderboard, "status=custom"),
+            Category::Custom
+        );
+        assert_eq!(
+            route(Category::HasLeaderboard, "status=custom_unapproved"),
+            Category::Custom
+        );
+        assert_eq!(
+            route(Category::HasLeaderboard, "status=epic"),
+            Category::Epic
+        );
+        // Inside EPIC, status filters narrow EPIC results instead of leaving EPIC.
+        assert_eq!(route(Category::Epic, "status=custom"), Category::Epic);
+        assert_eq!(route(Category::Epic, "status=lh"), Category::Epic);
+    }
+
+    #[test]
+    fn incomplete_filter_waits_before_starting_search() {
+        let mut b = Browse::default();
+        b.type_text("star>");
+        b.poll(Instant::now() + TYPE_DELAY + Duration::from_millis(50));
+        assert!(!b.is_busy());
+        assert!(b.searched.is_none());
     }
 }

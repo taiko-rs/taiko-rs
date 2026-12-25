@@ -375,10 +375,22 @@ pub fn search(
     sort: crate::download::SortKey,
     desc: bool,
 ) -> Result<Vec<SetInfo>, String> {
+    search_from(WEBSITE, query, approved, sort, desc)
+}
+
+pub(crate) fn search_from(
+    website: &str,
+    query: &str,
+    approved: bool,
+    sort: crate::download::SortKey,
+    desc: bool,
+) -> Result<Vec<SetInfo>, String> {
     use crate::download::SortKey;
-    crate::offline::internet()?;
-    let mut reply = ureq::get(format!("{WEBSITE}/api/custom"))
-        .query("q", query.trim())
+    crate::offline::url(website)?;
+    let parsed = crate::search::Query::parse(query);
+    let text_query = parsed.remote_text();
+    let mut reply = ureq::get(format!("{website}/api/custom"))
+        .query("q", text_query.trim())
         .config()
         .timeout_global(Some(Duration::from_secs(20)))
         .build()
@@ -391,8 +403,11 @@ pub fn search(
         .read_to_string()
         .map_err(|e| e.to_string())?;
     let mut sets = parse_list(&text)?;
-    sets.retain(|s| !approved || s.custom.as_ref().is_some_and(|c| c.approved));
-    let (sort, desc) = if sort == SortKey::Relevance && query.trim().is_empty() {
+    sets.retain(|s| {
+        (!approved || s.custom.as_ref().is_some_and(|c| c.approved))
+            && crate::download::matches_set(s, &parsed, false, false)
+    });
+    let (sort, desc) = if sort == SortKey::Relevance && text_query.trim().is_empty() {
         (SortKey::Ranked, true)
     } else {
         (sort, desc)
@@ -477,6 +492,7 @@ fn parse_list(text: &str) -> Result<Vec<SetInfo>, String> {
                     id,
                     version: d.version.clone(),
                     stars: 0.0,
+                    ..Diff::default()
                 })
                 .collect(),
             play_count: s.downloads,

@@ -299,6 +299,7 @@ fn watching_a_play_of_a_map_being_downloaded_shows_how_far_along_it_is() {
             genre_id: None,
             language_id: None,
             custom: None,
+            ..download::SetInfo::default()
         },
         done: Arc::new(AtomicU64::new(25)),
         total: Arc::new(AtomicU64::new(100)),
@@ -355,6 +356,7 @@ fn after_an_update(old: bool) -> (Option<ui::SetUpdate>, String) {
             genre_id: None,
             language_id: None,
             custom: None,
+            ..download::SetInfo::default()
         },
         done: Arc::default(),
         total: Arc::default(),
@@ -1776,7 +1778,12 @@ fn sets_loved_on_the_server_count_as_loved() {
     );
     s.select.filter = "status=l".into();
     s.select.refilter(&s.library);
-    assert_eq!(s.select.selected(), Some(0));
+    assert_eq!(s.select.selected(), None);
+    for q in ["status=lh", "status=loved_here", "status>=r"] {
+        s.select.filter = q.into();
+        s.select.refilter(&s.library);
+        assert_eq!(s.select.selected(), Some(0), "{q}");
+    }
     s.select.filter.clear();
     s.select.refilter(&s.library);
     s.select.menu = Some(ui::SongMenu {

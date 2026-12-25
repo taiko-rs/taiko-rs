@@ -227,7 +227,7 @@ pub const STATUSES: [(&str, u32, &[u8]); 5] = [
         0x6ecb63,
         &[search::RANKED, search::APPROVED, search::QUALIFIED],
     ),
-    ("Loved", 0xff66aa, &[search::LOVED]),
+    ("Loved", 0xff66aa, &[search::LOVED, search::LOVED_HERE]),
     ("Pending", 0xb0a06a, &[search::PENDING, search::GRAVEYARD]),
     ("Local", 0x8a8aa0, &[search::NOT_SUBMITTED, search::UNKNOWN]),
     (
