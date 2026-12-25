@@ -5,6 +5,7 @@ use crate::*;
 use super::crash::crash_box;
 use super::crash::{CRASH_CONTEXT, crash_report, send_crash_report};
 use super::gpu::{VULKAN, VULKAN_ON_AUTO, gpu_start};
+use super::input::{FastInput, InputQueue, TimestampedInput};
 use super::shell::whats_new;
 
 pub(super) fn save_screenshot(state: &Arc<Mutex<State>>, w: u32, h: u32, rgb: Vec<u8>) {
@@ -139,6 +140,8 @@ pub(crate) enum FileDrag {
 // Under vsync, optionally delay, wait for swapchain, then sample clock and build frame.
 pub(super) fn render_loop(
     state: Arc<Mutex<State>>,
+    fast_input: Arc<FastInput>,
+    input_queue: Arc<InputQueue>,
     mut renderer: Renderer,
     proxy: EventLoopProxy<UserEvent>,
 ) {
@@ -282,6 +285,7 @@ pub(super) fn render_loop(
             // Advance music playback while backgrounded without drawing.
             let mut s = lock(&state);
             if s.backgrounded {
+                fast_input.sync(&s);
                 if s.music_goes_on() {
                     s.build_frame(&mut canvas, Instant::now(), renderer.virtual_width());
                 }
@@ -376,7 +380,9 @@ pub(super) fn render_loop(
             s.frame_acquired = Some(acquired);
             s.pace_shift_ms = pace_shift_ms;
             s.seen_refresh_ms = pacer.refresh_ms();
+            input_queue.drain_into(&mut s, None);
             let capture = s.build_frame(&mut canvas, now, renderer.virtual_width());
+            fast_input.sync(&s);
             h_built = Instant::now();
             if let Some([x, y, _, h]) = safe {
                 let (side, edge) = (x as f32, y as f32);
@@ -623,6 +629,9 @@ pub(super) fn render_loop(
 
 pub(super) struct App {
     pub(super) state: Arc<Mutex<State>>,
+    pub(super) fast_input: Arc<FastInput>,
+    pub(super) input_queue: Arc<InputQueue>,
+    pub(super) modifiers: winit::keyboard::ModifiersState,
     pub(super) cursor: CursorIcon,
     pub(super) cursors: Option<cursor::Cursors>,
     pub(super) cursor_accent: u32,
@@ -646,7 +655,14 @@ impl App {
 }
 
 impl App {
-    fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
+    fn modifiers_any(&self) -> bool {
+        self.modifiers.shift_key()
+            || self.modifiers.control_key()
+            || self.modifiers.alt_key()
+            || self.modifiers.super_key()
+    }
+
+    fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) -> bool {
         if self.cursors.is_some()
             && self.cursor_accent != render::accent()
             && let Some(window) = &self.window
@@ -656,7 +672,11 @@ impl App {
             self.set_cursor(self.cursor);
         }
         match event {
-            WindowEvent::CloseRequested => lock(&self.state).close_requested(),
+            WindowEvent::CloseRequested => {
+                let mut s = lock(&self.state);
+                s.close_requested();
+                self.fast_input.sync(&s);
+            }
             WindowEvent::HoveredFile(_) => lock(&self.state).file_drag(FileDrag::Hover),
             WindowEvent::HoveredFileCancelled => lock(&self.state).file_drag(FileDrag::Left),
             WindowEvent::DroppedFile(path) => {
@@ -673,20 +693,45 @@ impl App {
                 if event.state == ElementState::Released
                     && let PhysicalKey::Code(code) = event.physical_key
                 {
-                    lock(&self.state).key_released_at(code, at);
-                    return;
+                    if self.fast_input.is_active_drum_key(code) {
+                        self.input_queue
+                            .push(TimestampedInput::KeyRelease { code, at });
+                        return true;
+                    }
+                    let mut s = lock(&self.state);
+                    self.input_queue.drain_into(&mut s, self.window.as_deref());
+                    s.key_released_at(code, at);
+                    self.fast_input.sync(&s);
+                    return false;
                 }
                 // Ignore synthetic presses (keys already held when regaining focus, e.g. Alt+Tab).
                 if event.state != ElementState::Pressed || is_synthetic {
-                    return;
+                    return false;
                 }
                 let code = match event.physical_key {
                     PhysicalKey::Code(code) => code,
                     // Android Back has no physical KeyCode, only BrowserBack.
                     _ if event.logical_key == Key::Named(NamedKey::BrowserBack) => KeyCode::Escape,
-                    _ => return,
+                    _ => return false,
                 };
-                lock(&self.state).press_from_window(
+                if !self.modifiers_any()
+                    && event.logical_key != Key::Named(NamedKey::Process)
+                    && let Some(hitsound_played) =
+                        self.fast_input.try_handle_press(code, event.repeat)
+                {
+                    self.input_queue.push(TimestampedInput::KeyPress {
+                        code,
+                        logical: event.logical_key,
+                        repeat: event.repeat,
+                        text: event.text.as_deref().map(str::to_owned),
+                        at,
+                        hitsound_played,
+                    });
+                    return true;
+                }
+                let mut s = lock(&self.state);
+                self.input_queue.drain_into(&mut s, self.window.as_deref());
+                s.press_from_window(
                     code,
                     &event.logical_key,
                     event.repeat,
@@ -694,13 +739,16 @@ impl App {
                     at,
                     self.window.as_deref(),
                 );
+                self.fast_input.sync(&s);
             }
             WindowEvent::Ime(ime) => {
                 let mut s = lock(&self.state);
+                self.input_queue.drain_into(&mut s, self.window.as_deref());
                 #[cfg(not(target_os = "android"))]
                 if s.ime_cursor_area().is_none() {
                     s.ime_preedit.clear();
-                    return;
+                    self.fast_input.sync(&s);
+                    return false;
                 }
                 match ime {
                     winit::event::Ime::Preedit(text, _) => s.ime_preedit = text,
@@ -708,7 +756,8 @@ impl App {
                         s.ime_preedit.clear();
                         let at = Instant::now();
                         if s.text_input_key(KeyCode::Lang1, Some(&text), false) {
-                            return;
+                            self.fast_input.sync(&s);
+                            return false;
                         }
                         for ch in text.chars().filter(|c| !c.is_control()) {
                             s.key(
@@ -724,14 +773,20 @@ impl App {
                         s.ime_preedit.clear()
                     }
                 }
+                self.fast_input.sync(&s);
             }
             WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => self.read_monitor(),
             WindowEvent::Focused(true) => {
                 self.read_monitor();
-                lock(&self.state).focus_gained(Instant::now());
+                let mut s = lock(&self.state);
+                self.input_queue.drain_into(&mut s, self.window.as_deref());
+                s.focus_gained(Instant::now());
+                self.fast_input.sync(&s);
             }
             WindowEvent::ModifiersChanged(m) => {
+                self.modifiers = m.state();
                 let mut s = lock(&self.state);
+                self.input_queue.drain_into(&mut s, self.window.as_deref());
                 s.modifiers_shift = m.state().shift_key();
                 s.modifiers_ctrl = m.state().control_key();
                 s.modifiers_alt = m.state().alt_key();
@@ -748,36 +803,48 @@ impl App {
                 let notches = s.wheel_acc.trunc();
                 s.wheel_acc -= notches;
                 s.wheel(notches as i32);
+                self.fast_input.sync(&s);
             }
             WindowEvent::MouseInput {
                 state: button_state,
                 button: winit::event::MouseButton::Left,
                 ..
             } => {
-                lock(&self.state).mouse_button(
+                let mut s = lock(&self.state);
+                self.input_queue.drain_into(&mut s, self.window.as_deref());
+                s.mouse_button(
                     button_state == ElementState::Pressed,
                     self.window.as_deref(),
                 );
+                self.fast_input.sync(&s);
             }
             WindowEvent::MouseInput {
                 state: button_state,
                 button: winit::event::MouseButton::Right,
                 ..
             } => {
-                lock(&self.state).right_button(button_state == ElementState::Pressed);
+                let mut s = lock(&self.state);
+                self.input_queue.drain_into(&mut s, self.window.as_deref());
+                s.right_button(button_state == ElementState::Pressed);
+                self.fast_input.sync(&s);
             }
             WindowEvent::MouseInput {
                 state: button_state,
                 button: winit::event::MouseButton::Middle,
                 ..
             } => {
-                lock(&self.state).middle_button(button_state == ElementState::Pressed);
+                let mut s = lock(&self.state);
+                self.input_queue.drain_into(&mut s, self.window.as_deref());
+                s.middle_button(button_state == ElementState::Pressed);
+                self.fast_input.sync(&s);
             }
             WindowEvent::Touch(t) => {
                 let at = Instant::now();
                 let mut s = lock(&self.state);
+                self.input_queue.drain_into(&mut s, self.window.as_deref());
                 let (x, y) = s.to_game(t.location.x, t.location.y);
                 s.touch(t.id, t.phase, x, y, at, self.window.as_deref());
+                self.fast_input.sync(&s);
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let icon = {
@@ -798,13 +865,18 @@ impl App {
             }
             WindowEvent::CursorLeft { .. } => lock(&self.state).mouse_left(),
             WindowEvent::Focused(false) => {
-                lock(&self.state).focus_lost();
+                self.modifiers = winit::keyboard::ModifiersState::empty();
+                let mut s = lock(&self.state);
+                self.input_queue.drain_into(&mut s, self.window.as_deref());
+                s.focus_lost();
+                self.fast_input.sync(&s);
             }
             _ => {}
         }
         if self.render_thread.is_none() && lock(&self.state).quit {
             event_loop.exit();
         }
+        false
     }
 
     // Re-read on move/resize/focus because Wayland doesn't report monitor info until mapped.
@@ -902,6 +974,7 @@ impl ApplicationHandler<UserEvent> for App {
                     s.surface_swap = Some((Some(surface), size.width, size.height));
                     s.set_window(size.width as f32, size.height as f32);
                     s.set_background(false);
+                    self.fast_input.sync(&s);
                 }
                 Err(e) => eprintln!("can't draw to the new window: {e}"),
             }
@@ -1048,11 +1121,13 @@ impl ApplicationHandler<UserEvent> for App {
             s.refresh_hz = refresh_hz;
         }
         let state = self.state.clone();
+        let fast_input = self.fast_input.clone();
+        let input_queue = self.input_queue.clone();
         let proxy = self.proxy.clone();
         self.render_thread = Some(
             std::thread::Builder::new()
                 .name("render".into())
-                .spawn(move || render_loop(state, renderer, proxy))
+                .spawn(move || render_loop(state, fast_input, input_queue, renderer, proxy))
                 .expect("spawn render thread"),
         );
         #[cfg(not(target_os = "android"))]
@@ -1076,6 +1151,7 @@ impl ApplicationHandler<UserEvent> for App {
             let mut s = lock(&self.state);
             s.surface_swap = Some((None, 0, 0));
             s.set_background(true);
+            self.fast_input.sync(&s);
         }
         let deadline = Instant::now() + Duration::from_millis(1000);
         while self
@@ -1126,7 +1202,12 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Typed(typed) => {
                 lock(&self.state).soft_keyboard(typed, self.window.as_deref())
             }
-            UserEvent::Pad(event) => lock(&self.state).pad_event(event, self.window.as_deref()),
+            UserEvent::Pad(event) => {
+                let mut s = lock(&self.state);
+                self.input_queue.drain_into(&mut s, self.window.as_deref());
+                s.pad_event(event, self.window.as_deref());
+                self.fast_input.sync(&s);
+            }
             UserEvent::Theme(theme) => render::set_frame_theme(Some(theme)),
             UserEvent::HideCursor(hide) => {
                 if hide != self.cursor_hidden {
@@ -1140,7 +1221,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        self.handle_window_event(event_loop, event);
+        if self.handle_window_event(event_loop, event) {
+            return;
+        }
         self.apply_window_request();
         #[cfg(not(target_os = "android"))]
         self.update_ime();

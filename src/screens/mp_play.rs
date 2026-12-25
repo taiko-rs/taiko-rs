@@ -76,7 +76,17 @@ impl Screen for MpPlay {
             && let Some(game) = state.play.as_deref_mut()
         {
             if !repeat && game.replay().is_none() {
-                game.press(k, at, sound(&state.audio), state.play_offset);
+                if audio::hitsound_played() {
+                    let suppressed = audio::sound_without_hits(&state.audio);
+                    game.press(
+                        k,
+                        at,
+                        suppressed.as_ref().map(|a| a as &dyn game::Audio),
+                        state.play_offset,
+                    );
+                } else {
+                    game.press(k, at, sound(&state.audio), state.play_offset);
+                }
             }
             return;
         }

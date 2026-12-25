@@ -200,6 +200,15 @@ impl Game {
         self.failed
     }
 
+    #[inline]
+    pub fn accepts_live_hitsound(&self) -> bool {
+        self.paused.is_none()
+            && self.failed.is_none()
+            && !self.pipeline.relax()
+            && !self.pipeline.alternate()
+            && !self.mute_hits
+    }
+
     /// `(inputs, next_index)` replay state, or `None` during live play.
     #[inline]
     pub fn replay(&self) -> &Option<(Vec<(f64, u8)>, usize)> {
