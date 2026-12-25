@@ -57,7 +57,91 @@ fn report(name: &str, mut samples: Vec<f64>) {
     );
 }
 
+mod callgrind {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    mod imp {
+        use std::ffi::CString;
+
+        // Valgrind client request ABI (valgrind.h / callgrind.h).
+        const VG_USERREQ_RUNNING_ON_VALGRIND: usize = 0x1001;
+        const VG_USERREQ_TOOL_BASE_CT: usize = ((b'C' as usize) << 24) | ((b'T' as usize) << 16);
+        const VG_USERREQ_ZERO_STATS: usize = VG_USERREQ_TOOL_BASE_CT + 1;
+        const VG_USERREQ_DUMP_STATS_AT: usize = VG_USERREQ_TOOL_BASE_CT + 3;
+        const VG_USERREQ_START_INSTRUMENTATION: usize = VG_USERREQ_TOOL_BASE_CT + 4;
+        const VG_USERREQ_STOP_INSTRUMENTATION: usize = VG_USERREQ_TOOL_BASE_CT + 5;
+
+        #[inline(never)]
+        fn request(default: usize, req: usize, arg1: usize) -> usize {
+            let args = [req, arg1, 0, 0, 0, 0];
+            let mut result = default;
+            // SAFETY: Valgrind x86_64 client request sequence (valgrind.h). Outside Valgrind the
+            // four `rol` instructions rotate `rdi` by 128 bits (a no-op) and `xchg rbx, rbx` is a
+            // no-op, leaving `result == default`.
+            unsafe {
+                std::arch::asm!(
+                    "rol rdi, 3",
+                    "rol rdi, 13",
+                    "rol rdi, 61",
+                    "rol rdi, 51",
+                    "xchg rbx, rbx",
+                    in("rax") args.as_ptr(),
+                    inout("rdx") result,
+                    options(nostack),
+                );
+            }
+            result
+        }
+
+        pub fn active() -> bool {
+            request(0, VG_USERREQ_RUNNING_ON_VALGRIND, 0) > 0
+        }
+
+        pub fn start() {
+            request(0, VG_USERREQ_START_INSTRUMENTATION, 0);
+        }
+
+        pub fn stop() {
+            request(0, VG_USERREQ_STOP_INSTRUMENTATION, 0);
+        }
+
+        pub fn zero() {
+            request(0, VG_USERREQ_ZERO_STATS, 0);
+        }
+
+        pub fn dump_at(tag: &str) {
+            if let Ok(c) = CString::new(tag) {
+                request(0, VG_USERREQ_DUMP_STATS_AT, c.as_ptr() as usize);
+            }
+        }
+    }
+
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    mod imp {
+        pub fn active() -> bool {
+            false
+        }
+        pub fn start() {}
+        pub fn stop() {}
+        pub fn zero() {}
+        pub fn dump_at(_tag: &str) {}
+    }
+
+    pub use imp::{active, dump_at, start, stop, zero};
+}
+
 fn measure(name: &str, batch: usize, mut f: impl FnMut()) {
+    if callgrind::active() {
+        f();
+        callgrind::start();
+        callgrind::zero();
+        for _ in 0..batch {
+            f();
+        }
+        callgrind::stop();
+        callgrind::dump_at(&format!("{name} batch={batch}"));
+        println!("AUDIT {name}: callgrind=1 batch={batch}");
+        return;
+    }
     for _ in 0..3 {
         f();
     }
@@ -349,15 +433,32 @@ fn game_preparation_and_expiry() {
             rate: 1.0,
             stream: None,
         });
-        let mut samples = Vec::new();
-        for _ in 0..21 {
+        if callgrind::active() {
+            black_box(Play::new(Game::with_mods(
+                template.clone(),
+                track.clone(),
+                None,
+                Mods::NONE,
+            )));
             let map = template.clone();
-            let at = Instant::now();
+            callgrind::start();
+            callgrind::zero();
             let game = Play::new(Game::with_mods(map, track.clone(), None, Mods::NONE));
-            samples.push(at.elapsed().as_secs_f64() * 1e6);
+            callgrind::stop();
+            callgrind::dump_at(&format!("game/prepare/{n} batch=1"));
+            println!("AUDIT game/prepare/{n}: callgrind=1 batch=1");
             black_box(game);
+        } else {
+            let mut samples = Vec::new();
+            for _ in 0..21 {
+                let map = template.clone();
+                let at = Instant::now();
+                let game = Play::new(Game::with_mods(map, track.clone(), None, Mods::NONE));
+                samples.push(at.elapsed().as_secs_f64() * 1e6);
+                black_box(game);
+            }
+            report(&format!("game/prepare/{n}"), samples);
         }
-        report(&format!("game/prepare/{n}"), samples);
         for long_roll in [false, true] {
             let mut map = template.clone();
             if long_roll {
@@ -403,16 +504,17 @@ fn lazy_map_hash() {
     for size in [65_536, 1_048_576, 8_388_608] {
         std::fs::write(&path, vec![b'x'; size]).unwrap();
         black_box(std::fs::read(&path).unwrap());
-        let mut times = Vec::new();
-        for _ in 0..21 {
+        if callgrind::active() {
+            let warmup = Entry::new(path.clone(), Default::default());
+            black_box(warmup.hash());
             let entry = Entry::new(path.clone(), Default::default());
-            let at = Instant::now();
+            callgrind::start();
+            callgrind::zero();
             black_box(entry.hash());
-            times.push(at.elapsed().as_secs_f64() * 1e6);
-        }
-        report(&format!("hash/first/{size}"), times);
-        let mut times = Vec::new();
-        for _ in 0..21 {
+            callgrind::stop();
+            callgrind::dump_at(&format!("hash/first/{size} batch=1"));
+            println!("AUDIT hash/first/{size}: callgrind=1 batch=1");
+
             state.library[0] = Entry::new(
                 path.clone(),
                 beatmap::Meta {
@@ -420,12 +522,46 @@ fn lazy_map_hash() {
                     ..Default::default()
                 },
             );
-            let at = Instant::now();
             state.refresh_play_offset();
-            times.push(at.elapsed().as_secs_f64() * 1e6);
+            state.library[0] = Entry::new(
+                path.clone(),
+                beatmap::Meta {
+                    mode: 1,
+                    ..Default::default()
+                },
+            );
+            callgrind::start();
+            callgrind::zero();
+            state.refresh_play_offset();
+            callgrind::stop();
+            callgrind::dump_at(&format!("offset-lookup/empty-cache/first/{size} batch=1"));
+            println!("AUDIT offset-lookup/empty-cache/first/{size}: callgrind=1 batch=1");
             assert_eq!(state.play_offset, state.cfg.offset_ms);
+        } else {
+            let mut times = Vec::new();
+            for _ in 0..21 {
+                let entry = Entry::new(path.clone(), Default::default());
+                let at = Instant::now();
+                black_box(entry.hash());
+                times.push(at.elapsed().as_secs_f64() * 1e6);
+            }
+            report(&format!("hash/first/{size}"), times);
+            let mut times = Vec::new();
+            for _ in 0..21 {
+                state.library[0] = Entry::new(
+                    path.clone(),
+                    beatmap::Meta {
+                        mode: 1,
+                        ..Default::default()
+                    },
+                );
+                let at = Instant::now();
+                state.refresh_play_offset();
+                times.push(at.elapsed().as_secs_f64() * 1e6);
+                assert_eq!(state.play_offset, state.cfg.offset_ms);
+            }
+            report(&format!("offset-lookup/empty-cache/first/{size}"), times);
         }
-        report(&format!("offset-lookup/empty-cache/first/{size}"), times);
         let entry = Entry::new(path.clone(), Default::default());
         entry.hash();
         measure(&format!("hash/cached/{size}"), 1000, || {
@@ -585,16 +721,31 @@ fn drum_press_in_play() {
     let keys = s.cfg.keys;
     let map = harness::game(&s).unwrap().map().clone();
     let presses = maps::presses(&map, Player::Perfect);
+    let cg = callgrind::active();
+    let cg_batch = 50usize;
     let mut samples = Vec::new();
-    for &(t, k) in presses.iter().take(3 + 201) {
+    if cg {
+        callgrind::zero();
+    }
+    for (idx, &(t, k)) in presses.iter().take(3 + 201).enumerate() {
         let at = instant_of(&s, now, t).max(now);
         while now + Duration::from_millis(4) <= at {
             now += Duration::from_millis(4);
             frame(&mut s, now);
         }
-        let started = Instant::now();
-        s.key(keys[k as usize], false, None, at, None);
-        samples.push(started.elapsed().as_secs_f64() * 1e6);
+        if cg {
+            if (3..3 + cg_batch).contains(&idx) {
+                callgrind::start();
+                s.key(keys[k as usize], false, None, at, None);
+                callgrind::stop();
+            } else {
+                s.key(keys[k as usize], false, None, at, None);
+            }
+        } else {
+            let started = Instant::now();
+            s.key(keys[k as usize], false, None, at, None);
+            samples.push(started.elapsed().as_secs_f64() * 1e6);
+        }
     }
     let stats = &harness::game(&s).expect("still playing").stats();
     assert!(
@@ -604,7 +755,12 @@ fn drum_press_in_play() {
         stats.ok,
         stats.miss
     );
-    report("input/drum-press", samples.split_off(3));
+    if cg {
+        callgrind::dump_at(&format!("input/drum-press batch={cg_batch}"));
+        println!("AUDIT input/drum-press: callgrind=1 batch={cg_batch}");
+    } else {
+        report("input/drum-press", samples.split_off(3));
+    }
 }
 
 #[test]
@@ -1056,27 +1212,56 @@ fn play_end_pp() {
 fn large_frees() {
     for minutes in [3usize, 8] {
         let frames = minutes * 60 * 48_000;
-        let mut samples = Vec::new();
-        for _ in 0..21 {
+        if callgrind::active() {
             let track = Arc::new(audio::Track {
                 samples: vec![0.25f32; frames * 2],
                 rate: 1.0,
                 stream: None,
             });
-            let at = Instant::now();
+            callgrind::start();
+            callgrind::zero();
             drop(black_box(track));
+            callgrind::stop();
+            callgrind::dump_at(&format!("free/song-{minutes}min batch=1"));
+            println!("AUDIT free/song-{minutes}min: callgrind=1 batch=1");
+        } else {
+            let mut samples = Vec::new();
+            for _ in 0..21 {
+                let track = Arc::new(audio::Track {
+                    samples: vec![0.25f32; frames * 2],
+                    rate: 1.0,
+                    stream: None,
+                });
+                let at = Instant::now();
+                drop(black_box(track));
+                samples.push(at.elapsed().as_secs_f64() * 1e6);
+            }
+            report(&format!("free/song-{minutes}min"), samples);
+        }
+    }
+    if callgrind::active() {
+        let play = game(10_000, false, "");
+        callgrind::start();
+        callgrind::zero();
+        drop(black_box(play));
+        callgrind::stop();
+        callgrind::dump_at("free/play-10000-notes batch=1");
+        println!("AUDIT free/play-10000-notes: callgrind=1 batch=1");
+    } else {
+        let mut samples = Vec::new();
+        for _ in 0..21 {
+            let play = game(10_000, false, "");
+            let at = Instant::now();
+            drop(black_box(play));
             samples.push(at.elapsed().as_secs_f64() * 1e6);
         }
-        report(&format!("free/song-{minutes}min"), samples);
+        report("free/play-10000-notes", samples);
     }
-    let mut samples = Vec::new();
-    for _ in 0..21 {
-        let play = game(10_000, false, "");
-        let at = Instant::now();
-        drop(black_box(play));
-        samples.push(at.elapsed().as_secs_f64() * 1e6);
-    }
-    report("free/play-10000-notes", samples);
+}
+
+#[test]
+fn callgrind_inactive_outside_valgrind() {
+    assert!(!callgrind::active());
 }
 
 fn peak_memory_kb() -> u64 {
