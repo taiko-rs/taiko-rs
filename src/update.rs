@@ -18,6 +18,7 @@ pub const BUILD_CHANNEL: Channel = match option_env!("TAIKO_CHANNEL") {
     _ => Channel::Stable,
 };
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(15);
 #[cfg(not(windows))]
 const MAX_TAR_BYTES: u64 = 512 << 20;
 const USER_AGENT: &str = concat!("taiko-rs/", env!("CARGO_PKG_VERSION"), " (updater)");
@@ -313,9 +314,13 @@ pub fn restart(skip_splash: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn agent(timeout: Duration) -> ureq::Agent {
+fn agent(timeout: Duration, stall: Duration) -> ureq::Agent {
+    let io = stall.min(timeout);
     ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_connect(Some(Duration::from_secs(5).min(timeout)))
+        .timeout_send_request(Some(io))
+        .timeout_recv_response(Some(io))
+        .timeout_per_read(Some(io))
         .timeout_global(Some(timeout))
         .build()
         .into()
@@ -403,7 +408,7 @@ fn release_from_mirror(
     channel: Channel,
 ) -> Result<(String, String, Vec<String>, u64), String> {
     let url = format!("{}/{}.json", mirror.trim_end_matches('/'), channel.tag());
-    let text = agent(MIRROR_CHECK_TIMEOUT)
+    let text = agent(MIRROR_CHECK_TIMEOUT, MIRROR_CHECK_TIMEOUT)
         .get(&url)
         .header("User-Agent", USER_AGENT)
         .header("Accept", "application/json")
@@ -434,7 +439,7 @@ fn release_from_github(channel: Channel) -> Result<(String, String, Vec<String>,
         "https://api.github.com/repos/{REPO}/releases/tags/{}",
         channel.tag()
     );
-    let text = agent(Duration::from_secs(15))
+    let text = agent(Duration::from_secs(15), Duration::from_secs(15))
         .get(&url)
         .header("User-Agent", USER_AGENT)
         .header("Accept", "application/vnd.github+json")
@@ -511,7 +516,14 @@ fn install(
     let result = (|| {
         first_working(urls, |url| {
             done.store(0, Ordering::Relaxed);
-            fetch(url, &download, done, total, DOWNLOAD_TIMEOUT)
+            fetch(
+                url,
+                &download,
+                done,
+                total,
+                DOWNLOAD_TIMEOUT,
+                DOWNLOAD_STALL_TIMEOUT,
+            )
         })?;
         let binary = unpack(&download)?;
         if binary.len() < 1 << 20 {
@@ -540,9 +552,10 @@ fn fetch(
     done: &AtomicU64,
     total: &AtomicU64,
     timeout: Duration,
+    stall: Duration,
 ) -> Result<(), String> {
     crate::offline::url(url)?;
-    let mut response = agent(timeout)
+    let mut response = agent(timeout, stall)
         .get(url)
         .header("User-Agent", USER_AGENT)
         // The API's link answers with JSON about the file without this; the download link
@@ -696,7 +709,14 @@ mod tests {
         let file = std::env::temp_dir().join(format!("taiko-update-stall-{}", std::process::id()));
         let done = AtomicU64::new(0);
         let total = AtomicU64::new(0);
-        let result = fetch(&url, &file, &done, &total, Duration::from_millis(150));
+        let result = fetch(
+            &url,
+            &file,
+            &done,
+            &total,
+            Duration::from_secs(30),
+            Duration::from_millis(150),
+        );
         let _ = release.send(());
         server.join().unwrap();
         let _ = std::fs::remove_file(&file);
@@ -705,6 +725,148 @@ mod tests {
         assert!(
             error.contains("timeout") || error.contains("timed out"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn a_stalled_primary_mirror_falls_back_to_the_next_url() {
+        let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let working = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let urls = vec![
+            format!("http://{}/asset", stalled.local_addr().unwrap()),
+            format!("http://{}/asset", working.local_addr().unwrap()),
+        ];
+        let (release, waiting) = std::sync::mpsc::channel::<()>();
+        let stalled_server = std::thread::spawn(move || {
+            let (stream, _) = stalled.accept().unwrap();
+            let mut request = std::io::BufReader::new(&stream);
+            let mut line = String::new();
+            use std::io::BufRead as _;
+            loop {
+                line.clear();
+                if request.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            // Accept the request and never send response headers.
+            let _ = waiting.recv_timeout(Duration::from_secs(5));
+        });
+        let working_server = std::thread::spawn(move || {
+            let (mut stream, _) = working.accept().unwrap();
+            let mut request = std::io::BufReader::new(&stream);
+            let mut line = String::new();
+            use std::io::BufRead as _;
+            loop {
+                line.clear();
+                if request.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\npayload")
+                .unwrap();
+        });
+        let file = std::env::temp_dir().join(format!(
+            "taiko-update-fallback-headers-{}",
+            std::process::id()
+        ));
+        let done = AtomicU64::new(0);
+        let total = AtomicU64::new(0);
+        let started = std::time::Instant::now();
+        let result = first_working(&urls, |url| {
+            done.store(0, Ordering::Relaxed);
+            fetch(
+                url,
+                &file,
+                &done,
+                &total,
+                Duration::from_secs(30),
+                Duration::from_millis(150),
+            )
+        });
+        let elapsed = started.elapsed();
+        let _ = release.send(());
+        stalled_server.join().unwrap();
+        working_server.join().unwrap();
+        let body = std::fs::read(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(result, Ok(()));
+        assert_eq!(body, b"payload");
+        assert_eq!(done.load(Ordering::Relaxed), 7);
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "fallback waited too long: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn a_mid_body_stall_falls_back_to_the_next_url() {
+        let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let working = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let urls = vec![
+            format!("http://{}/asset", stalled.local_addr().unwrap()),
+            format!("http://{}/asset", working.local_addr().unwrap()),
+        ];
+        let (release, waiting) = std::sync::mpsc::channel::<()>();
+        let stalled_server = std::thread::spawn(move || {
+            let (mut stream, _) = stalled.accept().unwrap();
+            let mut request = std::io::BufReader::new(&stream);
+            let mut line = String::new();
+            use std::io::BufRead as _;
+            loop {
+                line.clear();
+                if request.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npart")
+                .unwrap();
+            let _ = waiting.recv_timeout(Duration::from_secs(5));
+        });
+        let working_server = std::thread::spawn(move || {
+            let (mut stream, _) = working.accept().unwrap();
+            let mut request = std::io::BufReader::new(&stream);
+            let mut line = String::new();
+            use std::io::BufRead as _;
+            loop {
+                line.clear();
+                if request.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nfull-body")
+                .unwrap();
+        });
+        let file =
+            std::env::temp_dir().join(format!("taiko-update-fallback-body-{}", std::process::id()));
+        let done = AtomicU64::new(0);
+        let total = AtomicU64::new(0);
+        let started = std::time::Instant::now();
+        let result = first_working(&urls, |url| {
+            done.store(0, Ordering::Relaxed);
+            fetch(
+                url,
+                &file,
+                &done,
+                &total,
+                Duration::from_secs(30),
+                Duration::from_millis(150),
+            )
+        });
+        let elapsed = started.elapsed();
+        let _ = release.send(());
+        stalled_server.join().unwrap();
+        working_server.join().unwrap();
+        let body = std::fs::read(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(result, Ok(()));
+        assert_eq!(body, b"full-body");
+        assert_eq!(done.load(Ordering::Relaxed), 9);
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "fallback waited too long: {elapsed:?}"
         );
     }
 
