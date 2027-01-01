@@ -104,10 +104,14 @@ pub fn compare(folder: &Path, approved: &[Approved]) -> Vec<(Approved, Kept)> {
         .collect()
 }
 
+fn archive_request(id: u32) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+    ureq::get(download_url(id)).header("User-Agent", crate::download::USER_AGENT)
+}
+
 /// The archive of website set `id`, as the website gives it.
 pub fn download(id: u32) -> Result<Vec<u8>, String> {
     crate::offline::internet()?;
-    let mut reply = ureq::get(download_url(id))
+    let mut reply = archive_request(id)
         .config()
         .timeout_global(Some(Duration::from_secs(300)))
         .build()
@@ -219,6 +223,16 @@ mod tests {
             out.write_all(text.as_bytes()).unwrap();
         }
         out.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn approved_archive_request_identifies_the_game() {
+        let request = archive_request(42);
+        let agent = request.headers_ref().unwrap()["user-agent"]
+            .to_str()
+            .unwrap();
+        assert_eq!(agent, crate::download::USER_AGENT);
+        assert!(agent.starts_with("taiko-rs/"));
     }
 
     #[test]
